@@ -1,11 +1,14 @@
 /// Lo mismo que `sftp_tests` y `resume_tests`, en Windows: acá un archivo abierto no se puede pisar ni borrar, y las rutas
-/// van con barra invertida. El servidor es el `sftp-server` de OpenSSH que trae Git, que ve los discos como `C:/`.
+/// van con barra invertida. El servidor es el `sftp-server` de OpenSSH que trae Git, que nombra los discos como `/c/`.
 namespace bloodyterm
 
 priv const GIT: str = "C:\\Program Files\\Git\\usr"
 
 /// La carpeta de prueba, como se la nombra de este lado y del otro.
-priv fn sides(dir: str) -> (str, str) { (dir.clone(), std.text.replace(dir, "\\", "/")) }
+priv fn sides(dir: str) -> (str, str) {
+    let rest: str = dir[2..dir.len()].clone()
+    (dir.clone(), "/${dir[0..1].lower()}${std.text.replace(rest, "\\", "/")}")
+}
 
 priv fn git_server() -> Sftp needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { Fault } {
     let env = with_env([("PATH", "$GIT\\bin;${std.sys.Env.var("PATH") ?? ""}")])
@@ -63,12 +66,13 @@ test "en Windows una copia cortada sigue donde quedó" {
         let s = git_server()?
         defer Sftp.abort(move s)
         for up in [true, false] {
-            let to: str = if up { "$far/subido" } else { "$d\\bajado" }
-            let (part, _) = part_name(to, BIG, WHEN)
+            let here: str = if up { "$d\\subido" } else { "$d\\bajado" }
+            let to: str = if up { "$far/subido" } else { here.clone() }
+            let (part, _) = part_name(here, BIG, WHEN)
             std.sys.Fs.write(part, data.slice(0, 2_500_000))?
             assert copied(mut s, if up { "$d\\origen" } else { "$far/origen" }, to, up)? == resume_from(2_500_000, BIG)
-            assert std.sys.Fs.read(to)? == data && !std.sys.Fs.exists(part)?
-            assert secs_of(stat_real(to)?.modified) == WHEN
+            assert std.sys.Fs.read(here)? == data && !std.sys.Fs.exists(part)?
+            assert secs_of(stat_real(here)?.modified) == WHEN
         }
     }
 }
