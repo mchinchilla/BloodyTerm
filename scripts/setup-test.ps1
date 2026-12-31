@@ -96,9 +96,12 @@ $shell = New-Object -ComObject WScript.Shell
 $shell.SendKeys('{ESC}')
 Start-Sleep 2
 # The ARM64 machine also opens a window of its own to update WSL, whenever it likes.
-function Set-Front {
+function Close-Wsl {
     Get-Process wsl -ErrorAction SilentlyContinue | ForEach-Object { "Closing $($_.Name)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
     Start-Sleep 1
+}
+function Set-Front {
+    Close-Wsl
     if (-not $shell.AppActivate($p.Id)) { 'Windows did not bring BloodyTerm to the front' }
 }
 Set-Front
@@ -166,12 +169,11 @@ function Move-Drag([int]$x, [int]$y, [int]$x2, [int]$y2, [string]$shot) {
     Get-Shot $shot
     [Native.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 }
-function Wait-Far([string]$name, [string]$text) {
-    foreach ($i in 1..20) { if (Test-Path "C:\Users\bt-saved*\$name") { break }; Start-Sleep 1 }
+function Test-Far([string]$name, [string]$text) {
+    foreach ($i in 1..15) { if (Test-Path "C:\Users\bt-saved*\$name") { break }; Start-Sleep 1 }
     Start-Sleep 1
     $got = Get-Content "C:\Users\bt-saved*\$name" -ErrorAction SilentlyContinue | Out-String
-    if ($got.Trim() -ne $text) { Get-Shot 'drag-failed'; throw "$name did not reach the server: '$got'" }
-    "Dragged to the server: $name"
+    $got.Trim() -eq $text
 }
 $here = "$HOME\.aaa"
 [void](New-Item -ItemType Directory -Force $here)
@@ -188,7 +190,8 @@ Start-Sleep 8
 Set-Front
 Get-Shot 'zz-good-files'
 Move-Drag 160 140 760 420 'drag-panes'
-Wait-Far '.aaa\pane.txt' 'from the other pane'
+if (-not (Test-Far '.aaa\pane.txt' 'from the other pane')) { Get-Shot 'drag-failed'; throw 'What was dragged from the other pane did not reach the server' }
+'Dragged from the other pane'
 Start-Process explorer.exe $drag
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $by = { param($prop, $value) New-Object System.Windows.Automation.PropertyCondition $prop, $value }
@@ -202,14 +205,30 @@ foreach ($i in 1..20) {
 if (-not $window) { Get-Shot 'drag-failed'; throw 'File Explorer did not open' }
 [void][Native.Mouse]::MoveWindow([IntPtr]$window.Current.NativeWindowHandle, 0, 60, 500, 600, $true)
 Start-Sleep 3
+# Large icons: in the list, only the name can be dragged, and it may be scrolled out of sight.
+Close-Wsl
+$window.SetFocus()
+Start-Sleep 1
+$shell.SendKeys('^+2')
+Start-Sleep 2
 foreach ($name in $odd, 'zfolder') {
-    # Windows may hide the extension.
-    $item = $window.FindAll('Descendants', (& $by $ae::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem))) | Where-Object { $_.Current.Name -in $name, $name.Replace('.txt', '') } | Select-Object -First 1
-    if (-not $item) { Get-Shot 'drag-failed'; throw "File Explorer does not show $name" }
-    $box = $item.Current.BoundingRectangle
-    Move-Drag ([int]($box.X + [Math]::Min(60, $box.Width / 2))) ([int]($box.Y + $box.Height / 2)) 760 420 "drag-explorer-$(if ($name -eq 'zfolder') { 'folder' } else { 'file' })"
-    if ($name -eq 'zfolder') { Wait-Far 'zfolder\inside.txt' 'inside a folder' } else { Wait-Far $odd 'from Explorer' }
+    $folder = $name -eq 'zfolder'
+    $done = $false
+    # Another window of Windows may get in the way.
+    foreach ($try in 1..3) {
+        Close-Wsl
+        # Windows may hide the extension.
+        $item = $window.FindAll('Descendants', (& $by $ae::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem))) | Where-Object { $_.Current.Name -in $name, $name.Replace('.txt', '') } | Select-Object -First 1
+        if (-not $item) { Get-Shot 'drag-failed'; throw "File Explorer does not show $name" }
+        $box = $item.Current.BoundingRectangle
+        "Dragging $name from $box, try $try"
+        Move-Drag ([int]($box.X + $box.Width / 2)) ([int]($box.Y + $box.Height / 2)) 760 420 "drag-explorer-$(if ($folder) { 'folder' } else { 'file' })"
+        $done = if ($folder) { Test-Far 'zfolder\inside.txt' 'inside a folder' } else { Test-Far $odd 'from Explorer' }
+        if ($done) { break }
+    }
+    if (-not $done) { Get-Shot 'drag-failed'; throw "$name did not reach the server from File Explorer" }
     if (-not (Test-Path "$drag\$name")) { throw "Dragging took $name away from its folder" }
+    "Dragged from File Explorer: $name"
 }
 $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
 Start-Sleep 1
