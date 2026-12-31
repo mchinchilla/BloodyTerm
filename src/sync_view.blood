@@ -37,7 +37,7 @@ pub fn draw_sync(a: App, mut v: ui.View<Msg>, seen: f32) {
                 if p.idle() && !(f.wipe && p.can_wipe()) { v.text("same", a.t("There is nothing to copy."), b) }
                 else {
                     let news = p.copies.len() - p.replaces()
-                    v.text("sum", "${a.t1("New: {}", "$news")}   ${a.t1("Replaced: {}", "${p.replaces()}")}   ${size_text(p.bytes(), a.spanish())}", b)
+                    v.text("sum", "${a.t1("New: {}", "$news")}   ${a.t1("Replaced: {}", "${p.replaces()}")}   ${a.size(p.bytes())}", b)
                 }
                 if !p.skip.is_empty() { v.text("out", if p.skipped == 0 { a.t("Nothing matches what you left out.") } else { a.t1("Left out: {}", "${p.skipped}") }, b) }
                 if p.newer > 0 { v.text("newer", a.t1("Newer at the destination and will be replaced: {}", "${p.newer}"), e) }

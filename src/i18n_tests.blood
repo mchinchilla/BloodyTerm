@@ -1,12 +1,30 @@
 namespace bloodyterm
 
-test "cada traducción tiene los mismos huecos que el original" {
-    for i in 0..SPANISH.len {
-        let (en, es) = SPANISH[i]
-        assert std.text.count(en, "{}") == std.text.count(es, "{}")
-        assert !es.is_empty()
-        for j in i + 1..SPANISH.len { assert SPANISH[j].0 != en }
+test "el idioma de siempre es el inglés, y uno desconocido vuelve a él" {
+    assert LANGS[0].code == "en" && Prefs {}.language == "en" && known_lang("") == "en" && known_lang("xx") == "en" && known_lang("es") == "es"
+    assert translate("en", "Settings") == "Settings" && translate("xx", "Settings") == "Settings"
+}
+
+/// Si a un idioma le falta un texto, se vería en inglés en medio de los demás.
+priv fn check_words(list: [(str, str)]) {
+    assert list.len == SPANISH.len
+    for i in 0..list.len {
+        let (en, own) = list[i]
+        assert std.text.count(en, "{}") == std.text.count(own, "{}") && !own.is_empty()
+        for j in i + 1..list.len { assert list[j].0 != en }
+        let known = false
+        for (k, _) in SPANISH { if k == en { known = true } }
+        assert known
     }
+}
+
+test "cada idioma tiene todos los textos, una sola vez y con los mismos huecos" {
+    check_words(SPANISH[0..SPANISH.len])
+    check_words(PORTUGUESE[0..PORTUGUESE.len])
+    check_words(FRENCH[0..FRENCH.len])
+    check_words(GERMAN[0..GERMAN.len])
+    // Uno que está en la lista pero sin su tabla se vería entero en inglés.
+    for l in LANGS { assert l.code == "en" || translate(l.code, "Settings") != "Settings" }
 }
 
 test "los valores van en su lugar y lo desconocido queda igual" {

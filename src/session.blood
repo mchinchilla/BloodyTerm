@@ -28,7 +28,7 @@ pub fn open_files(mut a: App, mut r: Rig, h: Host, dir: str) needs { Sys } {
         if a.files.host is .Some(old) && !cut.is_empty() { parked.push(Parked { host: old.clone(), jobs: move cut }) }
         a.files = Files { host: .Some(h.clone()), near: std.mem.take(mut a.files.near), look: a.files.look.left() }
         for x in parked { if x.host == h { for j in x.jobs { a.files.paused.push(j.clone()) } } else { a.files.parked.push(Parked { host: x.host.clone(), jobs: x.jobs.clone() }) } }
-        a.files.queue.push(.Open { host: h.clone(), home: a.home.clone(), dir: dir.clone(), env: files_env(h, a.data) })
+        a.files.queue.push(.Open { host: h.clone(), home: a.home.clone(), dir: dir.clone(), env: files_env(h, a.data), data: a.data.clone() })
     }
     if a.files.near.dir.is_empty() { show_local(mut a, a.home.clone()) }
     close_find(mut a)
@@ -72,7 +72,7 @@ pub fn reload_files(mut a: App) needs { Sys } {
     if a.files.host is .Some(h) && !a.files.ready {
         if a.files.now is .None && a.files.queue.is_empty() {
             a.files.trouble = ""
-            a.files.queue.push(.Open { host: h.clone(), home: a.home.clone(), dir: a.files.far.dir.clone(), env: files_env(h, a.data) })
+            a.files.queue.push(.Open { host: h.clone(), home: a.home.clone(), dir: a.files.far.dir.clone(), env: files_env(h, a.data), data: a.data.clone() })
         }
     } else if a.files.ready { a.files.browse(a.files.heading()) }
     show_local(mut a, a.files.near.dir.clone())

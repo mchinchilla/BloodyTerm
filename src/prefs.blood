@@ -10,7 +10,7 @@ pub const UI_BUNDLED: str = "Vein Sans"
 
 @derive(std.Json, Eq, Show)
 pub struct Prefs {
-    /// "en" o "es".
+    /// Un código de `LANGS`.
     pub language: str = "en",
     pub theme: str = "Vein",
     /// Colores cambiados a mano, en el orden de `SLOTS`. Vacío usa el del tema.
@@ -151,7 +151,7 @@ pub fn Prefs.tidy(mut p: Prefs) {
     for o in [Opt.Roundness, .Zoom, .SidebarWidth, .FontSize, .LineHeight, .Padding, .DimInactive, .Scrollback] {
         if o.range() is .Some((lo, hi, _)) { p.set_number(o, std.num.max(lo, std.num.min(hi, p.number(o)))) }
     }
-    if p.language != "es" { p.language = "en" }
+    p.language = known_lang(p.language)
     if p.cursor != "bar" && p.cursor != "underline" { p.cursor = "block" }
     if p.font.trim().is_empty() { p.font = FONT_BUNDLED }
     if p.ui_font.trim().is_empty() { p.ui_font = UI_BUNDLED }

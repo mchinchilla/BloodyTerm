@@ -109,7 +109,7 @@ priv fn draw_rows(a: App, mut v: ui.View<Msg>, p: Place, w: f32) {
             }
             let z = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
             // Ancho fijo, para que los permisos queden en columna.
-            v.row("s", ui.Box { w: .Fixed { pt: 58.0 }, h: .Hug, justify: .End }) { mut v => v.text("z", if e.dir { "" } else { size_text(e.size, a.spanish()) }, z) }
+            v.row("s", ui.Box { w: .Fixed { pt: 58.0 }, h: .Hug, justify: .End }) { mut v => v.text("z", if e.dir { "" } else { a.size(e.size) }, z) }
         }
         v.on_click(.FilePick(p, i))
         v.describe(0u8, e.name)
@@ -165,7 +165,6 @@ priv fn draw_status(a: App, mut v: ui.View<Msg>) {
     v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: STATUS_H }, align: .Center, gap: 10.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 6.0 } }) { mut v =>
         let t = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
         if f.now is .Some(j) && j.is_work() {
-            let es = a.spanish()
             let modes = j is .Chmod { .. } | .ChmodTree { .. } | .ChmodHere { .. }
             let erase = modes || j is .Erase(_)
             v.text("t", clip(mut v, if erase { a.t1(if modes { "Permissions: {}" } else { "Deleting {}" }, f.name) } else { f.name.clone() }, ui.Font.sized(FONT_SMALL, UI_REGULAR), a.win_w * 0.3), t)
@@ -174,7 +173,7 @@ priv fn draw_status(a: App, mut v: ui.View<Msg>) {
                 let fill = v.style(ui.Style { bg: .Some(ink(a.look.accent)), radius: 3.0 })
                 let part: f32 = if f.total == 0 { 0.0 } else { std.f32.min(1.0, (f.done.to_f64() / f.total.to_f64()).to_f32()) }
                 v.row("track", ui.Box { style: track, w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 6.0 } }) { mut v => v.rect("fill", ui.Box { style: fill, w: .Fixed { pt: 180.0 * part }, h: .Fill }) }
-                v.text("n", if erase { a.t2("{} of {}", "${f.done}", "${f.total}") } else { a.t2("{} of {}", size_text(f.done, es), size_text(f.total, es)) }, t)
+                v.text("n", if erase { a.t2("{} of {}", "${f.done}", "${f.total}") } else { a.t2("{} of {}", a.size(f.done), a.size(f.total)) }, t)
                 let more = f.left + f.waiting()
                 if !erase && more > 1 { v.text("q", a.t1("{} files left", "$more"), t) }
             }

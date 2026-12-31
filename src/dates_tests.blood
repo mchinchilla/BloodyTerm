@@ -1,0 +1,70 @@
+namespace bloodyterm
+
+test "una nota vale solo si nada cambió" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let h = Host { id: 1, name: "a", host: "web", user: "ana", kind: "ftp" }
+        let file = dates_path(tmp.path(), h)
+        let d = Dates { file: file.clone() }
+        d.note(Sent { path: "/w/ñ \"a\"\nb", size: 5, near: 1000, far: 9000 }, 9000)
+        d.note(Sent { path: "/w/b", size: 5, near: 1000, far: 9000 }, 9000)
+        d.note(Sent { path: "/w/b", size: 6, near: 2000, far: 9500 }, 9500)
+        // Sin fecha de algún lado no se puede saber si cambió.
+        d.note(Sent { path: "/w/c", size: 6, near: 2000, far: 0 }, 9500)
+        assert std.sys.Fs.lstat(file)?.mode.to_u32() & 0x1FF == 0x180
+        std.sys.write_text(file, "${std.sys.Fs.read_text(file)?}{\"path\": \"/w/cort")?
+        let e = Dates { file }
+        e.load()
+        for x in [d, e] {
+            assert x.same("/w/ñ \"a\"\nb", 5, 1000, 9000) && x.same("/w/b", 6, 2000, 9500)
+            assert !x.same("/w/b", 5, 1000, 9000) && !x.same("/w/b", 6, 2001, 9500) && !x.same("/w/b", 6, 2000, 9501) && !x.same("/w/b", 7, 2000, 9500)
+            assert !x.same("/w/c", 6, 2000, 0) && !x.same("/w/z", 5, 1000, 9000) && !x.kept
+        }
+        assert dates_path("", h).is_empty()
+    }
+}
+
+test "no se toma por respetada una fecha que coincidió de casualidad" {
+    provide { std.sys.Host } {
+        let d = Dates {}
+        d.note(Sent { path: "/a", size: 1, near: 500_000, far: 500_001 }, 500_001)
+        assert !d.kept
+        d.note(Sent { path: "/a", size: 1, near: 500_000, far: 500_000 }, 900_000)
+        assert d.kept
+    }
+}
+
+/// Se borra lo que el servidor hizo con la fecha y se le pone otra, así la prueba vale para cualquier servidor.
+@target(os: "macos")
+test "un servidor que no conserva la fecha no hace copiar de nuevo, y un cambio sí" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("mkdir -p '$d/n/s' '$d/f' && cd '$d/n' && echo uno > a && echo dos > s/b && touch -t 202001010000 a s/b")?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        s.dates.file = "$d/notas"
+        s.apply_plan(s.compare("$d/n", "$d/f", true, "/Users/nadie", { => true })?, false, false, { move _n => }, { => true })?
+        shell("touch -t 202301010000 '$d/f/a' '$d/f/s/b'")?
+        s.dates.kept = false
+        for (rel, size) in [("a", 4u64), ("s/b", 4u64)] { s.note_date("$d/f/$rel", size, secs_of(stat_real("$d/n/$rel")?.modified)) }
+        // Otra conexión, más tarde.
+        let t = dial()?
+        defer Sftp.abort(move t)
+        t.dates.file = "$d/notas"
+        for up in [true, false] { assert t.compare("$d/n", "$d/f", up, "/Users/nadie", { => true })?.idle() }
+        assert t.same_there("$d/f/a", true, 4, secs_of(stat_real("$d/n/a")?.modified))?
+        // Cambia en el servidor, con el mismo tamaño.
+        shell("cd '$d/f' && echo UNO > a && touch -t 202302020000 a")?
+        for up in [true, false] {
+            let p = t.compare("$d/n", "$d/f", up, "/Users/nadie", { => true })?
+            assert p.copies.len() == 1 && p.copies[0].rel == "a" && p.newer == if up { 1u64 } else { 0u64 }
+        }
+        // Y ahora en este equipo.
+        shell("cd '$d' && touch -t 202301010000 f/a && echo DOS > n/s/b && touch -t 202402020000 n/s/b")?
+        let q = t.compare("$d/n", "$d/f", true, "/Users/nadie", { => true })?
+        assert q.copies.len() == 1 && q.copies[0].rel == "s/b" && q.newer == 0
+    }
+}

@@ -8,7 +8,7 @@ pub enum Place { Local, Remote }
 @derive(Eq, Show)
 pub enum Job {
     /// Conecta y muestra `dir`; vacío es la carpeta personal. Con `only`, si no se puede ver no muestra otra.
-    Open { host: Host, home: str, dir: str, env: Vec<str>, share: bool = true, only: bool = false },
+    Open { host: Host, home: str, dir: str, env: Vec<str>, share: bool = true, only: bool = false, data: str = "" },
     /// Cierra la conexión y espera otro pedido.
     Hang,
     List(str),
@@ -57,7 +57,7 @@ pub fn file_worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, st
         let job = if std.mem.take(mut next) is .Some(j) { j } else { jobs.recv() catch { std.sync.ChannelClosed => return } }
         if job is .Hang { continue }
         if job is .ChmodHere { .. } { work_here(job, news, stop); continue }
-        let .Open { host, home, dir, env, share, only } = job else {
+        let .Open { host, home, dir, env, share, only, data } = job else {
             tell(news, .Failed(.Lost("Not connected")))
             continue
         }
@@ -67,6 +67,8 @@ pub fn file_worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, st
             .Err(f) => tell(news, .Failed(f)),
             .Ok(s) => {
                 let link = move s
+                link.dates.file = dates_path(data, host)
+                link.dates.load()
                 // Antes de saludar: así también se puede cortar mientras conecta.
                 pid.store(link.pid(), .SeqCst)
                 let greeted = try link.hello()
@@ -75,7 +77,7 @@ pub fn file_worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, st
                     .Err(f) => {
                         // Hay servidores que no aceptan más canales en una conexión que ya cerró su terminal.
                         if share && host.ssh() && f is .Lost(why) && why == SILENT {
-                            next = .Some(.Open { host: host.clone(), home: home.clone(), dir: dir.clone(), env: env.clone(), share: false, only })
+                            next = .Some(.Open { host: host.clone(), home: home.clone(), dir: dir.clone(), env: env.clone(), share: false, only, data: data.clone() })
                         } else { tell(news, .Failed(f.clone())) }
                     }
                 }
@@ -521,9 +523,9 @@ pub fn list_local(dir: str) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.I
 }
 
 /// "1.4 MB", con mil bytes por kilobyte como el Finder.
-pub fn size_text(n: u64, es: bool) -> str {
+pub fn size_text(n: u64, comma: bool) -> str {
     if n < 1000 { return "$n B" }
     let (div, unit): (u64, str) = if n < 999_950 { (1000, "kB") } else if n < 999_950_000 { (1_000_000, "MB") } else { (1_000_000_000, "GB") }
     let tenths = (n + div / 20) / (div / 10)
-    "${tenths / 10}${if es { "," } else { "." }}${tenths % 10} $unit"
+    "${tenths / 10}${if comma { "," } else { "." }}${tenths % 10} $unit"
 }

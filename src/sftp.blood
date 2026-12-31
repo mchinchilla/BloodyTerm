@@ -44,6 +44,7 @@ pub struct Sftp {
     next: u32 = 0,
     posix_rename: bool = false,
     appends: bool = false,
+    pub dates: Dates = Dates {},
 }
 
 priv fn local_fault(e: std.sys.IoError) -> Fault { .Local("${e.path}: ${e.kind.message()}") }
@@ -539,6 +540,7 @@ pub fn Sftp.put(mut s: Sftp, from: str, to: str, replace: bool, tick: |u64, u64|
         if !(f is .Lost(_)) { let _ = try s.remove(part) }
         fail f
     }
+    s.note_date(to, st.len, mtime)
     st.len
 }
 

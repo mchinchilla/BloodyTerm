@@ -158,7 +158,8 @@ pub fn open_scripts(mut a: App) needs { Sys } {
     let dir = scripts_dir(a.data)
     if !usable_dir(dir) {
         let _ = try std.sys.Fs.make_dir_all(dir)
-        let _ = try store_private(std.path.join(dir, if a.spanish() { "ejemplo.py" } else { "example.py" }), if a.spanish() { SAMPLE_ES } else { SAMPLE_EN })
+        let (name, text): (str, str) = match a.prefs.language { "es" => ("ejemplo.py", SAMPLE_ES), _ => ("example.py", SAMPLE_EN) }
+        let _ = try store_private(std.path.join(dir, name), text)
         a.refresh_scripts()
     }
     open_folder(mut a, dir)

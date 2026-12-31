@@ -126,7 +126,7 @@ pub fn Sftp.copy_one(mut s: Sftp, src: str, dst: str, up: bool, replace: bool, b
 pub fn Sftp.same_there(mut s: Sftp, path: str, up: bool, size: u64, mtime: u64) -> bool needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
     if up {
         let r: Result<Option<Attrs>, Fault> = try s.stat(path)
-        return match r { .Ok(.Some(a)) => !a.is_dir() && same_file(size, mtime, a.size, a.mtime), .Err(.Lost(t)) => fail Fault.Lost(t), _ => false }
+        return match r { .Ok(.Some(a)) => !a.is_dir() && (same_file(size, mtime, a.size, a.mtime) || a.size == size && s.dates.same(path, size, mtime, a.mtime)), .Err(.Lost(t)) => fail Fault.Lost(t), _ => false }
     }
     match (try stat_real(path)).ok() { .Some(st) => st.kind is .File && same_file(size, mtime, st.len, secs_of(st.modified)), .None => false }
 }

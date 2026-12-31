@@ -1,0 +1,92 @@
+/// Hay servidores que no dejan poner la fecha: lo subido queda con la hora de la subida y parecería distinto para siempre.
+/// Acá se anota qué fecha tenía el original y cuál le quedó. Si después las dos siguen iguales, nadie tocó ninguno.
+/// Perder una nota nunca hace daño: ese archivo se vuelve a copiar.
+namespace bloodyterm
+
+@derive(Eq, Show, std.Json)
+pub struct Sent {
+    pub path: str,
+    pub size: u64,
+    /// La fecha en este equipo y la que tiene en el servidor.
+    pub near: u64,
+    pub far: u64,
+}
+
+pub struct Dates {
+    /// Dónde se guardan. Vacío es solo mientras dure la conexión.
+    pub file: str = "",
+    /// Este servidor respeta la fecha: no hay nada que anotar.
+    pub kept: bool = false,
+    list: Vec<Sent> = [],
+    at: std.Map<str, u64> = std.Map.new<str, u64>(),
+}
+
+priv const DATES_MAX: u64 = 100_000
+priv const A_DAY: u64 = 86_400
+
+priv fn Dates.put(mut d: Dates, x: Sent) {
+    if d.at.lookup_str(x.path) is .Some(i) { d.list[i] = x.clone(); return }
+    d.at.insert(x.path.clone(), d.list.len())
+    d.list.push(x.clone())
+}
+
+/// Si lo que hay en `path` es lo que se subió, y el original tampoco cambió.
+pub fn Dates.same(d: Dates, path: str, size: u64, near: u64, far: u64) -> bool {
+    if near == 0 || far == 0 { return false }
+    let .Some(i) = d.at.lookup_str(path) else { return false }
+    let x = d.list[i]
+    x.size == size && x.near == near && x.far == far
+}
+
+/// El archivo de notas de una sesión.
+pub fn dates_path(data: str, h: Host) -> str {
+    if data.is_empty() { return "" }
+    std.path.join(std.path.join(data, "dates"), "${file_title("${h.kind} ${h.user}@${h.host} ${h.port}")}.jsonl")
+}
+
+/// Vuelve a leer las notas: otra ventana pudo agregar.
+pub fn Dates.load(mut d: Dates) needs { std.sys.Fs } {
+    if d.file.is_empty() { return }
+    let .Some(text) = (try std.sys.Fs.read_text(d.file)).ok() else { return }
+    d.list = []
+    d.at = std.Map.new<str, u64>()
+    let lines: u64 = 0
+    for l in text.split("\n") {
+        if l.is_empty() { continue }
+        lines += 1
+        // Un renglón a medias por un corte no arruina los demás.
+        if (try std.json.decode<Sent>(l)).ok() is .Some(x) { d.put(x) }
+    }
+    if lines <= d.list.len() * 2 + 1000 && d.list.len() <= DATES_MAX { return }
+    let from = if d.list.len() > DATES_MAX { d.list.len() - DATES_MAX } else { 0 }
+    let out: str = ""
+    for i in from..d.list.len() { out.push(std.json.encode(d.list[i])); out.push("\n") }
+    let _ = try store_private(d.file, out)
+}
+
+/// Anota lo que quedó en el servidor después de subir. `now` es la hora de este equipo.
+pub fn Dates.note(mut d: Dates, x: Sent, now: u64) needs { std.sys.Fs } {
+    if x.near == 0 || x.far == 0 { return }
+    if same_file(x.size, x.near, x.size, x.far) {
+        // Con un archivo recién hecho puede ser casualidad: la hora de la subida es la misma.
+        if now > x.near + A_DAY { d.kept = true }
+        return
+    }
+    d.put(x)
+    if d.file.is_empty() { return }
+    let dir = (try std.path.parent_in(.Posix, d.file)).ok() ?? ""
+    if !dir.is_empty() && !usable_dir(dir) { let _ = try std.sys.Fs.create_dir_mode(dir, 0x1C0) }
+    let _: bool = try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(d.file), .Append, 0x180)?
+        let r = (try std.sys.Fs.write_all(fd, std.bytes.of_str("${std.json.encode(x)}\n").view_of())).ok() is .Some(_)
+        std.sys.Fs.close(move fd)?
+        r
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Mira con qué fecha quedó lo que se acaba de subir. Si algo falla no importa: la copia ya está hecha.
+pub fn Sftp.note_date(mut s: Sftp, path: str, size: u64, mtime: u64) needs { std.sys.Clock, std.sys.Fs } {
+    if s.dates.kept || mtime == 0 { return }
+    let r: Result<Option<Attrs>, Fault> = try s.stat(path)
+    if r is .Ok(.Some(a)) && !a.is_dir() && a.size == size { s.dates.note(Sent { path: path.clone(), size, near: mtime, far: a.mtime }, secs_of(std.sys.Clock.wall())) }
+}

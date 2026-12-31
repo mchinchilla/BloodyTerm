@@ -65,7 +65,8 @@ test "una copia cortada sigue donde quedó y termina igual, con su fecha" {
                 // Por FTP no se puede corregir lo que el servidor ya tiene: con un hueco se empieza de nuevo.
                 assert copied(mut s, "$d/origen", to, up)? == if up && s.appends && name == "hueco" { 0u64 } else { from }
                 assert std.sys.Fs.read(to)? == data
-                assert secs_of(stat_real(to)?.modified) == WHEN
+                // Solo se perdona donde se sabe que el servidor no deja ponerla.
+                assert (secs_of(stat_real(to)?.modified) == WHEN) == !(up && no_dates())
                 assert !std.sys.Fs.exists(part)?
             }
         }

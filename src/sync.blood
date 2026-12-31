@@ -184,13 +184,19 @@ pub fn Sftp.compare(mut s: Sftp, near: str, far: str, up: bool, home: str, go: (
     let (seen, hidden) = s.walk(far, go, rules)?
     // Hay servidores FTP que no dan la fecha al listar: se pregunta por los archivos que están de los dos lados.
     let theirs = move seen
-    let ours: std.Map<str, bool> = std.Map.new<str, bool>()
-    for f in mine { if !f.dir { ours.insert(f.rel.clone(), true) } }
+    let ours: std.Map<str, u64> = std.Map.new<str, u64>()
+    for f in mine { if !f.dir { ours.insert(f.rel.clone(), f.mtime) } }
     for i in 0..theirs.len() {
         if theirs[i].dir || theirs[i].mtime != 0 || !ours.contains_str(theirs[i].rel) { continue }
         if !go() { fail .Cancelled }
         let r: Result<Option<Attrs>, Fault> = try s.stat(remote_join(far, theirs[i].rel))
         match r { .Ok(.Some(a)) => { theirs[i].mtime = a.mtime }, .Err(.Lost(t)) => fail Fault.Lost(t.clone()), _ => {} }
+    }
+    // Lo que subimos y nadie tocó vale con la fecha del original, aunque el servidor le haya puesto otra.
+    s.dates.load()
+    for i in 0..theirs.len() {
+        if theirs[i].dir { continue }
+        if ours.lookup_str(theirs[i].rel) is .Some(when) && s.dates.same(remote_join(far, theirs[i].rel), theirs[i].size, when, theirs[i].mtime) { theirs[i].mtime = when }
     }
     let p = if up { plan_sync(near, far, up, mine, theirs, false, rules) } else { plan_sync(near, far, up, theirs, mine, hidden > 0, rules) }
     p.skip = skip.clone()

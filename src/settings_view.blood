@@ -25,13 +25,14 @@ priv const THEME_H: f32 = 74.0
 /// Opciones para elegir: lo que se guarda y lo que se muestra.
 pub fn App.options(a: App, o: Opt) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = match o {
-        .Language => [("en", "English"), ("es", "Español")],
+        .Language => [],
         .Cursor => [("block", a.t("Block")), ("bar", a.t("Bar")), ("underline", a.t("Underline"))],
         .Shell => [("", a.t("Automatic"))],
         .Font => [(FONT_BUNDLED, FONT_BUNDLED)],
         .UiFont => [(UI_BUNDLED, UI_BUNDLED)],
         _ => [],
     }
+    if o is .Language { for l in LANGS { out.push((l.code.clone(), l.name.clone())) } }
     if o is .Shell { for s in a.shells { out.push((s.shell.tag(), s.shell.label())) } }
     if o is .Font { for f in a.fonts { out.push((f.clone(), f.clone())) } }
     if o is .UiFont { for f in a.ui_fonts { out.push((f.clone(), f.clone())) } }
@@ -46,17 +47,17 @@ pub fn App.options(a: App, o: Opt) -> Vec<(str, str)> {
 
 pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(ink(a.look.bg)), overlay: true })
-    let nav: f32 = if a.win_w < 720.0 { 136.0 } else { 196.0 }
+    let nav: f32 = if a.win_w < 520.0 { 136.0 } else if a.win_w < 720.0 { 172.0 } else { 196.0 }
     let w = std.f32.min(720.0, a.win_w - nav - 44.0)
     let side = std.f32.max(16.0, std.f32.floor((a.win_w - nav - w) / 2.0))
     v.row("settings", ui.Box { style: back, w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: TOP_H, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("nav", ui.Box { w: .Fixed { pt: nav }, h: .Fill, gap: 2.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 4.0, bottom: 14.0 } }) { mut v =>
             let t = txt(mut v, a.look.text, 17.0, UI_MEDIUM)
-            v.row("h", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", a.t("Settings"), t) }
-            for s in SECTIONS { nav_row(a, mut v, s.label(), a.t(s.label()), a.section == s, .Section(s)) }
+            v.row("h", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", clip(mut v, a.t("Settings"), ui.Font.sized(17.0, UI_MEDIUM), nav - 36.0), t) }
+            for s in SECTIONS { nav_row(a, mut v, s.label(), a.t(s.label()), a.section == s, nav - 36.0, .Section(s)) }
             v.spacer("gap", .Fill, .Fill)
-            nav_row(a, mut v, "data", a.t("Settings file"), false, .OpenData)
-            nav_row(a, mut v, "reset", a.t("Reset everything"), false, .AskReset)
+            nav_row(a, mut v, "data", a.t("Settings file"), false, nav - 36.0, .OpenData)
+            nav_row(a, mut v, "reset", a.t("Reset everything"), false, nav - 36.0, .AskReset)
         }
         v.scroll("page${a.section}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
             v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 28.0 } }) { mut v =>
@@ -81,11 +82,11 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
     v.describe_dialog()
 }
 
-priv fn nav_row(a: App, mut v: ui.View<Msg>, key: str, label: str, on: bool, msg: Msg) {
+priv fn nav_row(a: App, mut v: ui.View<Msg>, key: str, label: str, on: bool, w: f32, msg: Msg) {
     let st = v.style(ui.Style { radius: a.look.r_small, bg: if on { .Some(ink(a.look.control)) } else { .None }, hover_bg: .Some(ink(a.look.control)), pressed_bg: .Some(ink(a.look.pressed)) })
     v.row(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         let t = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_UI, UI_REGULAR)
-        v.text("t", label, t)
+        v.text("t", clip(mut v, label, ui.Font.sized(FONT_UI, UI_REGULAR), w), t)
     }
     v.on_click(msg)
     v.describe(0u8, label)
@@ -148,7 +149,8 @@ priv fn toggle(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
 }
 
 /// Pocas opciones, todas a la vista.
-priv fn segments(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
+/// `short` muestra lo que se guarda en vez del nombre, para cuando no entran todos.
+priv fn segments(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str, short: bool = false) {
     let now = a.prefs.choice(o)
     line(a, mut v, "$o", title, note) { mut v =>
         let bar = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)) })
@@ -159,7 +161,7 @@ priv fn segments(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
                 let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: if on { .Some(ink(a.look.selected)) } else { .None }, hover_bg: .Some(ink(a.look.selected)) })
                 v.row_at("o", i, ui.Box { style: st, w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
                     let t = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_UI, UI_REGULAR)
-                    v.text("t", list[i].1, t)
+                    v.text("t", if short { list[i].0.upper() } else { list[i].1.clone() }, t)
                 }
                 v.on_click(.Choose(o, i))
                 v.describe(0u8, list[i].1)
@@ -193,7 +195,7 @@ priv fn font_line(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
 
 priv fn draw_appearance(a: App, mut v: ui.View<Msg>, w: f32) {
     draw_themes(a, mut v, w)
-    segments(a, mut v, .Language, a.t("Language"), "")
+    segments(a, mut v, .Language, a.t("Language"), "", w < 540.0)
     stepper(a, mut v, .Zoom, a.t("Interface size"), a.t("Scales the whole window"), "%")
     stepper(a, mut v, .Roundness, a.t("Rounded corners"), "", "%")
     stepper(a, mut v, .SidebarWidth, a.t("Sidebar width"), "", "")
