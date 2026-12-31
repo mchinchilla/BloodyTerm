@@ -22,11 +22,11 @@ Package {
     ]
     // Subsistema GUI: la app abre sin ventana de consola.
     ffi: Ffi {
-        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "bt_ftp_*", "bt_fonts", "bt_compact_bar"]
+        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "bt_ftp_*", "bt_fonts", "bt_compact_bar", "bt_secret_*", "bt_ask", "bt_quit_ssh"]
         common: Link { c_sources: ["native/ftp_curl.c"] }
         macos: Link { c_sources: ["native/system_mac.m"], c_flags: ["-fobjc-arc"], libs: ["curl"], frameworks: ["AppKit", "CoreText"] }
         linux: Link { c_sources: ["native/system_linux.c"], libs: ["curl"] }
-        windows: Link { c_sources: ["native/conpty_win.c", "native/warm_win.c", "native/system_win.c"], libs: ["gdi32", "user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { c_sources: ["native/conpty_win.c", "native/warm_win.c", "native/system_win.c"], libs: ["gdi32", "user32", "advapi32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     windows: Windows {
         icon: "brand/bloodyterm.ico"

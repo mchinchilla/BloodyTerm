@@ -70,3 +70,10 @@ void bt_compact_bar(float *out, size_t n) {
         }
     }
 }
+
+// Las contraseñas y las preguntas de ssh acá las resuelven programas del sistema: ver `secrets.blood`.
+int32_t bt_secret_put(const uint8_t *key, size_t key_len, const uint8_t *value, size_t len) { (void)key; (void)key_len; (void)value; (void)len; return 0; }
+int64_t bt_secret_get(const uint8_t *key, size_t key_len, uint8_t *out, size_t cap) { (void)key; (void)key_len; (void)out; (void)cap; return -1; }
+void bt_secret_drop(const uint8_t *key, size_t key_len) { (void)key; (void)key_len; }
+int64_t bt_ask(const uint8_t *prompt, size_t len, int32_t show, uint8_t *out, size_t cap) { (void)prompt; (void)len; (void)show; (void)out; (void)cap; return -1; }
+int32_t bt_quit_ssh(void) { return 0; }

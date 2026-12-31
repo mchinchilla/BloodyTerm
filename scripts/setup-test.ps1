@@ -29,7 +29,7 @@ $data = "$env:ProgramData\ssh"
 [void](New-Item -ItemType Directory -Force $data)
 Start-Service sshd # The first start writes its settings and keys.
 Stop-Service sshd
-Set-Content "$data\sshd_config" 'Port 22022', 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys', 'Subsystem sftp sftp-server.exe'
+Set-Content "$data\sshd_config" 'Port 22022', 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys', 'Subsystem sftp sftp-server.exe', 'Match User bt-saved', '  PasswordAuthentication yes'
 Copy-Item "$ssh\bt-user.pub" "$data\administrators_authorized_keys"
 icacls "$data\administrators_authorized_keys" /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
 Start-Service sshd
@@ -38,6 +38,50 @@ $said = cmd /c 'ssh -o BatchMode=yes bt-trial echo hello 2>&1' | Out-String
 "Plain ssh says: $said"
 if ($said -notmatch 'hello') { throw 'The SSH server of the trial does not work' }
 $env:BLOODYTERM_DATA = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-data'
+# An account that enters with a password, made here and never shown. One session has it saved and the other has a wrong one.
+$pass = 'Bt9' + [Guid]::NewGuid().ToString('N')
+[void](New-LocalUser bt-saved -Password (ConvertTo-SecureString $pass -AsPlainText -Force))
+Add-LocalGroupMember -SID 'S-1-5-32-545' -Member bt-saved -ErrorAction SilentlyContinue
+Add-Type -Namespace Native -Name Vault -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct Cred { public uint Flags, Type; public string Target, Comment; public long Written; public uint Size; public IntPtr Blob; public uint Persist, Count; public IntPtr Attributes; public string Alias, User; }
+[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredWriteW(ref Cred c, uint flags);
+public static bool Put(string target, string secret) {
+    byte[] b = System.Text.Encoding.UTF8.GetBytes(secret);
+    IntPtr p = Marshal.AllocHGlobal(b.Length);
+    Marshal.Copy(b, 0, p, b.Length);
+    Cred c = new Cred { Type = 1, Target = target, User = "BloodyTerm", Size = (uint)b.Length, Blob = p, Persist = 2 };
+    bool ok = CredWriteW(ref c, 0);
+    Marshal.FreeHGlobal(p);
+    return ok;
+}
+'@
+if (-not [Native.Vault]::Put('BloodyTerm:bt-saved@127.0.0.1:22022', $pass)) { throw 'Could not save the password of the trial' }
+if (-not [Native.Vault]::Put('BloodyTerm:bt-saved@localhost:22022', 'wrong')) { throw 'Could not save the password of the trial' }
+[void](New-Item -ItemType Directory -Force $env:BLOODYTERM_DATA)
+$hosts = @(
+    @{ id = 1; name = 'zz-good'; host = '127.0.0.1'; user = 'bt-saved'; port = 22022; secret = $true },
+    @{ id = 2; name = 'zz-wrong'; host = 'localhost'; user = 'bt-saved'; port = 22022; secret = $true })
+[IO.File]::WriteAllText("$env:BLOODYTERM_DATA\hosts.json", (@{ version = 1; hosts = $hosts } | ConvertTo-Json -Depth 5))
+# First without windows: ssh asks the program, which answers once and cuts the connection the second time.
+function Invoke-Saved([string]$name, [bool]$turn) {
+    $once = Join-Path ([IO.Path]::GetTempPath()) 'bt-once'
+    if ($turn) { Set-Content $once '' } else { Remove-Item $once -ErrorAction SilentlyContinue }
+    $vars = @{ SSH_ASKPASS = "$dir\bloodyterm.exe"; SSH_ASKPASS_REQUIRE = 'force'; BLOODYTERM_ASK = "bt-saved@${name}:22022"; BLOODYTERM_ASK_USER = 'bt-saved'; BLOODYTERM_ASK_HOST = $name; BLOODYTERM_ASK_PORT = '22022'; BLOODYTERM_ASK_ONCE = $once; BLOODYTERM_ASK_TTY = '' }
+    foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
+    $q = Start-Process ssh '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL', '-o', 'PubkeyAuthentication=no', '-p', '22022', "bt-saved@$name", 'echo I am %USERNAME%' -PassThru -NoNewWindow -RedirectStandardOutput "$env:TEMP\bt-out" -RedirectStandardError "$env:TEMP\bt-err"
+    [void]$q.Handle
+    $ended = $q.WaitForExit(40000)
+    if (-not $ended) { Stop-Process -Id $q.Id -Force }
+    foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
+    "ended=$ended code=$($q.ExitCode) $(Get-Content "$env:TEMP\bt-out", "$env:TEMP\bt-err" | Out-String)"
+}
+$said = Invoke-Saved '127.0.0.1' $true
+"With the saved password: $said"
+if ($said -notmatch 'I am bt-saved') { throw 'ssh did not enter with the saved password' }
+$said = Invoke-Saved 'localhost' $true
+"With a wrong one: $said"
+if ($said -notmatch 'ended=True code=255' -or $said -notmatch 'Permission denied') { throw 'A wrong saved password did not end the connection' }
 $p = Start-Process "$dir\bloodyterm.exe" -PassThru
 Start-Sleep 15
 Get-Shot 'open'
@@ -85,6 +129,49 @@ if (-not (Test-Path $far)) { throw 'What was typed did not reach the SSH session
 $answer = Get-Content $far | Out-String
 if ($answer -notmatch '127\.0\.0\.1 \d+ 127\.0\.0\.1 22022') { throw "Another window took the keys instead of the SSH session: $answer" }
 "The SSH session answered: $answer"
+# Opens a session by its name and waits until something typed in it comes back as its user.
+function Test-Saved([string]$name, [scriptblock]$between) {
+    Set-Front
+    $shell.SendKeys('^+n')
+    Start-Sleep 2
+    $shell.SendKeys($name)
+    Start-Sleep 1
+    $shell.SendKeys('~')
+    Start-Sleep 8
+    & $between
+    Set-Front
+    $shell.SendKeys("echo {%}USERNAME{%} {%}SSH_CONNECTION{%} > $name.txt~")
+    foreach ($i in 1..20) { if (Test-Path "C:\Users\bt-saved*\$name.txt") { break }; Start-Sleep 1 }
+    Start-Sleep 1
+    Get-Shot $name
+    $got = Get-Content "C:\Users\bt-saved*\$name.txt" -ErrorAction SilentlyContinue | Out-String
+    if ($got -notmatch 'bt-saved .*22022') { throw "The session $name did not answer: $got" }
+    "The session $name answered: $got"
+}
+Test-Saved 'zz-good' {}
+Set-Front
+$shell.SendKeys('^+u')
+Start-Sleep 8
+Get-Shot 'zz-good-files'
+$shell.SendKeys('{ESC}')
+Start-Sleep 1
+# The other one asks in the terminal: first about a server never seen, and then for the password, since the saved one is wrong.
+Test-Saved 'zz-wrong' {
+    Get-Shot 'zz-asks-host'
+    Set-Front
+    $shell.SendKeys('yes~')
+    Start-Sleep 8
+    Get-Shot 'zz-asks-password'
+    Set-Front
+    $shell.SendKeys("$pass~")
+    Start-Sleep 8
+}
+Set-Front
+$shell.SendKeys('^+u')
+Start-Sleep 10
+Get-Shot 'zz-wrong-files'
+$shell.SendKeys('{ESC}')
+Start-Sleep 1
 Set-Front
 $shell.SendKeys('^+u')
 Start-Sleep 6
@@ -106,6 +193,8 @@ foreach ($at in @(50, 171), @(747, 239)) {
 Get-Shot 'fonts'
 Stop-Process -Id $p.Id
 Stop-Service sshd
+Remove-LocalUser bt-saved
+foreach ($name in '127.0.0.1', 'localhost') { cmdkey "/delete:BloodyTerm:bt-saved@${name}:22022" }
 Start-Sleep 2
 $p = Start-Process "$dir\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
 Start-Sleep 3

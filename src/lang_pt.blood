@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const PORTUGUESE: [(str, str); 578] = [
+pub const PORTUGUESE: [(str, str); 580] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -580,4 +580,6 @@ pub const PORTUGUESE: [(str, str); 578] = [
     ("My theme", "Meu tema"),
     ("There is already a theme with that name", "Já existe um tema com esse nome"),
     ("Click a color to type another one. The changes stay in this theme.", "Clique em uma cor para escrever outra. As mudanças ficam neste tema."),
+    ("The password is kept in Windows Credential Manager.", "A senha fica no Gerenciador de Credenciais do Windows."),
+    ("The SSH of this computer is too old to use a saved password: update Windows", "O SSH deste computador é antigo demais para usar uma senha salva: atualize o Windows"),
 ]

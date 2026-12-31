@@ -4,6 +4,12 @@ namespace bloodyterm
 pub extern service System {
     fn fonts(fixed: i32, mut out: [u8]) -> u64 = "bt_fonts"
     fn compact_bar(mut lights: [f32]) = "bt_compact_bar"
+    /// Solo en Windows: el Administrador de credenciales, la consola de ssh y cortar al ssh que nos llamó.
+    fn secret_put(key: [u8], value: [u8]) -> i32 = "bt_secret_put"
+    fn secret_get(key: [u8], mut out: [u8]) -> i64 = "bt_secret_get"
+    fn secret_drop(key: [u8]) = "bt_secret_drop"
+    fn ask(prompt: [u8], show: i32, mut out: [u8]) -> i64 = "bt_ask"
+    fn quit_ssh() -> i32 = "bt_quit_ssh"
 }
 
 /// Familias instaladas, por orden alfabético y sin repetir. Vacío si el sistema no las sabe listar.

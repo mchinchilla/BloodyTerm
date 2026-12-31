@@ -359,7 +359,7 @@ priv fn put_attrs(mut a: Ask, i: FtpItem) {
 }
 
 /// El programa cuando hace de ayudante: `--ftp cifrado equipo puerto usuario huella`. `key` es dónde está la contraseña.
-pub fn ftp_main(args: [str], key: str) -> u8 needs { Curl, std.os.Libc, std.sys.Process, std.sys.Env } {
+pub fn ftp_main(args: [str], key: str) -> u8 needs { Curl, std.os.Libc, std.sys.Process, std.sys.Env, System } {
     if args.len() != 6 { return 2 }
     let f = Ftp { tls: args[1].clone(), host: args[2].clone(), port: (try std.num.parse_u64(args[3])).ok() ?? 21, plain_items: std.Map.new<str, FtpItem>() }
     let (user, pin): (str, str) = (args[4].clone(), args[5].clone())

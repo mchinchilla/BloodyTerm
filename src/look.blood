@@ -113,7 +113,8 @@ pub fn pump_look(mut a: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel
         .Main(d) => { let _ = try a.files.queue.insert(0, .List(d)); a.dirty = true }
         .List(d) => { let _ = jobs.send(.List(d)); a.dirty = true }
         .Open(d) => if a.files.host is .Some(h) {
-            let _ = jobs.send(.Open { host: h.clone(), home: a.home.clone(), dir: d, env: files_env(h, a.data), only: true })
+            let env = files_env(h, a.data)
+            let _ = jobs.send(.Open { host: h.quiet(env), home: a.home.clone(), dir: d, env, only: true })
             a.dirty = true
         },
         .Hang => {
