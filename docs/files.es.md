@@ -8,6 +8,16 @@ Dos paneles, este equipo y el remoto. Navegar, subir y bajar archivos y carpetas
 
 Nunca reemplaza un archivo sin preguntar, y una copia cortada nunca deja un archivo a medias con el nombre bueno. En este equipo borrar es mover a la Papelera; en el servidor es definitivo.
 
+## Arrastrar y soltar
+
+Arrastrá una fila al otro panel para subirla o bajarla. Si está marcada, va con todo lo marcado. El panel donde va a caer se ilumina, y Esc cancela.
+
+![Dos archivos marcados, camino al servidor](screenshots/drag.png)
+
+En macOS también podés arrastrar archivos y carpetas desde el Finder al panel del servidor: se suben a la carpeta que esté abierta ahí.
+
+Funciona igual que los botones Subir y Bajar: siempre copia, el original se queda, y pregunta antes de reemplazar un archivo. Todavía no se puede arrastrar del servidor al Finder, ni desde el Explorador de archivos de Windows.
+
 ## FTP y FTPS
 
 Se eligen al crear la sesión, o se escriben en ⌘N: `ftp://usuario@equipo`, `ftps://equipo:990`. No tienen terminal: abrir la sesión muestra sus archivos, con lo mismo que por SFTP.

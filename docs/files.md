@@ -8,6 +8,16 @@ Two panes, this computer and the remote one. Browse, upload and download files a
 
 It never replaces a file without asking, and an interrupted copy never leaves a half-written file under the real name. On this computer deleting means moving to the Trash; on the server it is permanent.
 
+## Drag and drop
+
+Drag a row to the other pane to upload or download it. If it is checked, everything checked goes with it. The pane where it will land lights up, and Esc cancels.
+
+![Two marked files on their way to the server](screenshots/drag.png)
+
+On macOS you can also drag files and folders from Finder to the server's pane: they are uploaded to the folder that is open there.
+
+It works like the Upload and Download buttons: it always copies, the original stays, and it asks before replacing a file. Dragging from the server to Finder, or from File Explorer on Windows, does not work yet.
+
 ## FTP and FTPS
 
 Chosen when creating the session, or typed in ⌘N: `ftp://user@host`, `ftps://host:990`. They have no terminal: opening the session shows its files, with the same features as over SFTP.

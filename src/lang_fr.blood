@@ -1,7 +1,7 @@
 /// Francés. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const FRENCH: [(str, str); 582] = [
+pub const FRENCH: [(str, str); 583] = [
     ("Accent", "Accent"),
     ("All", "Tous"),
     ("Animations", "Animations"),
@@ -282,6 +282,7 @@ pub const FRENCH: [(str, str); 582] = [
     ("Replace all {}", "Remplacer les {}"),
     ("Skip all {}", "Ignorer les {}"),
     ("Select all", "Tout cocher"),
+    ("{} items", "{} éléments"),
     ("Select none", "Tout décocher"),
     ("Select {}", "Sélectionner {}"),
     ("Deleting {}", "Suppression de {}"),

@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const GERMAN: [(str, str); 582] = [
+pub const GERMAN: [(str, str); 583] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -282,6 +282,7 @@ pub const GERMAN: [(str, str); 582] = [
     ("Replace all {}", "Alle {} ersetzen"),
     ("Skip all {}", "Alle {} überspringen"),
     ("Select all", "Alle auswählen"),
+    ("{} items", "{} Objekte"),
     ("Select none", "Auswahl aufheben"),
     ("Select {}", "{} auswählen"),
     ("Deleting {}", "{} wird gelöscht"),

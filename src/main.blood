@@ -303,6 +303,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str, jobs: std.sync.Cha
             if acts.len() > 0 { apply(mut a, mut r, id, move acts) }
         }
         list_dirs(mut a)
+        tend_drops(mut a, mut r)
         pump_look(mut a, looks, seen_news, look_pid)
         pump_files(mut a, mut r, jobs, news, stop)
         pump_script(mut a, mut r, scripts, script_news, answers, script_pid)

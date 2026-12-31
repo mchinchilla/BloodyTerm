@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const PORTUGUESE: [(str, str); 582] = [
+pub const PORTUGUESE: [(str, str); 583] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -282,6 +282,7 @@ pub const PORTUGUESE: [(str, str); 582] = [
     ("Replace all {}", "Substituir todos os {}"),
     ("Skip all {}", "Ignorar todos os {}"),
     ("Select all", "Selecionar tudo"),
+    ("{} items", "{} itens"),
     ("Select none", "Desmarcar tudo"),
     ("Select {}", "Selecionar {}"),
     ("Deleting {}", "Apagando {}"),

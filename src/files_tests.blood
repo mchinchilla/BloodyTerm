@@ -122,3 +122,45 @@ test "si la carpeta pedida no existe se abre otra en la misma conexión" {
         assert first_listing("/no/existe/esto") is .Some(d) && d.starts_with("/") && d != "/no/existe/esto"
     }
 }
+
+test "arrastrar lleva lo marcado, o solo la fila si no estaba marcada" {
+    let f = filled()
+    f.far.toggle(1)
+    let one = f.lift(.Remote, 0)
+    assert one.len() == 1 && one[0].name == "b.txt"
+    f.far.toggle(0)
+    assert f.lift(.Remote, 1).len() == 2
+    assert f.lift(.Remote, 9).is_empty()
+}
+
+test "lo arrastrado sale de la carpeta donde empezó aunque la lista cambie" {
+    let f = filled()
+    let items = f.lift(.Local, 0)
+    f.near.fill("/otra", [], 0)
+    assert f.copy_items(.Local, "/casa", items) == 1
+    assert f.queue[0] == .PutTree { from: "/casa/carpeta", to: "/srv/carpeta" }
+    // Un nombre raro del servidor no puede escribir fuera de la carpeta.
+    assert f.copy_items(.Remote, "/srv", [Entry { name: "../x", dir: false }]) == 0 && f.queue.len() == 1
+}
+
+test "un temblor del mouse no es un arrastre" {
+    let d = FileDrag { from: .Local, dir: "/casa", items: [], start: (100.0, 100.0), at: (100.0, 100.0) }
+    assert !d.move_to(102.0, 101.0) && !d.on
+    assert d.move_to(110.0, 101.0) && d.on
+    assert !d.move_to(100.0, 100.0) && d.on
+}
+
+test "las rutas del Finder vienen separadas por ceros" {
+    assert split_paths(std.bytes.of_str("/a/uno\0/b/año nuevo\0").view_of()) == ["/a/uno", "/b/año nuevo"]
+    assert split_paths(std.bytes.of_str("").view_of()).is_empty()
+}
+
+test "soltar lo marcado lo desmarca, y una fila suelta no toca las marcas" {
+    let f = filled()
+    f.near.toggle(1)
+    let loose = FileDrag { from: .Local, dir: "/casa", items: f.lift(.Local, 0), start: (0.0, 0.0), at: (0.0, 0.0) }
+    assert f.land(loose) == 1 && f.near.picked.len() == 1
+    let marked = FileDrag { from: .Local, dir: "/casa", items: f.lift(.Local, 1), marked: true, start: (0.0, 0.0), at: (0.0, 0.0) }
+    assert f.land(marked) == 1 && f.near.picked.is_empty()
+    assert f.queue[1] == .Put { from: "/casa/a.txt", to: "/srv/a.txt", replace: false }
+}

@@ -385,27 +385,33 @@ pub fn FileSide.scroll(mut s: FileSide, by: f32, rows: f32) {
 
 /// Pide copiar lo marcado en `from` a la carpeta que se ve del otro lado. Las carpetas van con todo adentro.
 pub fn Files.copy_from(mut f: Files, from: Place) -> u64 {
-    let jobs: Vec<Job> = []
-    match from {
-        .Local => for i in f.near.picked {
-            if i < f.near.list.len() {
-                let n = f.near.list[i].name
-                let (from, to) = (std.path.join(f.near.dir, n), remote_join(f.far.dir, n))
-                jobs.push(if f.near.list[i].dir { .PutTree { from, to } } else { .Put { from, to, replace: false } })
-            }
-        },
-        .Remote => for i in f.far.picked {
-            if i < f.far.list.len() && plain_name(f.far.list[i].name) {
-                let n = f.far.list[i].name
-                let (from, to) = (remote_join(f.far.dir, n), std.path.join(f.near.dir, n))
-                jobs.push(if f.far.list[i].dir { .GetTree { from, to } } else { .Get { from, to, replace: false } })
-            }
-        },
-    }
-    let n = jobs.len()
-    f.fresh_start()
-    for j in jobs { f.queue.push(j.clone()) }
+    let s = f.side(from)
+    let dir: str = s.dir.clone()
+    let items: Vec<Entry> = []
+    for i in s.picked { if i < s.list.len() { items.push(s.list[i].clone()) } }
+    let n = f.copy_items(from, dir, items)
     if from is .Local { f.near.picked = [] } else { f.far.picked = [] }
+    n
+}
+
+/// Pide copiar `items`, que están en `dir` de un lado, a la carpeta que se ve del otro.
+pub fn Files.copy_items(mut f: Files, from: Place, dir: str, items: Vec<Entry>) -> u64 {
+    f.fresh_start()
+    let n: u64 = 0
+    for e in items {
+        if from is .Remote && !plain_name(e.name) { continue }
+        n += 1
+        match from {
+            .Local => {
+                let (from, to) = (std.path.join(dir, e.name), remote_join(f.far.dir, e.name))
+                f.queue.push(if e.dir { .PutTree { from, to } } else { .Put { from, to, replace: false } })
+            }
+            .Remote => {
+                let (from, to) = (remote_join(dir, e.name), std.path.join(f.near.dir, e.name))
+                f.queue.push(if e.dir { .GetTree { from, to } } else { .Get { from, to, replace: false } })
+            }
+        }
+    }
     n
 }
 
@@ -426,7 +432,7 @@ pub fn Files.stop_copies(mut f: Files) {
     if f.now is .Some(j) && j.is_work() { f.stopping = true }
 }
 
-priv fn Files.skip(mut f: Files, what: str, why: str, n: u64) {
+pub fn Files.skip(mut f: Files, what: str, why: str, n: u64) {
     f.skipped += n
     f.skip_what = what.clone()
     f.skip_why = why.clone()

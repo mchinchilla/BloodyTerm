@@ -235,6 +235,9 @@ pub struct App {
     pub aliases: Vec<str>,
     pub form: HostForm,
     pub files: Files,
+    pub file_drag: Option<FileDrag> = .None,
+    /// Hay archivos del Finder encima del servidor.
+    pub finder_over: bool = false,
     pub closed: Vec<Closed>,
     /// Paneles que reciben a la vez lo que se escribe en uno de ellos. Vacío es apagado.
     pub cast: Vec<u64> = [],

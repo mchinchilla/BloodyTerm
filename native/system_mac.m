@@ -188,3 +188,94 @@ void bt_hold_letters(int32_t on) {
     old_mark = replace(view, @selector(setMarkedText:selectedRange:replacementRange:), (IMP)mark_text);
     old_interpret = replace(view, @selector(interpretKeyEvents:), (IMP)interpret);
 }
+
+// Archivos arrastrados desde el Finder. `pkg/ui` (Blood 0.0.27) no los recibe: se le agrega a su vista lo que macOS pide.
+// Acá solo se anota; la app pregunta en cada vuelta con `bt_drop_zone`.
+static NSRect drop_area;            // En partes de la vista, desde arriba.
+static bool drop_over;
+static NSMutableData *dropped;      // Rutas, cada una terminada en cero.
+
+static NSDragOperation drag_over(id view, SEL sel, id<NSDraggingInfo> info) {
+    (void)sel;
+    NSRect b = [view bounds];
+    NSPoint p = [view convertPoint:info.draggingLocation fromView:nil];
+    drop_over = false;
+    if (b.size.width < 1 || b.size.height < 1 || !(info.draggingSourceOperationMask & NSDragOperationCopy)) return NSDragOperationNone;
+    CGFloat x = (p.x - b.origin.x) / b.size.width, y = (p.y - b.origin.y) / b.size.height;
+    if (![view isFlipped]) y = 1 - y;
+    drop_over = x >= NSMinX(drop_area) && x < NSMaxX(drop_area) && y >= NSMinY(drop_area) && y < NSMaxY(drop_area);
+    return drop_over ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+static void drag_out(id view, SEL sel, id<NSDraggingInfo> info) { (void)view; (void)sel; (void)info; drop_over = false; }
+
+static BOOL drag_ready(id view, SEL sel, id<NSDraggingInfo> info) { return drag_over(view, sel, info) != NSDragOperationNone; }
+
+static BOOL drag_drop(id view, SEL sel, id<NSDraggingInfo> info) {
+    bool here = drag_over(view, sel, info) != NSDragOperationNone;
+    drop_over = false;
+    if (!here) return NO;
+    NSArray<NSURL *> *urls = [info.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    bool any = false;
+    for (NSURL *u in urls) {
+        // El Finder puede mandar un número de archivo en lugar de la ruta.
+        NSURL *f = u.filePathURL ?: u;
+        NSString *folder = f.path.stringByDeletingLastPathComponent, *name = nil;
+        // El nombre tal como está en el disco: las tildes se pueden escribir de dos maneras.
+        if (![f getResourceValue:&name forKey:NSURLNameKey error:NULL] || !name.length) name = f.path.lastPathComponent;
+        const char *path = [folder stringByAppendingPathComponent:name].UTF8String;
+        if (!path || !*path) continue;
+        if (!dropped) dropped = [NSMutableData new];
+        [dropped appendBytes:path length:strlen(path) + 1];
+        any = true;
+    }
+    return any;
+}
+
+static bool drop_ready(void) {
+    static bool ready;
+    if (ready) return true;
+    Class c = NSClassFromString(@"UiMetalView");
+    if (!c || !NSApp) return false;
+    for (NSWindow *w in NSApp.windows) {
+        NSMutableArray<NSView *> *left = [NSMutableArray new];
+        if (w.contentView) [left addObject:w.contentView];
+        while (left.count) {
+            NSView *v = left.lastObject;
+            [left removeLastObject];
+            [left addObjectsFromArray:v.subviews];
+            if (![v isKindOfClass:c]) continue;
+            // Los tipos de `NSDraggingDestination`, para que el sistema los llame bien.
+            const struct { SEL sel; IMP to; } add[] = {
+                {@selector(draggingEntered:), (IMP)drag_over}, {@selector(draggingUpdated:), (IMP)drag_over}, {@selector(draggingExited:), (IMP)drag_out},
+                {@selector(prepareForDragOperation:), (IMP)drag_ready}, {@selector(performDragOperation:), (IMP)drag_drop},
+            };
+            for (size_t i = 0; i < sizeof add / sizeof *add; i++) {
+                Method m = class_getInstanceMethod(NSView.class, add[i].sel);
+                struct objc_method_description d = protocol_getMethodDescription(@protocol(NSDraggingDestination), add[i].sel, NO, YES);
+                const char *types = m ? method_getTypeEncoding(m) : d.types;
+                if (types) class_replaceMethod(c, add[i].sel, add[i].to, types);
+            }
+            [v registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+            ready = true;
+        }
+    }
+    return ready;
+}
+
+int64_t bt_drop_zone(const float *zone, size_t n) {
+    @autoreleasepool {
+        if (n < 4 || !drop_ready()) return 0;
+        drop_area = NSMakeRect(zone[0], zone[1], zone[2], zone[3]);
+        if (zone[2] <= 0) drop_over = false;
+        return (int64_t)dropped.length * 2 + (drop_over ? 1 : 0);
+    }
+}
+
+uint64_t bt_drop_take(uint8_t *out, size_t cap) {
+    size_t n = dropped.length;
+    if (n > cap) return 0;
+    if (n) memcpy(out, dropped.bytes, n);
+    dropped = nil;
+    return n;
+}

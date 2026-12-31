@@ -52,6 +52,7 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 **Files** · [details](docs/files.md)
 
 - Two panes over SFTP, FTP and FTPS, with whole folders.
+- Drag and drop between the panes, and from Finder on macOS.
 - Interrupted copies go on from where they were.
 - One-way folder synchronization, with exclusions.
 - Permissions, on both sides and on several files at once.
@@ -69,6 +70,8 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 |---|:---:|:---:|
 | Terminal, SSH and SFTP | ✓ | ✓ |
 | Saved passwords | ✓ | ✓ |
+| Drag and drop between panes | ✓ | ✓ |
+| Drag and drop from Finder or File Explorer | ✓ | – |
 | Automatic reconnection | ✓ | – |
 | Telnet and serial port | ✓ | – |
 | FTP and FTPS | ✓ | – |
@@ -82,7 +85,7 @@ Daily use has only been on macOS with Apple Silicon. Windows is new: every chang
 |---|---|
 | [Terminal](docs/terminal.md) | Accents, buttons, command window, recording, writing in several sessions |
 | [Connections](docs/connections.md) | Saved sessions, SSH, Telnet, serial port, passwords, SecureCRT import |
-| [Files](docs/files.md) | SFTP, FTP, resuming, synchronizing, permissions |
+| [Files](docs/files.md) | SFTP, FTP, drag and drop, resuming, synchronizing, permissions |
 | [Scripts](docs/scripts.md) | The `crt` object, recording scripts, scripts on connect |
 | [Security and your data](docs/security.md) | What is encrypted, where passwords and settings are kept |
 | [Development](docs/development.md) | Building, testing, adding a language, releasing |
@@ -109,7 +112,7 @@ Daily use has only been on macOS with Apple Silicon. Windows is new: every chang
 
 ## What is missing
 
-- Changing the owner; several copies at once.
+- Changing the owner; several copies at once; dragging files from the server to Finder, or from File Explorer on Windows.
 - Rlogin; Zmodem and similar; automatic user and password in telnet; pauses between lines when pasting into a serial port.
 - In scripts: `Screen.Print`, almost all the global options of `crt.Config`, and VBScript or JScript ones.
 - Several button bars; pauses between commands; importing SecureCRT's buttons; in recordings, overwriting the previous file when connecting.

@@ -26,6 +26,7 @@ pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
         a.focused = k == ui.engine.EV_FOCUS
         r.grab = .None
         r.drag = .None
+        if a.file_drag is .Some(_) { a.file_drag = .None; a.dirty = true }
         if a.focus_ix() is .Some(i) { let _ = to_input(a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), "") }
         if a.focused && a.active < a.veins.len() {
             for id in a.veins[a.active].tree.leaves() {
@@ -49,6 +50,11 @@ pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
             if !text.is_empty() { on_event(mut a, mut r, ev, text) }
             return
         }
+    }
+    if k == ui.engine.EV_KEY && a.file_drag is .Some(d) && d.on {
+        // Mientras se arrastra no se escribe, y Esc lo cancela.
+        if ev.a == ui.engine.HOST_KEY_ESCAPE { a.file_drag = .None; a.dirty = true }
+        return
     }
     if k == ui.engine.EV_KEY && on_shortcut(mut a, mut r, ev) { return }
     if k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT || k == ui.engine.EV_COMMIT || k == ui.engine.EV_PREEDIT || k == ui.engine.EV_KEY_UP {
@@ -209,6 +215,7 @@ priv fn on_pointer(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys 
         if ev.kind == ui.engine.EV_UP { r.grab = .None }
         return
     }
+    if drag_files(mut a, mut r, ev, button) { return }
     if !a.overlay.shown() && !over_find(a, x, y) {
         if ev.kind == ui.engine.EV_DOWN && button is .Left && divider_at(a, x, y) is .Some(d) {
             r.drag = .Some(d)
@@ -226,6 +233,62 @@ priv fn on_pointer(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys 
     if r.side_press && a.pending.len() > had { a.pending = side_click(a.pending.view_of(), had) }
     if ev.kind == ui.engine.EV_UP { r.side_press = false }
     set_cursor(a, mut r)
+}
+
+/// Arrastrar filas de un panel de archivos al otro. Devuelve verdadero si el evento ya se usó.
+priv fn drag_files(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, button: ui.Button) -> bool needs { Sys } {
+    let (x, y) = (r.px, r.py)
+    if ev.kind == ui.engine.EV_DOWN {
+        a.file_drag = .None
+        if a.overlay is .Files && button is .Left && a.file_row_at(x, y) is .Some((p, i)) {
+            a.file_drag = .Some(FileDrag { from: p, dir: a.files.side(p).dir.clone(), items: a.files.lift(p, i), marked: a.files.side(p).picked.contains(i), start: (x, y), at: (x, y) })
+        }
+        return false
+    }
+    let .Some(d) = a.file_drag else { return false }
+    // Un cuadro que se abrió en el camino, como el de reemplazar, corta el arrastre.
+    if !(a.overlay is .Files) { a.file_drag = .None; a.dirty = true; return false }
+    if ev.kind == ui.engine.EV_UP {
+        if !d.on { a.file_drag = .None; return false }
+        let _ = a.drop_files()
+        return true
+    }
+    let now = d.clone()
+    let began = now.move_to(x, y)
+    let on = now.on
+    a.file_drag = .Some(move now)
+    if began {
+        // La escena espera que se suelte: se le dice que fue afuera, así no lo toma como un clic.
+        let had = a.pending.len()
+        if (ui.engine.HostEvent { kind: ui.engine.EV_UP, a: -16000, b: -16000, ..ev }).input(-1000.0, -1000.0) is .Some(inp) { r.scene.input_with(mut a, inp, draw, on_msg) }
+        while a.pending.len() > had { let _ = try a.pending.pop() }
+    }
+    if on { a.dirty = true }
+    on
+}
+
+/// Archivos del Finder: avisa dónde se pueden soltar y sube los que se soltaron.
+pub fn tend_drops(mut a: App, mut r: Rig) needs { Sys } {
+    if std.os.target() is .MacOs {} else { return }
+    let zone = a.finder_zone()
+    let state = System.drop_zone(zone)
+    let over = state & 1 != 0
+    if over != a.finder_over { a.finder_over = over; a.dirty = true }
+    if state < 2 { return }
+    let buf: Vec<u8> = []
+    for _ in 0..(state / 2).to_u64() { buf.push(0) }
+    let n = std.num.min(System.drop_take(mut buf), buf.len())
+    // Entre que se soltó y ahora pudo abrirse otro cuadro o cortarse la conexión.
+    if !(a.overlay is .Files) || !a.files.ready { return }
+    r.last_io = a.now
+    for path in split_paths(buf[0..n]) {
+        let name = base_name(path)
+        let up = (try std.path.parent(path)).ok() ?? ""
+        if !plain_name(name) || up.is_empty() { a.files.skip(name, "That name is not valid", 1); continue }
+        let dir = if (try stat_real(path)).ok() is .Some(st) { st.kind is .Dir } else { false }
+        let _ = a.files.copy_items(.Local, up, [Entry { name: name.clone(), dir }])
+    }
+    a.dirty = true
 }
 
 /// Lo que queda de un clic que no es el izquierdo: sobre un botón guardado lo edita, y en lo demás no hace nada.

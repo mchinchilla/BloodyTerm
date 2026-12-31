@@ -6,6 +6,10 @@ pub extern service System {
     fn compact_bar(mut lights: [f32]) = "bt_compact_bar"
     /// Solo en macOS: que mantener una letra apretada muestre sus acentos, o que la repita.
     pub fn hold_letters(on: i32) = "bt_hold_letters"
+    /// Solo en macOS: dónde se aceptan archivos del Finder, en partes de la ventana. El primer bit dice si hay alguno encima; el resto, cuántos bytes esperan.
+    pub fn drop_zone(zone: [f32]) -> i64 = "bt_drop_zone"
+    /// Las rutas que se soltaron, cada una terminada en cero.
+    pub fn drop_take(mut out: [u8]) -> u64 = "bt_drop_take"
     /// Solo en Windows: el Administrador de credenciales, la consola de ssh y cortar al ssh que nos llamó.
     fn secret_put(key: [u8], value: [u8]) -> i32 = "bt_secret_put"
     fn secret_get(key: [u8], mut out: [u8]) -> i64 = "bt_secret_get"

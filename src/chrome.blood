@@ -80,6 +80,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             .Quit(n) => draw_confirm(a, mut v, lit, a.t("Quit BloodyTerm?"),
                 if n == 1 { a.t("One tab is still working and will be stopped.") } else { a.t1("{} tabs are still working and will be stopped.", "$n") }, "", a.t("Quit")),
         }
+        if a.overlay is .Files { draw_drag(a, mut v) }
         draw_toast(a, mut v)
     }
 }

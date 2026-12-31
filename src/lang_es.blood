@@ -1,7 +1,7 @@
 /// Español. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const SPANISH: [(str, str); 582] = [
+pub const SPANISH: [(str, str); 583] = [
     ("Accent", "Acento"),
     ("All", "Todas"),
     ("Animations", "Animaciones"),
@@ -282,6 +282,7 @@ pub const SPANISH: [(str, str); 582] = [
     ("Replace all {}", "Reemplazar los {}"),
     ("Skip all {}", "Saltear los {}"),
     ("Select all", "Marcar todo"),
+    ("{} items", "{} elementos"),
     ("Select none", "Desmarcar todo"),
     ("Select {}", "Marcar {}"),
     ("Deleting {}", "Borrando {}"),

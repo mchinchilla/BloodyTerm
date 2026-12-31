@@ -1,0 +1,95 @@
+/// Arrastrar archivos: de un panel al otro, y desde el Finder al servidor.
+namespace bloodyterm
+
+/// Cuánto hay que mover el mouse apretado para que sea un arrastre y no un clic.
+priv const FAR_ENOUGH: f32 = 5.0
+
+/// Lo que se está arrastrando. Se anota al empezar: la lista puede actualizarse en el camino.
+pub struct FileDrag {
+    pub from: Place,
+    pub dir: str,
+    pub items: Vec<Entry>,
+    /// Dónde se apretó el botón, y dónde está ahora el mouse.
+    pub start: (f32, f32),
+    pub at: (f32, f32),
+    /// Es lo que estaba marcado, no una fila suelta.
+    pub marked: bool = false,
+    /// Ya se movió lo suficiente.
+    pub on: bool = false,
+}
+
+/// Lo que se arrastra al apretar en la fila `i`: todo lo marcado si está marcada, y si no solo ella.
+pub fn Files.lift(f: Files, p: Place, i: u64) -> Vec<Entry> {
+    let s = f.side(p)
+    let out: Vec<Entry> = []
+    if i >= s.list.len() { return out }
+    if !s.picked.contains(i) { out.push(s.list[i].clone()); return out }
+    for x in s.picked { if x < s.list.len() { out.push(s.list[x].clone()) } }
+    out
+}
+
+/// Mueve el arrastre. Devuelve si recién ahora dejó de ser un clic.
+pub fn FileDrag.move_to(mut d: FileDrag, x: f32, y: f32) -> bool {
+    d.at = (x, y)
+    if d.on || std.f32.abs(x - d.start.0) + std.f32.abs(y - d.start.1) < FAR_ENOUGH { return false }
+    d.on = true
+    true
+}
+
+/// Lado al que caería: el otro, y solo con conexión.
+pub fn App.drag_target(a: App) -> Option<Place> {
+    if !(a.overlay is .Files) || !a.files.ready { return .None }
+    if a.finder_over { return .Some(.Remote) }
+    let .Some(d) = a.file_drag else { return .None }
+    if !d.on { return .None }
+    let to = a.file_list_at(d.at.0, d.at.1)
+    if to is .Some(p) && p != d.from { to } else { .None }
+}
+
+/// Copia lo que se soltó. Falso si no era un lugar donde soltar.
+pub fn App.drop_files(mut a: App) -> bool {
+    let to = a.drag_target()
+    let .Some(d) = std.mem.take(mut a.file_drag) else { return false }
+    a.dirty = true
+    if to is .None { return false }
+    a.files.land(d) > 0
+}
+
+/// Copia lo arrastrado al otro lado. Como con el botón, lo marcado que ya se mandó deja de estar marcado.
+pub fn Files.land(mut f: Files, d: FileDrag) -> u64 {
+    let n = f.copy_items(d.from, d.dir, d.items)
+    if d.marked && f.side(d.from).dir == d.dir { if d.from is .Local { f.near.picked = [] } else { f.far.picked = [] } }
+    n
+}
+
+/// Rutas separadas por ceros, como las manda `bt_drop_take`.
+pub fn split_paths(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] != 0 { continue }
+        if i > from { out.push(std.text.from_utf8_lossy(bytes[from..i])) }
+        from = i + 1
+    }
+    out
+}
+
+/// El cartel que acompaña al mouse.
+pub fn draw_drag(a: App, mut v: ui.View<Msg>) {
+    let .Some(d) = a.file_drag else { return }
+    if !d.on || d.items.is_empty() { return }
+    let ok = a.drag_target() is .Some(_)
+    let f = ui.Font.sized(a.look.font, UI_MEDIUM)
+    let label = clip(mut v, if d.items.len() == 1 { d.items[0].name.clone() } else { a.t1("{} items", "${d.items.len()}") }, f, 220.0)
+    let w = v.measure_text(label, f) + 24.0
+    let x = std.f32.max(0.0, std.f32.min(d.at.0 + 12.0, a.win_w - w - 4.0))
+    let y = std.f32.max(0.0, std.f32.min(d.at.1 + 10.0, a.win_h - 34.0))
+    v.col("drag", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ink(if ok { a.look.accent } else { a.look.selected })), radius: a.look.r_small, overlay: true, blocks_input: false })
+        v.row("chip", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: 28.0 }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            let t = txt(mut v, a.look.text, a.look.font, UI_MEDIUM)
+            v.text("t", label, t)
+        }
+    }
+    v.decorative()
+}

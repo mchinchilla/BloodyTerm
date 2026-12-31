@@ -24,7 +24,7 @@ The copy, resume and synchronize tests can also run against an FTP server; it is
 
 Daily use has only been on macOS with Apple Silicon; the Intel half has only been tried under Rosetta.
 
-On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH, with a key and with a saved password, to a server on the same machine; copying files is tested on x64.
+On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH, with a key and with a saved password, to a server on the same machine; copying files is tested on x64. Dragging between the panes has only been tried on macOS.
 
 Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal: save it in the session.
 

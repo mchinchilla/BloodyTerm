@@ -52,6 +52,7 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 **Archivos** · [detalles](docs/files.es.md)
 
 - Dos paneles por SFTP, FTP y FTPS, con carpetas enteras.
+- Arrastrar y soltar entre los paneles, y desde el Finder en macOS.
 - Las copias cortadas siguen desde donde quedaron.
 - Sincronizar carpetas en un sentido, con exclusiones.
 - Permisos, en los dos lados y en varios archivos a la vez.
@@ -69,6 +70,8 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 |---|:---:|:---:|
 | Terminal, SSH y SFTP | ✓ | ✓ |
 | Contraseñas guardadas | ✓ | ✓ |
+| Arrastrar entre los paneles | ✓ | ✓ |
+| Arrastrar desde el Finder o el Explorador | ✓ | – |
 | Reconexión automática | ✓ | – |
 | Telnet y puerto serie | ✓ | – |
 | FTP y FTPS | ✓ | – |
@@ -82,7 +85,7 @@ El uso diario fue sólo en macOS con Apple Silicon. Windows es nuevo: cada cambi
 |---|---|
 | [Terminal](docs/terminal.es.md) | Acentos, botones, ventana de comandos, registro, escribir en varias sesiones |
 | [Conexiones](docs/connections.es.md) | Sesiones guardadas, SSH, Telnet, puerto serie, contraseñas, importar de SecureCRT |
-| [Archivos](docs/files.es.md) | SFTP, FTP, seguir copias, sincronizar, permisos |
+| [Archivos](docs/files.es.md) | SFTP, FTP, arrastrar y soltar, seguir copias, sincronizar, permisos |
 | [Scripts](docs/scripts.es.md) | El objeto `crt`, grabar scripts, scripts al conectar |
 | [Seguridad y tus datos](docs/security.es.md) | Qué se cifra, dónde quedan las contraseñas y la configuración |
 | [Desarrollo](docs/development.es.md) | Compilar, probar, agregar un idioma, publicar |
@@ -109,7 +112,7 @@ El uso diario fue sólo en macOS con Apple Silicon. Windows es nuevo: cada cambi
 
 ## Qué falta
 
-- Cambiar el dueño; varias copias a la vez.
+- Cambiar el dueño; varias copias a la vez; arrastrar archivos del servidor al Finder, o desde el Explorador de archivos de Windows.
 - Rlogin; Zmodem y similares; usuario y contraseña automáticos en telnet; pausas entre renglones al pegar en un puerto serie.
 - En los scripts: `Screen.Print`, casi todas las opciones generales de `crt.Config`, y los de VBScript o JScript.
 - Varias barras de botones; pausas entre comandos; importar los botones de SecureCRT; en el registro, pisar el archivo anterior al conectar.
