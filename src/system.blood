@@ -4,6 +4,8 @@ namespace bloodyterm
 pub extern service System {
     fn fonts(fixed: i32, mut out: [u8]) -> u64 = "bt_fonts"
     fn compact_bar(mut lights: [f32]) = "bt_compact_bar"
+    /// Solo en macOS: que mantener una letra apretada muestre sus acentos, o que la repita.
+    pub fn hold_letters(on: i32) = "bt_hold_letters"
     /// Solo en Windows: el Administrador de credenciales, la consola de ssh y cortar al ssh que nos llamó.
     fn secret_put(key: [u8], value: [u8]) -> i32 = "bt_secret_put"
     fn secret_get(key: [u8], mut out: [u8]) -> i64 = "bt_secret_get"
@@ -40,4 +42,11 @@ pub fn font_names(text: str) -> Vec<str> {
         let _ = try out.insert(at, name)
     }
     out
+}
+
+/// Lo que macOS manda al elegir un acento: cuántas letras hay que borrar antes, y el texto. Ver `insert_text` en `system_mac.m`.
+pub fn split_erase(ime: str) -> (u64, str) {
+    let n = 0u64
+    while n < ime.len() && ime.byte(n) == 127 { n += 1 }
+    (n, ime[n..ime.len()].clone())
 }

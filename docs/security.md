@@ -1,0 +1,28 @@
+[← Back to the README](../README.md) · **English** · [Español](security.es.md)
+
+# Security and your data
+
+## Security
+
+- **A script is a program**: it can do on this computer everything your user can, just as in SecureCRT. Read it before running it. BloodyTerm only runs the ones in its folder, and by itself only those you chose as a session's "Script on connect". It sends nothing to an SSH session that has not logged in yet; in telnet and serial that cannot be told.
+- **Telnet encrypts nothing**, not even the password: use it only on a network you trust. That is why BloodyTerm does not save telnet passwords.
+- In telnet and serial the user and password are asked for inside the session, and BloodyTerm cannot tell that from an open session: a button can land on that prompt. ⇧⌘I does not add them to the group; they are added by hand.
+- **Unencrypted FTP sends the password and the files in plain sight**. A new session comes with TLS, and if the server does not offer it, it does not connect: it never falls back to plain FTP by itself.
+- In FTPS, if the certificate cannot be verified, its fingerprint is shown and you are asked, before sending the user and password. The accepted fingerprint stays in the session; if it changes later, it warns you and does not log in. To compare it, on the server (or ask whoever runs it):
+
+      openssl x509 -in certificate.pem -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
+
+- FTPS uses the system's `libcurl`, with TLS 1.2: with 1.3 it cannot reuse the session, and many servers require that. It only uses 1.3 if the server accepts nothing else.
+- SSH encryption and authentication are done by the **system's OpenSSH**, not by Blood: Blood's cryptography has not been audited yet. Your agent, your keys, `known_hosts` and `~/.ssh/config` all apply.
+- Saved passwords go to the macOS Keychain or Windows Credential Manager (on Linux, to Secret Service with `secret-tool`, untested), never to `hosts.json` or to a process's arguments. ssh receives them through `SSH_ASKPASS`, and only if that user on that host asks: a jump host, a one-time code or the fingerprint of a new host are never answered automatically. It is tried once per connection; if it is wrong, the terminal asks.
+- Another program running as your user could ask the Keychain or Credential Manager for that password. On Windows nothing warns you when it happens. An SSH key with a passphrase is still safer.
+- Without a saved password, SSH asks for it in the terminal, and the file view uses that already open connection through a socket in `~/.ssh/bt-*` that lasts one minute after the last session closes.
+- If you did not save it, open its terminal first and the files afterwards.
+
+## Your data
+
+Recordings stay in the `logs` folder of the data, unless you choose another; they are not deleted by themselves.
+
+Sessions are in `hosts.json`, what is left out when synchronizing in `sync.json`, buttons in `buttons.json` (unencrypted: do not store passwords in them) and settings in `settings.json`, inside `~/Library/Application Support/BloodyTerm` (macOS), `~/.local/share/bloodyterm` (Linux) or `%LOCALAPPDATA%\BloodyTerm` (Windows).
+
+`BLOODYTERM_DATA` changes that folder. There is no telemetry.

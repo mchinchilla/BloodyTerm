@@ -1,0 +1,47 @@
+[← Volver al README](../README.es.md) · [English](development.md) · **Español**
+
+# Desarrollo
+
+## Compilar
+
+Necesita Blood 0.0.27 y OpenSSH (`ssh` en el PATH). En Linux, también los archivos de desarrollo de `libcurl`.
+
+    blood pkg fetch
+    blood build bloodyterm.main -o build/bloodyterm
+    ./build/bloodyterm
+
+`scripts/install.sh` compila e instala para tu usuario en macOS o Linux; con `--uninstall` lo quita.
+
+## Antes de mandar un cambio
+
+    blood check
+    blood lint
+    blood test
+
+Las pruebas de copiar, seguir y sincronizar también pueden correr contra un servidor FTP; está explicado en `src/sftp_tests.blood`.
+
+## Qué se probó
+
+El uso diario fue sólo en macOS con Apple Silicon; la mitad para Intel sólo se probó con Rosetta.
+
+En Windows, x64 y ARM64, cada cambio se compila, instala, abre, recibe teclas y se conecta por SSH, con clave y con contraseña guardada, a un servidor de la misma máquina, en forma automática; la copia de archivos se prueba en x64.
+
+Nadie lo usó todavía ahí con servidores reales; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal: guardala en la sesión.
+
+Hace falta OpenSSH 8.4 o posterior; un Windows 10 sin actualizar trae uno más viejo. En Linux debería andar, pero nadie lo probó.
+
+## Agregar un idioma
+
+El inglés es la clave de cada texto, así que no necesita tabla. Para agregar otro:
+
+1. Copiá `src/lang_es.blood` como `src/lang_XX.blood`, cambiale el nombre a su constante y traducí el segundo texto de cada par. Conservá todos los `{}`.
+2. En `src/i18n.blood`, agregá un renglón en `LANGS` y otro en `lookup`.
+3. En `src/i18n_tests.blood`, agregá su `check_words`. `blood test` falla si falta un texto o un `{}`.
+
+Después aparece solo en Configuración.
+
+## Publicar
+
+`sh scripts/notarize.sh` compila para los dos tipos de Mac, firma, manda todo a notarizar y deja dos imágenes de disco en `build/release` que se abren sin avisos ni `xattr`. Antes, una sola vez, hacen falta un certificado "Developer ID Application" y `xcrun notarytool store-credentials bloodyterm`, que guarda el acceso en el Llavero. Sin eso, `scripts/app.sh` arma la app con una firma que sólo sirve en la misma Mac.
+
+Los instaladores de Windows salen del workflow `windows` de GitHub, como archivos de cada corrida. En una máquina con Windows, `scripts/setup.ps1` arma uno con Inno Setup 6.

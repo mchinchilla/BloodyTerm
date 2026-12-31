@@ -32,6 +32,8 @@ pub struct Prefs {
     pub font_size: u64 = 14,
     pub line_height: u64 = 107,
     pub ligatures: bool = true,
+    /// En macOS, mantener una letra apretada muestra sus acentos; si no, la repite.
+    pub accents: bool = true,
     pub padding: u64 = 14,
     /// "block", "bar" o "underline".
     pub cursor: str = "block",
@@ -64,7 +66,7 @@ pub struct Prefs {
 @derive(Copy, Eq, Show)
 pub enum Opt {
     Language, Roundness, Zoom, UiFont, UiFontSize, SidebarWidth, Motion,
-    Font, FontSize, LineHeight, Ligatures, Padding, Cursor, CursorBlink, DimInactive, Scrollback, Shell, StartFolder,
+    Font, FontSize, LineHeight, Ligatures, Accents, Padding, Cursor, CursorBlink, DimInactive, Scrollback, Shell, StartFolder,
     RestoreSession, Reconnect, LogSsh, LogFolder, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste, Suggestions,
 }
 
@@ -109,7 +111,7 @@ pub fn Prefs.step(mut p: Prefs, o: Opt, up: bool) {
 
 pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
     match o {
-        .Motion => .Some(p.motion), .Ligatures => .Some(p.ligatures), .CursorBlink => .Some(p.cursor_blink),
+        .Motion => .Some(p.motion), .Ligatures => .Some(p.ligatures), .Accents => .Some(p.accents), .CursorBlink => .Some(p.cursor_blink),
         .RestoreSession => .Some(p.restore_session), .Reconnect => .Some(p.reconnect), .LogSsh => .Some(p.log_ssh), .ConfirmClose => .Some(p.confirm_close), .ConfirmPaste => .Some(p.confirm_paste),
         .CopyOnSelect => .Some(p.copy_on_select), .RightClickPaste => .Some(p.right_click_paste),
         .Suggestions => .Some(p.suggestions), _ => .None,
@@ -118,7 +120,7 @@ pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
 
 pub fn Prefs.flip(mut p: Prefs, o: Opt) {
     match o {
-        .Motion => p.motion = !p.motion, .Ligatures => p.ligatures = !p.ligatures,
+        .Motion => p.motion = !p.motion, .Ligatures => p.ligatures = !p.ligatures, .Accents => p.accents = !p.accents,
         .CursorBlink => p.cursor_blink = !p.cursor_blink, .RestoreSession => p.restore_session = !p.restore_session, .Reconnect => p.reconnect = !p.reconnect, .LogSsh => p.log_ssh = !p.log_ssh,
         .ConfirmClose => p.confirm_close = !p.confirm_close, .ConfirmPaste => p.confirm_paste = !p.confirm_paste,
         .CopyOnSelect => p.copy_on_select = !p.copy_on_select, .RightClickPaste => p.right_click_paste = !p.right_click_paste,

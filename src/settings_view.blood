@@ -360,6 +360,7 @@ priv fn draw_behavior(a: App, mut v: ui.View<Msg>) {
     line(a, mut v, "logs", a.t("Folder for recordings"), a.t("Empty keeps them with the app data"), true) { mut v =>
         text_box(a, mut v, "v", .Choice(.LogFolder), short_path(a.prefs.log_folder, a.home, 30), a.t("App data"), std.f32.min(246.0, page_w(a.win_w)))
     }
+    if std.os.target() is .MacOs { toggle(a, mut v, .Accents, a.t("Hold a letter to choose its accent"), a.t("If off, holding a letter repeats it")) }
     toggle(a, mut v, .ConfirmClose, a.t("Ask before closing something that is running"), "")
     toggle(a, mut v, .ConfirmPaste, a.t("Ask before pasting several lines"), a.t("Only in shells that would run them one by one"))
     toggle(a, mut v, .CopyOnSelect, a.t("Copy when selecting"), "")

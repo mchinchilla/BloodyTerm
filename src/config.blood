@@ -79,6 +79,7 @@ pub fn apply_prefs(mut a: App, mut r: Rig) needs { Sys } {
         r.sh.set_logical_size(std.f32.round(a.win_w * k).to_u32(), std.f32.round(a.win_h * k).to_u32())
     }
     if a.prefs.font != was.font || a.prefs.ui_font != was.ui_font || a.prefs.ligatures != was.ligatures { a.faces = bind_faces(mut r.sh, r.fonts, a.prefs) }
+    System.hold_letters(if a.prefs.accents { 1i32 } else { 0i32 })
     a.font = a.prefs.font_size.to_f32()
     a.metrics = measure(r.sh, a.faces, a.font, a.prefs)
     a.load_commands()

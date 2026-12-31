@@ -11,3 +11,6 @@ int64_t bt_secret_get(const uint8_t *key, size_t key_len, uint8_t *out, size_t c
 void bt_secret_drop(const uint8_t *key, size_t key_len) { (void)key; (void)key_len; }
 int64_t bt_ask(const uint8_t *prompt, size_t len, int32_t show, uint8_t *out, size_t cap) { (void)prompt; (void)len; (void)show; (void)out; (void)cap; return -1; }
 int32_t bt_quit_ssh(void) { return 0; }
+
+// Elegir el acento de una letra que se mantiene apretada es de macOS.
+void bt_hold_letters(int32_t on) { (void)on; }

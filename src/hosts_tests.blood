@@ -69,3 +69,9 @@ test "la contraseña nunca va en los argumentos y sin ella no se pregunta" {
     assert sftp_args(h, "/h", false).contains("ControlPath=none") != std.os.windows()
     assert sftp_args(h, "/h").contains("ConnectTimeout=15") != std.os.windows()
 }
+
+test "elegir un acento borra la letra que ya estaba escrita" {
+    assert split_erase("\u{7f}á") == (1, "á")
+    assert split_erase("á") == (0, "á") && split_erase("") == (0, "")
+    assert split_erase("\u{7f}\u{7f}ñu") == (2, "ñu")
+}

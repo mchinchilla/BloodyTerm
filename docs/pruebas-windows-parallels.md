@@ -50,7 +50,7 @@ De cada una: anotar si pasó, y si no, qué se esperaba, qué pasó y una captur
 
 ### 1. Instalar y actualizar
 
-- [ ] Instalar la 0.1.2 publicada, abrirla y cambiar el tamaño de letra de la terminal a 17.
+- [ ] Instalar la última versión publicada, abrirla y cambiar el tamaño de letra de la terminal a 17.
 - [ ] Instalar encima el instalador nuevo. Tiene que conservar la configuración y el tamaño 17, y la letra tiene que pasar de Maple Mono a JetBrainsMono Nerd Font.
 - [ ] El programa es ARM64 y no emulado: en el Administrador de tareas > Detalles, columna Arquitectura.
 - [ ] No pide permisos de administrador.

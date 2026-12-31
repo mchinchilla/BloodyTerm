@@ -1,7 +1,7 @@
 /// Español. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const SPANISH: [(str, str); 580] = [
+pub const SPANISH: [(str, str); 582] = [
     ("Accent", "Acento"),
     ("All", "Todas"),
     ("Animations", "Animaciones"),
@@ -582,4 +582,6 @@ pub const SPANISH: [(str, str); 580] = [
     ("Click a color to type another one. The changes stay in this theme.", "Hacé clic en un color para escribir otro. Los cambios quedan en este tema."),
     ("The password is kept in Windows Credential Manager.", "La contraseña se guarda en el Administrador de credenciales de Windows."),
     ("The SSH of this computer is too old to use a saved password: update Windows", "El SSH de esta computadora es muy viejo para usar una contraseña guardada: actualizá Windows"),
+    ("Hold a letter to choose its accent", "Mantener una letra para elegir su acento"),
+    ("If off, holding a letter repeats it", "Si está apagado, mantener una letra la repite"),
 ]

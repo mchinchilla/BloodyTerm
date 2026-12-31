@@ -151,3 +151,6 @@ int32_t bt_quit_ssh(void) {
     CloseHandle(all);
     return done;
 }
+
+// Elegir el acento de una letra que se mantiene apretada es de macOS.
+void bt_hold_letters(int32_t on) { (void)on; }

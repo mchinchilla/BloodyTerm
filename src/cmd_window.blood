@@ -299,7 +299,7 @@ priv fn draw_cmd_rows(a: App, mut v: ui.View<Msg>, on: bool, w: f32, rows: u64) 
                 let caret = v.style(ui.Style { bg: .Some(ink(a.look.accent)) })
                 let from = tail_from(mut v, list[i][0..col], f, w - 4.0)
                 v.text("b", list[i][from..col], t)
-                v.rect("c", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 17.0 } })
+                v.rect("c", ui.Box { style: caret, w: .Fixed { pt: CARET_W }, h: .Fixed { pt: 17.0 } })
                 let left = w - v.measure_text(list[i][from..col], f) - 4.0
                 if col < list[i].len() && left > 14.0 { let rest: str = list[i][col..list[i].len()].clone(); v.text("a", clip(mut v, rest, f, left), t) }
             }

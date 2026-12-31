@@ -299,13 +299,16 @@ priv fn draw_body(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// Ancho del cursor de los campos. También sirve para encontrarlo en la pantalla: ver `field_caret`.
+pub const CARET_W: f32 = 1.5
+
 /// Campo de texto con el cursor al final.
 pub fn draw_input(a: App, mut v: ui.View<Msg>, text: str, hint: str, size: f32, w: f32) {
     v.row("input", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 1.0 }) { mut v =>
         let caret = v.style(ui.Style { bg: .Some(ink(a.look.accent)) })
         let f = ui.Font.sized(size, UI_REGULAR)
         if text.is_empty() {
-            v.rect("c", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: size + 4.0 } })
+            v.rect("c", ui.Box { style: caret, w: .Fixed { pt: CARET_W }, h: .Fixed { pt: size + 4.0 } })
             let h = txt(mut v, a.look.faint, size, UI_REGULAR)
             v.text("h", hint, h)
             return
@@ -318,7 +321,7 @@ pub fn draw_input(a: App, mut v: ui.View<Msg>, text: str, hint: str, size: f32, 
         }
         let t = txt(mut v, a.look.text, size, UI_REGULAR)
         v.text("t", text[at..text.len()], t)
-        v.rect("c", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: size + 4.0 } })
+        v.rect("c", ui.Box { style: caret, w: .Fixed { pt: CARET_W }, h: .Fixed { pt: size + 4.0 } })
     }
 }
 

@@ -42,6 +42,14 @@ pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
         return
     }
     if k == ui.engine.EV_SCROLL { on_scroll(mut a, mut r, ev); return }
+    if k == ui.engine.EV_COMMIT {
+        let (erase, text) = split_erase(ime)
+        if erase > 0 {
+            for _ in 0..erase { on_event(mut a, mut r, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_BACKSPACE, b: 51, ..ev }, "") }
+            if !text.is_empty() { on_event(mut a, mut r, ev, text) }
+            return
+        }
+    }
     if k == ui.engine.EV_KEY && on_shortcut(mut a, mut r, ev) { return }
     if k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT || k == ui.engine.EV_COMMIT || k == ui.engine.EV_PREEDIT || k == ui.engine.EV_KEY_UP {
         if a.overlay.shown() || a.find is .Some(_) {

@@ -1,0 +1,47 @@
+[← Back to the README](../README.md) · **English** · [Español](development.es.md)
+
+# Development
+
+## Building
+
+It needs Blood 0.0.27 and OpenSSH (`ssh` in the PATH). On Linux, also the `libcurl` development files.
+
+    blood pkg fetch
+    blood build bloodyterm.main -o build/bloodyterm
+    ./build/bloodyterm
+
+`scripts/install.sh` builds and installs it for your user on macOS or Linux; `--uninstall` removes it.
+
+## Before sending a change
+
+    blood check
+    blood lint
+    blood test
+
+The copy, resume and synchronize tests can also run against an FTP server; it is explained in `src/sftp_tests.blood`.
+
+## What has been tested
+
+Daily use has only been on macOS with Apple Silicon; the Intel half has only been tried under Rosetta.
+
+On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH, with a key and with a saved password, to a server on the same machine; copying files is tested on x64.
+
+Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal: save it in the session.
+
+That needs OpenSSH 8.4 or later; a Windows 10 without updates has an older one. It should work on Linux, but nobody has tried it.
+
+## Adding a language
+
+English is the key of every text, so it needs no table. To add another language:
+
+1. Copy `src/lang_es.blood` to `src/lang_XX.blood`, rename its constant and translate the second text of each pair. Keep every `{}`.
+2. In `src/i18n.blood`, add a line to `LANGS` and one to `lookup`.
+3. In `src/i18n_tests.blood`, add its `check_words`. `blood test` fails if a text or a `{}` is missing.
+
+It then appears by itself in Settings.
+
+## Releasing
+
+`sh scripts/notarize.sh` builds for both kinds of Mac, signs, has everything notarized and leaves two disk images in `build/release` that open without warnings or `xattr`. Before the first time you need a "Developer ID Application" certificate and `xcrun notarytool store-credentials bloodyterm`, which keeps the access in the Keychain. Without that, `scripts/app.sh` builds the app with a signature that only works on the same Mac.
+
+The Windows installers come from the `windows` workflow on GitHub, as artifacts of each run. On a Windows machine, `scripts/setup.ps1` makes one with Inno Setup 6.

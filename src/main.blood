@@ -166,6 +166,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     if !sh.is_open() { return 1 }
     let hwnd = own_window()
     let lights = place_lights()
+    System.hold_letters(if prefs.accents { 1i32 } else { 0i32 })
     let fonts = font_dir(app_dir(home))
     // Los paquetes MSIX son de solo lectura y traen los módulos al lado de la app.
     let modules = std.path.join(app_dir(home), "modules")
@@ -404,14 +405,32 @@ priv fn sync_title(a: App, mut r: Rig) needs { ui.WindowHost } {
     if t != r.title { let _ = r.sh.set_title(t); r.title = move t }
 }
 
-/// Le dice al sistema dónde está el cursor, para la ventana de composición de texto.
+/// Dónde quedó el cursor del campo que se está escribiendo, si hay uno. El último es el que está adelante.
+priv fn field_caret(a: App, r: Rig) -> Option<ui.Rect> {
+    let mark: Option<ui.Color> = .Some(ink(a.look.accent))
+    let at: Option<ui.Rect> = .None
+    for i in 0..r.scene.slab.shown.laid.len() {
+        let box = r.scene.slab.shown.presented[i]
+        if box.w > CARET_W - 0.1 && box.w < CARET_W + 0.1 && r.scene.slab.shown.style[i].bg == mark { at = .Some(box) }
+    }
+    at
+}
+
+/// Le dice al sistema dónde está el cursor, para la ventana de composición de texto y la de los acentos.
 priv fn sync_ime(a: App, mut r: Rig) needs { ui.WindowHost } {
     if !r.sh.has_cap(ui.CAP_IME) { return }
     let at: Option<ui.Rect> = .None
-    if a.focus_ix() is .Some(i) && !a.overlay.shown() && !a.cmd_typing() {
+    let mac = std.os.target() is .MacOs
+    if a.overlay.shown() || a.cmd_typing() || mac && a.find is .Some(_) {
+        // En los otros sistemas los campos reciben las letras ya armadas.
+        if mac { at = field_caret(a, r) }
+    } else if a.focus_ix() is .Some(i) {
         for p in a.placed().panes {
             if p.pane != a.panes[i].id { continue }
-            if a.panes[i].state.snap.cursor is .Visible { row, col, .. } {
+            // Hay programas que esconden el cursor y dibujan el suyo: igual se escribe en ellos.
+            let spot: Option<(u64, u64)> = if a.panes[i].state.snap.cursor is .Visible { row, col, .. } { .Some((row, col)) }
+                else if mac { let c = a.panes[i].state.term.cursor(); .Some((c.row, c.col)) } else { .None }
+            if spot is .Some((row, col)) {
                 let m = a.metrics
                 at = .Some(ui.Rect.new(p.rect.x + m.pad_x + col.to_f32() * m.cell_w, p.rect.y + m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h))
             }
@@ -419,5 +438,7 @@ priv fn sync_ime(a: App, mut r: Rig) needs { ui.WindowHost } {
     }
     if at == r.ime { return }
     r.ime = at
-    let _ = r.sh.set_ime_cursor(match at { .Some(x) => ui.ImeCursor.at(x, 0u32, 0u32), .None => ui.ImeCursor.inactive() })
+    // Para que macOS sepa que hay una letra antes del cursor, que es la que reemplaza al elegir un acento.
+    let before: u32 = if mac { 1 } else { 0 }
+    let _ = r.sh.set_ime_cursor(match at { .Some(x) => ui.ImeCursor.at(x, before, before), .None => ui.ImeCursor.inactive() })
 }

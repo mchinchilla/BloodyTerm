@@ -1,7 +1,7 @@
 /// BloodyTerm: terminal con sesiones SSH y transferencia SFTP y FTP. Parte de Vein, de DevModee (MIT).
 Package {
     name: "bloodyterm"
-    version: "0.1.3"
+    version: "0.1.4"
     toolchain: "0.0.27"
     src: "src"
     entry: "bloodyterm.main"
@@ -22,7 +22,7 @@ Package {
     ]
     // Subsistema GUI: la app abre sin ventana de consola.
     ffi: Ffi {
-        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "bt_ftp_*", "bt_fonts", "bt_compact_bar", "bt_secret_*", "bt_ask", "bt_quit_ssh"]
+        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "bt_ftp_*", "bt_fonts", "bt_compact_bar", "bt_secret_*", "bt_ask", "bt_quit_ssh", "bt_hold_letters"]
         common: Link { c_sources: ["native/ftp_curl.c"] }
         macos: Link { c_sources: ["native/system_mac.m"], c_flags: ["-fobjc-arc"], libs: ["curl"], frameworks: ["AppKit", "CoreText"] }
         linux: Link { c_sources: ["native/system_linux.c"], libs: ["curl"] }
