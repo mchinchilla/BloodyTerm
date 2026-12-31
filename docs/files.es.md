@@ -14,9 +14,11 @@ Arrastrá una fila al otro panel para subirla o bajarla. Si está marcada, va co
 
 ![Dos archivos marcados, camino al servidor](screenshots/drag.png)
 
-En macOS también podés arrastrar archivos y carpetas desde el Finder al panel del servidor: se suben a la carpeta que esté abierta ahí.
+También podés arrastrar archivos y carpetas desde el Finder, o desde el Explorador de archivos en Windows, al panel del servidor: se suben a la carpeta que esté abierta ahí.
 
-Funciona igual que los botones Subir y Bajar: siempre copia, el original se queda, y pregunta antes de reemplazar un archivo. Todavía no se puede arrastrar del servidor al Finder, ni desde el Explorador de archivos de Windows.
+En macOS también anda al revés: arrastrá del panel del servidor hacia afuera de la ventana y soltá en una carpeta del Finder. La bajada empieza al soltar, y el avance se ve en BloodyTerm. Mientras dura, en la carpeta aparece un archivo terminado en `.bloodyterm-part`. Si el nombre ya existe, el Finder elige otro, como `index 2.html`.
+
+Funciona igual que los botones Subir y Bajar: siempre copia, el original se queda, y pregunta antes de reemplazar un archivo. Todavía no se puede arrastrar del servidor al Explorador de archivos en Windows.
 
 ## FTP y FTPS
 

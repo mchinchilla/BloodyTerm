@@ -14,9 +14,11 @@ Drag a row to the other pane to upload or download it. If it is checked, everyth
 
 ![Two marked files on their way to the server](screenshots/drag.png)
 
-On macOS you can also drag files and folders from Finder to the server's pane: they are uploaded to the folder that is open there.
+You can also drag files and folders from Finder, or from File Explorer on Windows, to the server's pane: they are uploaded to the folder that is open there.
 
-It works like the Upload and Download buttons: it always copies, the original stays, and it asks before replacing a file. Dragging from the server to Finder, or from File Explorer on Windows, does not work yet.
+On macOS it works the other way too: drag from the server's pane out of the window and drop on a Finder folder. The download starts when you drop, and its progress shows in BloodyTerm. While it runs, the folder shows a file ending in `.bloodyterm-part`. If the name is already taken, Finder picks another one, such as `index 2.html`.
+
+It works like the Upload and Download buttons: it always copies, the original stays, and it asks before replacing a file. Dragging from the server to File Explorer on Windows does not work yet.
 
 ## FTP and FTPS
 

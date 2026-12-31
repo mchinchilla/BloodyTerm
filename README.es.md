@@ -52,7 +52,7 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 **Archivos** · [detalles](docs/files.es.md)
 
 - Dos paneles por SFTP, FTP y FTPS, con carpetas enteras.
-- Arrastrar y soltar entre los paneles, y desde el Finder en macOS.
+- Arrastrar y soltar entre los paneles, desde el Finder o el Explorador de archivos, y del servidor al Finder.
 - Las copias cortadas siguen desde donde quedaron.
 - Sincronizar carpetas en un sentido, con exclusiones.
 - Permisos, en los dos lados y en varios archivos a la vez.
@@ -71,7 +71,8 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 | Terminal, SSH y SFTP | ✓ | ✓ |
 | Contraseñas guardadas | ✓ | ✓ |
 | Arrastrar entre los paneles | ✓ | ✓ |
-| Arrastrar desde el Finder o el Explorador | ✓ | – |
+| Arrastrar desde el Finder o el Explorador | ✓ | ✓ |
+| Arrastrar del servidor a otras apps | ✓ | – |
 | Reconexión automática | ✓ | – |
 | Telnet y puerto serie | ✓ | – |
 | FTP y FTPS | ✓ | – |
@@ -112,7 +113,7 @@ El uso diario fue sólo en macOS con Apple Silicon. Windows es nuevo: cada cambi
 
 ## Qué falta
 
-- Cambiar el dueño; varias copias a la vez; arrastrar archivos del servidor al Finder, o desde el Explorador de archivos de Windows.
+- Cambiar el dueño; varias copias a la vez; arrastrar archivos del servidor al Explorador de archivos en Windows.
 - Rlogin; Zmodem y similares; usuario y contraseña automáticos en telnet; pausas entre renglones al pegar en un puerto serie.
 - En los scripts: `Screen.Print`, casi todas las opciones generales de `crt.Config`, y los de VBScript o JScript.
 - Varias barras de botones; pausas entre comandos; importar los botones de SecureCRT; en el registro, pisar el archivo anterior al conectar.
