@@ -1,0 +1,18 @@
+/// La lista de letras del sistema y dónde quedan los botones de la barra.
+namespace bloodyterm
+
+test "las letras quedan ordenadas y sin repetir" {
+    assert font_names("Menlo\nArial\nmonaco\nArial\n\nZapfino\nbarlow\n") == ["Arial", "barlow", "Menlo", "monaco", "Zapfino"]
+    assert font_names("").is_empty()
+}
+
+@target(os: "macos")
+test "macOS lista sus letras, y para la terminal solo las de ancho fijo" {
+    provide { System } {
+        let all = system_fonts(false)
+        let mono = system_fonts(true)
+        assert all.contains("Helvetica Neue") && all.contains("Menlo") && !all.contains("Webdings")
+        assert mono.contains("Menlo") && mono.contains("Monaco") && !mono.contains("Helvetica Neue") && !mono.contains("Webdings")
+        for n in mono { assert all.contains(n) && !n.starts_with(".") }
+    }
+}

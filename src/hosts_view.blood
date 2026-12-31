@@ -163,13 +163,13 @@ pub fn App.host_groups(a: App) -> Vec<(str, Vec<u64>)> {
 
 pub fn draw_hosts(a: App, mut v: ui.View<Msg>) {
     v.row("hh", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets { left: 9.0, top: 6.0, right: 2.0, bottom: 0.0 } }) { mut v =>
-        let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+        let t = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
         v.text("t", a.t("Sessions"), t)
         v.space()
         icon_button(a, mut v, "add", "plus", a.t("New session"), .Do(.NewHost))
     }
     if a.hosts.is_empty() {
-        let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+        let t = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
         v.row("hn", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => v.text("t", a.t("Save a session to see it here"), t) }
         v.row("hi", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => chip(a, mut v, "crt", a.t("Import from SecureCRT"), .Do(.Import)) }
     }
@@ -177,8 +177,8 @@ pub fn draw_hosts(a: App, mut v: ui.View<Msg>) {
         if !folder.is_empty() {
             v.row("hf-$folder", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, gap: 6.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
                 symbol(mut v, "folder", 9.5, a.look.faint)
-                let t = txt(mut v, a.look.muted, FONT_SMALL, UI_MEDIUM)
-                v.text("t", clip(mut v, folder, ui.Font.sized(FONT_SMALL, UI_MEDIUM), a.side_w() - 60.0), t)
+                let t = txt(mut v, a.look.muted, a.look.small, UI_MEDIUM)
+                v.text("t", clip(mut v, folder, ui.Font.sized(a.look.small, UI_MEDIUM), a.side_w() - 60.0), t)
             }
         }
         for i in list { draw_host_row(a, mut v, a.hosts[i], if folder.is_empty() { 9.0 } else { 22.0 }) }
@@ -189,8 +189,8 @@ priv fn draw_host_row(a: App, mut v: ui.View<Msg>, h: Host, left: f32) {
     let hover = v.hover_within(v.id_at("host", h.id))
     let st = v.style(ui.Style { radius: a.look.r_small, hover_bg: .Some(ink(a.look.control)) })
     v.row_at("host", h.id, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, gap: 2.0, pad: ui.Insets { left, top: 0.0, right: 4.0, bottom: 0.0 } }) { mut v =>
-        let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
-        v.text("t", clip(mut v, h.title(), ui.Font.sized(FONT_UI, UI_REGULAR), a.side_w() - 30.0 - left - (if hover { 92.0 } else { 0.0 })), t)
+        let t = txt(mut v, a.look.text, a.look.font, UI_REGULAR)
+        v.text("t", clip(mut v, h.title(), ui.Font.sized(a.look.font, UI_REGULAR), a.side_w() - 30.0 - left - (if hover { 92.0 } else { 0.0 })), t)
         v.space()
         if hover {
             if h.has_files() { icon_button(a, mut v, "files", "folder", a.t("File transfer"), .HostFiles(h.id)) }
@@ -212,7 +212,7 @@ priv const FLOW_NAMES: [str; 3] = ["None", "RTS/CTS", "XON/XOFF"]
 pub fn pick_chip(a: App, mut v: ui.View<Msg>, i: u64, label: str, on: bool, msg: Msg) {
     let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(if on { a.look.picked } else { a.look.control })), hover_bg: .Some(ink(if on { a.look.picked } else { a.look.selected })) })
     v.row_at("pick", i, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        let t = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_UI, UI_REGULAR)
+        let t = txt(mut v, if on { a.look.text } else { a.look.muted }, a.look.font, UI_REGULAR)
         v.text("t", label, t)
     }
     v.on_click(msg)
@@ -232,7 +232,7 @@ priv fn draw_form_field(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
     let hint = a.t(if i == PASSWORD && a.form.kept { "Saved. Type to change it" } else if i == 4 && a.form.kind == "telnet" { "23" } else if i == 4 && a.form.kind == "ftp" { if a.form.tls == "implicit" { "990" } else { "21" } } else if i == 3 && a.form.kind == "ftp" { "Empty is anonymous" } else if i == LINES { general } else { FIELDS[i].1 })
     let on = a.form.at == i
     v.row_at("ff", i, ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
-        let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+        let t = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
         v.row("l", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug }) { mut v => v.text("t", a.t(FIELDS[i].0), t) }
         let st = v.style(ui.Style { bg: .Some(ink(if on { a.look.bg } else { a.look.control })), radius: a.look.r_small, clip_children: true })
         v.row("f", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
@@ -281,25 +281,25 @@ pub fn draw_host_form(a: App, mut v: ui.View<Msg>, seen: f32) {
             }
             if a.form.kind == "ftp" {
                 v.row("tls", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+                    let t = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
                     v.row("l", ui.Box { w: .Fixed { pt: 114.0 }, h: .Hug }) { mut v => v.text("t", a.t("Encryption"), t) }
                     for k in 0u64..3u64 { pick_chip(a, mut v, k, a.t(TLS_NAMES[k]), a.form.tls == TLSES[k], .FormTls(k)) }
                 }
             }
             if a.form.kind == "serial" && !a.form.more {
                 v.row("flow", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+                    let t = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
                     v.row("l", ui.Box { w: .Fixed { pt: 114.0 }, h: .Hug }) { mut v => v.text("t", a.t("Flow control"), t) }
                     for k in 0u64..3u64 { pick_chip(a, mut v, k, a.t(FLOW_NAMES[k]), a.form.flow == FLOWS[k], .FormFlow(k)) }
                 }
                 for i in 0..std.num.min(a.form.ports.len(), 4) {
                     v.row_at("port", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 120.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                        let name = clip(mut v, a.form.ports[i], ui.Font.sized(FONT_SMALL, UI_REGULAR), w - 190.0)
+                        let name = clip(mut v, a.form.ports[i], ui.Font.sized(a.look.small, UI_REGULAR), w - 190.0)
                         chip(a, mut v, "use", name, .FormPort(i))
                     }
                 }
             }
-            let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            let n = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
             v.row("n", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                 v.text("t", a.t(if a.form.at == LOG_NAME { "%S session, %H host, %Y-%M-%D date, %h.%m time. Empty is a new file each time." } else if a.form.more && a.form.at != ON_CONNECT { "It applies the next time the session opens." } else if a.form.more { if a.form.kind == "ssh" { "It runs every time the session logs in, also when it reconnects." } else { "It runs when the line opens, before any login." } } else if a.form.kind == "telnet" { "Telnet is not encrypted: anyone on the network can read it." } else if a.form.kind == "ftp" && a.form.tls == "none" { "Without encryption anyone on the network can read the password and the files." } else if a.form.kind == "serial" { "Empty is 9600 and 8N1, the usual for network equipment." } else if !has_vault() { "SSH asks for the password in the terminal." } else if std.os.target() is .MacOs { "The password is kept in the macOS Keychain." } else { "The password is kept in the system keyring." }), n)
                 v.space()

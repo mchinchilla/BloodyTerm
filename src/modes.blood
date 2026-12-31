@@ -190,11 +190,11 @@ pub fn draw_modes(a: App, mut v: ui.View<Msg>, seen: f32, paths: Vec<str>) {
     panel(a, mut v, seen, w, a.win_h * 0.18) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
             let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
-            let b = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
-            let e = txt(mut v, a.look.accent_text, FONT_UI, UI_REGULAR)
+            let b = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
+            let e = txt(mut v, a.look.accent_text, a.look.font, UI_REGULAR)
             v.text("h", a.t("Permissions"), h)
             let what: str = if paths.len() == 1 { base_name(paths[0]) } else { a.t1("{} selected", "${m.n + m.links}") }
-            v.text("w", clip(mut v, what, ui.Font.sized(FONT_UI, UI_REGULAR), w - 44.0), b)
+            v.text("w", clip(mut v, what, ui.Font.sized(a.look.font, UI_REGULAR), w - 44.0), b)
             if m.n > 0 {
                 v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
                     v.row("x", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fill }) { mut _v => }
@@ -231,7 +231,7 @@ pub fn draw_modes(a: App, mut v: ui.View<Msg>, seen: f32, paths: Vec<str>) {
                 v.row("deep", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0 }) { mut v =>
                     let edge = v.style(ui.Style { bg: .Some(ink(if m.deep { a.look.accent } else { a.look.selected })), radius: 4.0 })
                     v.rect("b", ui.Box { style: edge, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } })
-                    v.text("t", a.t("Also everything inside"), txt(mut v, a.look.text, FONT_UI, UI_REGULAR))
+                    v.text("t", a.t("Also everything inside"), txt(mut v, a.look.text, a.look.font, UI_REGULAR))
                 }
                 v.on_click(.ModeDeep)
                 v.describe(0u8, a.t("Also everything inside"))

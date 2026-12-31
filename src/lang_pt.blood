@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const PORTUGUESE: [(str, str); 573] = [
+pub const PORTUGUESE: [(str, str); 572] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -112,7 +112,7 @@ pub const PORTUGUESE: [(str, str); 573] = [
     ("Folder for new tabs", "Pasta para novas abas"),
     ("Folder for the new tab", "Pasta para a nova aba"),
     ("Font", "Fonte"),
-    ("Font name", "Nome da fonte"),
+    ("Search a font", "Procurar uma fonte"),
     ("For new panes", "Para novos painéis"),
     ("Go to {}", "Ir para {}"),
     ("Green", "Verde"),
@@ -132,7 +132,7 @@ pub const PORTUGUESE: [(str, str); 573] = [
     ("New tab in a folder", "Nova aba em uma pasta"),
     ("New tab with {}", "Nova aba com {}"),
     ("Next", "Seguinte"),
-    ("Next font", "Fonte seguinte"),
+    ("In use", "Em uso"),
     ("Next tab", "Aba seguinte"),
     ("No closed tabs", "Nenhuma aba fechada"),
     ("No command with that name", "Nenhum comando com esse nome"),
@@ -148,7 +148,6 @@ pub const PORTUGUESE: [(str, str); 573] = [
     ("Paste {} lines?", "Colar {} linhas?"),
     ("Press the keys", "Pressione as teclas"),
     ("Previous", "Anterior"),
-    ("Previous font", "Fonte anterior"),
     ("Previous tab", "Aba anterior"),
     ("Quit", "Encerrar"),
     ("Quit BloodyTerm", "Encerrar o BloodyTerm"),

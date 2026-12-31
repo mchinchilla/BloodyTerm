@@ -1,0 +1,29 @@
+/// Lo que BloodyTerm le pide al sistema por su cuenta y la biblioteca de ventanas no ofrece.
+namespace bloodyterm
+
+pub extern service System {
+    fn fonts(fixed: i32, mut out: [u8]) -> u64 = "bt_fonts"
+    fn compact_bar() = "bt_compact_bar"
+}
+
+/// Familias instaladas, por orden alfabético y sin repetir. Vacío si el sistema no las sabe listar.
+pub fn system_fonts(fixed: bool) -> Vec<str> needs { System } {
+    let buf: Vec<u8> = []
+    for _ in 0..65536u64 { buf.push(0) }
+    let n = std.num.min(System.fonts(if fixed { 1i32 } else { 0i32 }, mut buf), buf.len())
+    font_names(std.text.from_utf8_lossy(buf[0..n]))
+}
+
+/// Una familia por línea.
+pub fn font_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.split("\n") {
+        let name: str = l.trim().clone()
+        if name.is_empty() || out.contains(name) { continue }
+        // Van llegando casi ordenadas: se busca el lugar desde el final.
+        let at = out.len()
+        while at > 0 && out[at - 1].lower() > name.lower() { at -= 1 }
+        let _ = try out.insert(at, name)
+    }
+    out
+}

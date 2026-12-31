@@ -99,6 +99,9 @@ priv fn mix_part(a: u32, b: u32, k: f32, shift: u32) -> u32 {
 /// Los colores y los redondeos con los que se dibuja la ventana.
 @derive(Copy, Eq, Show)
 pub struct Look {
+    /// Tamaño de la letra de la interfaz y el de las aclaraciones.
+    pub font: f32,
+    pub small: f32,
     pub bg: u32,
     /// Fondo de la barra lateral y de las pestañas.
     pub surface: u32,
@@ -131,7 +134,8 @@ pub struct Look {
 }
 
 /// Todo lo que no define el tema sale de mezclar fondo y texto. `round` va de 0 a 150 por ciento.
-pub fn look_for(p: Preset, round: u64) -> Look {
+/// `size` es el tamaño de la letra de la interfaz.
+pub fn look_for(p: Preset, round: u64, size: u64 = 13) -> Look {
     let r = std.f32.min(1.5, round.to_f32() / 100.0)
     let button = mix(p.accent, 0x000000, 0.2)
     Look {
@@ -140,6 +144,7 @@ pub fn look_for(p: Preset, round: u64) -> Look {
         accent_text: mix(p.accent, p.fg, 0.25), button, button_hot: p.accent, on_button: if luma(button) > 0.55 { 0x141212 } else { 0xF7F3EC },
         picked: mix(mix(p.bg, p.fg, 0.085), p.accent, 0.2), dim_accent: mix(p.bg, p.accent, 0.36), good: p.ansi[2], bad: mix(p.ansi[1], p.fg, 0.12),
         bar: mix(p.bg, p.fg, 0.38), bar_alt: mix(p.bg, p.fg, 0.78), r_small: 8.0 * r, r_pane: 10.0 * r, r_panel: 16.0 * r,
+        font: size.to_f32(), small: size.to_f32() - 1.5,
     }
 }
 
@@ -147,9 +152,6 @@ pub fn look_for(p: Preset, round: u64) -> Look {
 pub fn luma(c: u32) -> f32 {
     (((c >> 16) & 255u32).to_f32() * 0.299 + ((c >> 8) & 255u32).to_f32() * 0.587 + (c & 255u32).to_f32() * 0.114) / 255.0
 }
-
-pub const FONT_UI: f32 = 13.0
-pub const FONT_SMALL: f32 = 11.5
 
 pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 

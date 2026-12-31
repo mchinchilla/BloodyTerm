@@ -259,6 +259,17 @@ priv fn on_scroll(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys }
         return
     }
     if a.overlay is .Files { a.scroll_files(r.px, ev.b.to_f32() / 16.0); return }
+    if a.overlay is .Fonts(_) && a.hits.len() > 0 {
+        // La lista muestra lo que rodea a la elegida, así que la rueda la mueve.
+        a.wheel += ev.b.to_f32() / 16.0
+        let rows = std.f32.trunc(a.wheel / 18.0)
+        if rows == 0.0 { return }
+        a.wheel -= rows * 18.0
+        let n = std.f32.abs(rows).to_u64()
+        a.picked = if rows > 0.0 { a.picked - std.num.min(a.picked, n) } else { std.num.min(a.hits.len() - 1, a.picked + n) }
+        a.dirty = true
+        return
+    }
     to_scene(mut a, mut r, ev)
 }
 
@@ -453,7 +464,7 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
         a.dirty = true
         return
     }
-    if a.overlay is .Palette | .Closed | .Folder | .Connect && a.hits.len() > 0 {
+    if a.overlay is .Palette | .Closed | .Folder | .Connect | .Fonts(_) && a.hits.len() > 0 {
         let n = a.hits.len()
         a.picked = if step > 0 { (a.picked + 1) % n } else { (a.picked + n - 1) % n }
         a.dirty = true
@@ -500,7 +511,7 @@ pub fn dismiss(mut a: App, mut r: Rig) needs { Sys } {
     if a.overlay is .ScriptSay | .ScriptPrompt { let no = a.script_escape(); answer_script(mut a, mut r, move no); return }
     if a.overlay is .Replace { settle_clash(mut a, false, false) }
     if a.overlay is .Sync { a.files.drop_plan() }
-    if back { a.overlay = .Files; a.query = "" } else if a.overlay.shown() { a.overlay = .None; a.query = "" } else { close_find(mut a) }
+    if back { a.overlay = .Files; a.query = "" } else if a.overlay.from_settings() { a.overlay = .Settings; a.query = ""; a.picked = 0 } else if a.overlay.shown() { a.overlay = .None; a.query = "" } else { close_find(mut a) }
     relayout(mut a, mut r)
 }
 
@@ -520,6 +531,7 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
     if a.overlay is .ButtonForm { save_button(mut a, mut r); return }
     if a.overlay is .ScriptName { save_tape(mut a, mut r); return }
     if a.overlay is .Settings { commit_field(mut a, mut r); return }
+    if a.overlay is .Fonts(o) { pick_font(mut a, mut r, o); return }
     let was = move a.overlay
     a.overlay = .None
     let typed: str = a.query.trim().clone()
@@ -534,6 +546,7 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
                     .Vein(n) => go_vein(mut a, mut r, n),
                     .Host(n) => connect(mut a, mut r, a.hosts[n].clone()),
                     .Alias(n) => connect(mut a, mut r, Host { id: 0, name: a.aliases[n].clone(), host: a.aliases[n].clone() }),
+                    .Font(_) => {}
                     .Typed => { if parse_target(typed) is .Some(h) { connect(mut a, mut r, h) } }
                 }
             }
@@ -553,7 +566,7 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
         .Import { hosts, .. } => { add_hosts(mut a, r, hosts); dismiss(mut a, mut r) }
         .Modes { place, paths } => { a.overlay = .Files; apply_modes(mut a, place, paths) }
         .Erase { place, paths } => { a.overlay = .Files; erase_files(mut a, place, paths) }
-        .None | .Files | .Sync | .HostForm | .ButtonForm | .Settings | .ScriptSay | .ScriptPrompt | .ScriptName => {}
+        .None | .Files | .Sync | .HostForm | .ButtonForm | .Settings | .ScriptSay | .ScriptPrompt | .ScriptName | .Fonts(_) => {}
     }
     relayout(mut a, mut r)
 }
@@ -678,6 +691,7 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
                 let list = presets()
                 if n < list.len() { a.prefs.theme = list[n].name.clone(); a.prefs.colors = []; save_prefs(mut a, mut r) }
             }
+            .PickFont(o) => ask_font(mut a, mut r, o),
             .Edit(f) => if a.field != .Some(f) { edit_field(mut a, f) },
             .ClearColors => { a.field = .None; a.prefs.colors = []; save_prefs(mut a, mut r) }
             .Capture(n) => { a.field = .None; a.capture = if a.capture == .Some(n) { .None } else { .Some(n) }; a.dirty = true }

@@ -31,7 +31,7 @@ pub fn draw_bar(a: App, mut v: ui.View<Msg>) {
     if !a.bar_shown() { return }
     let body = a.body()
     let top = body.y + body.h + (if a.cmd.room { CMD_H } else { 0.0 }) + (if a.cast.is_empty() { 0.0 } else { CAST_H })
-    let font = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+    let font = ui.Font.sized(a.look.small, UI_REGULAR)
     let names: Vec<str> = []
     let widths: Vec<f32> = []
     for b in a.buttons {
@@ -59,7 +59,7 @@ priv fn draw_key(a: App, mut v: ui.View<Msg>, b: SavedButton, name: str) {
     let edit = a.bar_edit
     let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(if edit { a.look.picked } else { a.look.control })), hover_bg: .Some(ink(a.look.selected)), pressed_bg: .Some(ink(a.look.pressed)) })
     v.row_at("key", b.id, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        let t = txt(mut v, a.look.text, FONT_SMALL, UI_REGULAR)
+        let t = txt(mut v, a.look.text, a.look.small, UI_REGULAR)
         v.text("t", name, t)
     }
     v.on_click(if edit { .BtnEdit(b.id) } else { .Do(.Button(b.id)) })
@@ -68,7 +68,7 @@ priv fn draw_key(a: App, mut v: ui.View<Msg>, b: SavedButton, name: str) {
 
 pub fn draw_switch(a: App, mut v: ui.View<Msg>, key: str, title: str, on: bool, msg: Msg) {
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
-        let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
+        let t = txt(mut v, a.look.text, a.look.font, UI_REGULAR)
         v.text("t", title, t)
         v.space()
         let st = v.style(ui.Style { radius: 11.0, animate: a.prefs.motion, bg: .Some(ink(if on { a.look.button } else { a.look.selected })) })
@@ -96,7 +96,7 @@ pub fn draw_button_form(a: App, mut v: ui.View<Msg>, seen: f32) {
             for i in [0u64, what] {
                 let on = f.at == i
                 v.row_at("bf", i, ui.Box { w: .Fill, h: .Hug, align: .Start }) { mut v =>
-                    let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+                    let t = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
                     v.row("l", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fixed { pt: 34.0 }, align: .Center }) { mut v => v.text("t", a.t(if i == 0 { "Name" } else if i == 1 { "Command" } else { "Script" }), t) }
                     let st = v.style(ui.Style { bg: .Some(ink(if on { a.look.bg } else { a.look.control })), radius: a.look.r_small, clip_children: true })
                     v.col("f", ui.Box { style: st, w: .Fill, h: .Hug, min_h: 34.0, justify: .Center, gap: 3.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v => draw_lines(a, mut v, f.vals[i], a.t(if i == 0 { "Optional" } else if i == 1 { "What you would type in the terminal" } else { "Type part of the name" }), on, w - 170.0) }
@@ -104,7 +104,7 @@ pub fn draw_button_form(a: App, mut v: ui.View<Msg>, seen: f32) {
                     v.describe(0u8, a.t(if i == 0 { "Name" } else if i == 1 { "Command" } else { "Script" }))
                 }
             }
-            let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            let n = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
             if f.runs {
                 draw_script_picks(a, mut v, f.vals[2], 100.0, w - 180.0, 6, false)
                 v.text("n1", a.t(if a.scripts.is_empty() { "There are no scripts yet. You can record one from the command palette." } else { "It runs only in the pane you are using." }), n)
@@ -136,7 +136,7 @@ pub fn draw_script_picks(a: App, mut v: ui.View<Msg>, typed: str, left: f32, roo
         if shown == most || a.scripts[i].name.lower() == want || !a.scripts[i].name.lower().contains(want) { continue }
         shown += 1
         v.row_at("pick_script", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            let name = clip(mut v, a.scripts[i].name, ui.Font.sized(FONT_SMALL, UI_REGULAR), room)
+            let name = clip(mut v, a.scripts[i].name, ui.Font.sized(a.look.small, UI_REGULAR), room)
             chip(a, mut v, "use", name, if form { .FormScript(i) } else { .BtnScript(i) })
         }
     }

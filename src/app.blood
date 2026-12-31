@@ -7,7 +7,9 @@ priv const TAB_MIN: f32 = 92.0
 pub const BUTTON_W: f32 = 28.0
 pub const BUTTON_H: f32 = 26.0
 /// Centra los botones de arriba con los de Windows.
-pub const BUTTON_Y: f32 = 5.0
+pub const BUTTON_Y: f32 = 7.0
+/// Centro de los tres botones de macOS, con la barra compacta.
+pub const LIGHTS_Y: f32 = 20.0
 
 pub struct Pane {
     pub id: u64,
@@ -66,6 +68,8 @@ pub enum Overlay {
     Folder,
     Files,
     Settings,
+    /// Elegir la letra de la terminal o la de la interfaz, sobre la configuración.
+    Fonts(Opt),
     /// Elegir una sesión o escribir una dirección.
     Connect,
     HostForm,
@@ -167,6 +171,8 @@ pub enum Msg {
     FindStep(i64),
     Section(Section),
     Step(Opt, i64),
+    /// Abrir la lista de letras.
+    PickFont(Opt),
     Choose(Opt, u64),
     Theme(u64),
     Edit(Field),
@@ -204,6 +210,8 @@ pub struct App {
     /// Familias de letra de ancho fijo que hay en el sistema.
     pub fonts: Vec<str>,
     pub ui_fonts: Vec<str>,
+    /// Lo que giró la rueda sin llegar a una fila.
+    pub wheel: f32,
     pub section: Section,
     /// Campo de la configuración que se está escribiendo; el texto va en `query`.
     pub field: Option<Field>,
@@ -259,9 +267,9 @@ pub struct App {
     pub dirty: bool,
 }
 
-/// Una fila de la paleta: un comando, una vena abierta, una cerrada o una carpeta.
+/// Una fila de la paleta: un comando, una letra, una vena abierta, una cerrada o una carpeta.
 @derive(Copy, Eq)
-pub enum Hit { Command(u64), Vein(u64), Closed(u64), Dir(u64), Host(u64), Alias(u64), Typed }
+pub enum Hit { Command(u64), Vein(u64), Closed(u64), Dir(u64), Host(u64), Alias(u64), Typed, Font(u64) }
 
 pub fn App.pane_ix(a: App, id: u64) -> Option<u64> {
     for i in 0..a.panes.len() { if a.panes[i].id == id { return .Some(i) } }
@@ -294,6 +302,7 @@ pub struct TopBar {
     /// Pestañas a la vista: desde `first`, `count`.
     pub first: u64,
     pub count: u64,
+    pub toggle_y: f32,
     pub add_x: f32,
     pub files_x: f32,
     pub gear_x: f32,
@@ -302,7 +311,7 @@ pub struct TopBar {
 
 pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
     // Lo que ocupan los botones de la ventana a cada lado.
-    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0 * 100.0 / a.prefs.zoom.to_f32()), .MacOs => (80.0, 8.0), _ => (8.0, 8.0) }
+    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0 * 100.0 / a.prefs.zoom.to_f32()), .MacOs => (80.0 * 100.0 / a.prefs.zoom.to_f32(), 8.0), _ => (8.0, 8.0) }
     let menu_x = std.f32.max(left + BUTTON_W * 3.0, a.win_w - right - BUTTON_W)
     let gear_x = menu_x - BUTTON_W - 2.0
     let files_x = gear_x - BUTTON_W - 2.0
@@ -312,13 +321,16 @@ pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
     let tab_w = std.f32.floor(std.f32.min(TAB_MAX, std.f32.max(TAB_MIN, room / n.to_f32())))
     let count = std.num.min(n, std.num.max<u64>(1, std.f32.floor(room / tab_w + 0.01).to_u64()))
     let first: u64 = if a.active >= count { a.active + 1 - count } else { 0 }
-    TopBar { toggle_x: left, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, files_x, gear_x, menu_x }
+    // Los botones de macOS no se agrandan con la interfaz: el dibujo de al lado sigue su altura.
+    let toggle_y = if os is .MacOs { std.f32.max(0.0, std.f32.min(TOP_H - BUTTON_H, LIGHTS_Y * 100.0 / a.prefs.zoom.to_f32() - BUTTON_H / 2.0)) } else { BUTTON_Y }
+    TopBar { toggle_x: left, toggle_y, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, files_x, gear_x, menu_x }
 }
 
 /// Partes de la barra que reciben clics; el resto mueve la ventana.
 pub fn TopBar.buttons(t: TopBar) -> Vec<ui.Rect> {
     let out: Vec<ui.Rect> = [ui.Rect.new(t.x, 0.0, t.count.to_f32() * t.tab_w, TOP_H)]
-    for x in [t.toggle_x, t.add_x, t.files_x, t.gear_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
+    out.push(ui.Rect.new(t.toggle_x, t.toggle_y, BUTTON_W, BUTTON_H))
+    for x in [t.add_x, t.files_x, t.gear_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
     out
 }
 
@@ -345,6 +357,9 @@ pub fn App.find_rect(a: App) -> Option<ui.Rect> {
 
 /// Cuadros que salen de la vista de archivos, la dejan detrás y vuelven a ella.
 pub fn Overlay.from_files(o: Overlay) -> bool { o is .NewFolder(_) | .Replace | .Retitle { .. } | .Erase { .. } | .Modes { .. } | .Sync }
+
+/// Los que se abren sobre la configuración y vuelven a ella.
+pub fn Overlay.from_settings(o: Overlay) -> bool { o is .Fonts(_) }
 
 pub fn Overlay.shown(o: Overlay) -> bool { !(o is .None) }
 
@@ -454,6 +469,13 @@ pub fn App.refresh_hits(mut a: App) {
         for i in 0..a.hosts.len() { if matches("${a.hosts[i].title()} ${a.hosts[i].address()} ${a.hosts[i].folder}", a.query) { out.push(.Host(i)) } }
         for i in 0..a.aliases.len() { if matches(a.aliases[i], a.query) { out.push(.Alias(i)) } }
         if parse_target(a.query) is .Some(h) && (h.has_files() || !h.ftp() && has_lines()) { out.push(.Typed) }
+        a.hits = move out
+        if a.picked >= a.hits.len() { a.picked = 0 }
+        return
+    }
+    if a.overlay is .Fonts(o) {
+        let list = a.font_list(o)
+        for i in 0..list.len() { if matches(list[i], a.query) { out.push(.Font(i)) } }
         a.hits = move out
         if a.picked >= a.hits.len() { a.picked = 0 }
         return

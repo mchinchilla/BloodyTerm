@@ -26,10 +26,10 @@ priv fn action_row(a: App, mut v: ui.View<Msg>, key: str, icon: str, label: str,
     let st = v.style(ui.Style { radius: a.look.r_small, bg: if solid { .Some(ink(a.look.control)) } else { .None }, hover_bg: .Some(ink(if solid { a.look.selected } else { a.look.control })), pressed_bg: .Some(ink(a.look.pressed)) })
     v.row(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
         symbol(mut v, icon, 11.5, a.look.muted)
-        let t = txt(mut v, if solid { a.look.text } else { a.look.muted }, FONT_UI, if solid { UI_MEDIUM } else { UI_REGULAR })
+        let t = txt(mut v, if solid { a.look.text } else { a.look.muted }, a.look.font, if solid { UI_MEDIUM } else { UI_REGULAR })
         v.text("t", label, t)
         v.space()
-        let k = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+        let k = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
         v.text("k", note, k)
     }
     v.on_click(msg)
@@ -40,7 +40,7 @@ priv fn draw_filter(a: App, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)) })
     v.stack("filter", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 30.0 }, pad: ui.Insets.all(2.0) }) { mut v =>
         // Cada filtro mide lo que pide su texto y el lugar que sobra se reparte: así no se corta ninguno.
-        let small = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+        let small = ui.Font.sized(a.look.small, UI_REGULAR)
         let wide: Vec<f32> = []
         let used: f32 = 0.0
         for f in ALL_FILTERS {
@@ -67,11 +67,11 @@ priv fn draw_filter(a: App, mut v: ui.View<Msg>) {
                 let on = a.filter == f
                 let one = v.style(ui.Style { radius: a.look.r_small * 0.75, hover_bg: .Some(ink(a.look.selected)) })
                 v.row(a.t(f.label()), ui.Box { style: one, w: .Fixed { pt: wide[i] + extra }, h: .Fill, align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
-                    let t = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_SMALL, UI_REGULAR)
+                    let t = txt(mut v, if on { a.look.text } else { a.look.muted }, a.look.small, UI_REGULAR)
                     v.text("t", a.t(f.label()), t)
                     let n = a.count_in(f)
                     if n > 0 {
-                        let c = txt(mut v, if f is .Waiting { a.look.accent_text } else { a.look.faint }, FONT_SMALL, UI_REGULAR)
+                        let c = txt(mut v, if f is .Waiting { a.look.accent_text } else { a.look.faint }, a.look.small, UI_REGULAR)
                         v.text("n", "$n", c)
                     }
                 }
@@ -86,15 +86,15 @@ priv fn draw_list(a: App, mut v: ui.View<Msg>) {
     v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
         let groups = a.groups()
         if groups.is_empty() {
-            let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            let t = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
             v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
                 v.text("t", if a.filter is .Waiting { a.t("No tab is waiting") } else { a.t("No tab is working") }, t)
             }
         }
         for g in 0..groups.len() {
             v.row_at("g", g, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .End, pad: ui.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 5.0 } }) { mut v =>
-                let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
-                v.text("t", clip(mut v, groups[g].0, ui.Font.sized(FONT_SMALL, UI_REGULAR), a.side_w() - 36.0), t)
+                let t = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
+                v.text("t", clip(mut v, groups[g].0, ui.Font.sized(a.look.small, UI_REGULAR), a.side_w() - 36.0), t)
             }
             for i in groups[g].1 { draw_vein_row(a, mut v, i) }
         }
@@ -111,19 +111,19 @@ priv fn draw_vein_row(a: App, mut v: ui.View<Msg>, i: u64) {
     v.row_at("vr", vein.id, ui.Box { style: st, w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, pad: ui.Insets { left: 7.0, top: 0.0, right: if hover { 4.0 } else { 9.0 }, bottom: 0.0 } }) { mut v =>
         draw_logo(a, mut v, a.vein_badge(vein), if on || hover { a.look.control } else { a.look.surface })
         v.spacer("s", .Fixed { pt: 7.0 }, .Fixed { pt: 1.0 })
-        let small = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+        let small = ui.Font.sized(a.look.small, UI_REGULAR)
         let time = a.vein_time(vein)
         let room = a.side_w() - 16.0 - 16.0 - ICON_W - 7.0 - (if hover { 27.0 } else { 0.0 })
         v.col("mid", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
-            let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
-            v.text("t", clip(mut v, "${a.vein_flags(vein)}${a.vein_title(vein)}", ui.Font.sized(FONT_UI, UI_MEDIUM), room), t)
+            let t = txt(mut v, a.look.text, a.look.font, UI_MEDIUM)
+            v.text("t", clip(mut v, "${a.vein_flags(vein)}${a.vein_title(vein)}", ui.Font.sized(a.look.font, UI_MEDIUM), room), t)
             // El tiempo va abajo para dejarle todo el renglón al nombre.
             v.row("s", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
                 let time_w = if time.is_empty() { 0.0 } else { v.measure_text(time, small) + 8.0 }
-                let d = txt(mut v, color, FONT_SMALL, UI_REGULAR)
+                let d = txt(mut v, color, a.look.small, UI_REGULAR)
                 v.text("d", clip(mut v, state, small, room - time_w), d)
                 v.space()
-                let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+                let n = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
                 v.text("n", time, n)
             }
         }

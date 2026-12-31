@@ -253,7 +253,7 @@ pub fn draw_cmd(a: App, mut v: ui.View<Msg>) {
     let on = a.cmd_typing()
     let to = a.cmd_reach()
     let many = a.cmd.all || to.len() > 1
-    let small = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+    let small = ui.Font.sized(a.look.small, UI_REGULAR)
     let where_to: str = if a.cmd.all { if to.len() == 1 { a.t("To all: 1 session") } else { a.t1("To all: {} sessions", "${to.len()}") } }
         else if to.len() > 1 { a.t1("To {} sessions", "${to.len()}") }
         else if a.focus_ix() is .Some(i) { a.t1("To {}", a.pane_name(i)) } else { "" }
@@ -264,7 +264,7 @@ pub fn draw_cmd(a: App, mut v: ui.View<Msg>) {
         v.row("cmd", ui.Box { style: st, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             let hot = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(if many { a.look.accent } else { a.look.control })), hover_bg: .Some(ink(if many { a.look.accent } else { a.look.selected })) })
             v.row("to", ui.Box { style: hot, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                let t = txt(mut v, if !many { a.look.muted } else if luma(a.look.accent) > 0.5 { 0x000000 } else { 0xFFFFFF }, FONT_SMALL, UI_REGULAR)
+                let t = txt(mut v, if !many { a.look.muted } else if luma(a.look.accent) > 0.5 { 0x000000 } else { 0xFFFFFF }, a.look.small, UI_REGULAR)
                 v.text("t", label, t)
             }
             v.on_click(.CmdAll)

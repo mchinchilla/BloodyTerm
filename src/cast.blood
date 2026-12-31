@@ -63,11 +63,11 @@ pub fn draw_cast(a: App, mut v: ui.View<Msg>) {
         let st = v.style(ui.Style { bg: .Some(ink(if live { a.look.accent } else { a.look.selected })) })
         v.row("cast", ui.Box { style: st, w: .Fill, h: .Fixed { pt: CAST_H }, align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             let on: u32 = if live { if luma(a.look.accent) > 0.5 { 0x000000 } else { 0xFFFFFF } } else { a.look.text }
-            let t = txt(mut v, on, FONT_UI, UI_MEDIUM)
+            let t = txt(mut v, on, a.look.font, UI_MEDIUM)
             v.text("t", head, t)
-            let n = txt(mut v, on, FONT_SMALL, UI_REGULAR)
-            let used = v.measure_text(head, ui.Font.sized(FONT_UI, UI_MEDIUM)) + 260.0
-            if body.w > used + 40.0 { v.text("n", clip(mut v, names, ui.Font.sized(FONT_SMALL, UI_REGULAR), body.w - used), n) }
+            let n = txt(mut v, on, a.look.small, UI_REGULAR)
+            let used = v.measure_text(head, ui.Font.sized(a.look.font, UI_MEDIUM)) + 260.0
+            if body.w > used + 40.0 { v.text("n", clip(mut v, names, ui.Font.sized(a.look.small, UI_REGULAR), body.w - used), n) }
             v.space()
             chip(a, mut v, "mark", a.t(if mine { "Remove this pane" } else { "Add this pane" }), .Do(.CastMark))
             chip(a, mut v, "stop", a.t("Stop"), .Do(.CastStop))

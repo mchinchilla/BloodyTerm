@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const GERMAN: [(str, str); 573] = [
+pub const GERMAN: [(str, str); 572] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -112,7 +112,7 @@ pub const GERMAN: [(str, str); 573] = [
     ("Folder for new tabs", "Ordner für neue Tabs"),
     ("Folder for the new tab", "Ordner für den neuen Tab"),
     ("Font", "Schrift"),
-    ("Font name", "Name der Schrift"),
+    ("Search a font", "Schrift suchen"),
     ("For new panes", "Für neue Bereiche"),
     ("Go to {}", "Zu {} wechseln"),
     ("Green", "Grün"),
@@ -132,7 +132,7 @@ pub const GERMAN: [(str, str); 573] = [
     ("New tab in a folder", "Neuer Tab in einem Ordner"),
     ("New tab with {}", "Neuer Tab mit {}"),
     ("Next", "Nächster Treffer"),
-    ("Next font", "Nächste Schrift"),
+    ("In use", "In Gebrauch"),
     ("Next tab", "Nächster Tab"),
     ("No closed tabs", "Keine geschlossenen Tabs"),
     ("No command with that name", "Kein Befehl mit diesem Namen"),
@@ -148,7 +148,6 @@ pub const GERMAN: [(str, str); 573] = [
     ("Paste {} lines?", "{} Zeilen einfügen?"),
     ("Press the keys", "Tasten drücken"),
     ("Previous", "Vorheriger Treffer"),
-    ("Previous font", "Vorherige Schrift"),
     ("Previous tab", "Vorheriger Tab"),
     ("Quit", "Beenden"),
     ("Quit BloodyTerm", "BloodyTerm beenden"),

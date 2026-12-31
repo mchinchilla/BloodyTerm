@@ -16,11 +16,54 @@ pub fn prefs_path(data: str) -> str { std.path.join(data, "settings.json") }
 /// Carga `spec` en un lugar de prueba, para saber si existe.
 priv fn has_font(mut sh: ui.Window, spec: str) -> bool needs { ui.WindowHost } { sh.font(PROBE, spec, 0) }
 
-/// Busca las letras instaladas la primera vez que se abre la configuración.
-pub fn find_fonts(mut a: App, mut r: Rig) needs { ui.WindowHost } {
-    if a.fonts.len() + a.ui_fonts.len() > 0 { return }
-    for n in MONO_NAMES { if has_font(mut r.sh, n) { a.fonts.push(n.clone()) } }
-    for n in UI_NAMES { if has_font(mut r.sh, n) { a.ui_fonts.push(n.clone()) } }
+/// Busca las letras instaladas la primera vez que hacen falta. La que trae BloodyTerm va primera.
+pub fn find_fonts(mut a: App, mut r: Rig) needs { Sys } {
+    if !a.fonts.is_empty() { return }
+    a.fonts = known_fonts(mut r, true, FONT_BUNDLED)
+    a.ui_fonts = known_fonts(mut r, false, UI_BUNDLED)
+}
+
+priv fn known_fonts(mut r: Rig, fixed: bool, own: str) -> Vec<str> needs { Sys } {
+    let out: Vec<str> = [own.clone()]
+    for n in system_fonts(fixed) {
+        // Windows también lista variantes que después no abre por su nombre.
+        if n != own && (!std.os.windows() || has_font(mut r.sh, n)) { out.push(n.clone()) }
+    }
+    if out.len() > 1 { return out }
+    if fixed { for n in MONO_NAMES { if has_font(mut r.sh, n) { out.push(n.clone()) } } } else { for n in UI_NAMES { if has_font(mut r.sh, n) { out.push(n.clone()) } } }
+    out
+}
+
+pub fn App.font_list(a: App, o: Opt) -> [str] { if o is .Font { a.fonts.view_of() } else { a.ui_fonts.view_of() } }
+
+/// Abre la lista en la letra que se usa ahora.
+pub fn ask_font(mut a: App, mut r: Rig, o: Opt) needs { Sys } {
+    find_fonts(mut a, mut r)
+    a.field = .None
+    a.capture = .None
+    a.query = ""
+    a.wheel = 0.0
+    a.picked = 0
+    let list = a.font_list(o)
+    let at: u64 = 0
+    for i in 0..list.len() { if list[i] == a.prefs.choice(o) { at = i } }
+    a.overlay = .Fonts(o)
+    a.refresh_hits()
+    a.picked = at
+    relayout(mut a, mut r)
+}
+
+/// Usa la elegida, o la escrita si no está en la lista pero existe.
+pub fn pick_font(mut a: App, mut r: Rig, o: Opt) needs { Sys } {
+    let name: str = a.query.trim().clone()
+    if a.picked < a.hits.len() && a.hits[a.picked] is .Font(n) { name = a.font_list(o)[n].clone() }
+    if name.is_empty() { return }
+    if name != (if o is .Font { FONT_BUNDLED } else { UI_BUNDLED }) && !has_font(mut r.sh, name) { toast(mut a, a.t("That font is not installed")); return }
+    a.prefs.choose(o, name)
+    a.overlay = .Settings
+    a.query = ""
+    a.picked = 0
+    save_prefs(mut a, mut r)
 }
 
 /// Deja la ventana como dice la configuración. Sirve al abrir y con cada cambio.
@@ -28,7 +71,7 @@ pub fn apply_prefs(mut a: App, mut r: Rig) needs { Sys } {
     a.prefs.tidy()
     let was = r.applied.clone()
     let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
-    a.look = look_for(p, a.prefs.roundness)
+    a.look = look_for(p, a.prefs.roundness, a.prefs.ui_font_size)
     let _ = r.sh.set_theme(if luma(p.bg) > 0.5 { .Light } else { .Dark })
     if a.prefs.zoom != was.zoom && r.sh.set_ui_scale(a.prefs.zoom * 10) {
         // La biblioteca agranda la ventana con la escala: se la deja del tamaño que tenía.
@@ -113,13 +156,7 @@ pub fn commit_field(mut a: App, mut r: Rig) needs { Sys } {
             if !text.is_empty() && !usable_dir(text) { toast(mut a, a.t("That folder does not exist")); return }
             a.prefs.choose(.StartFolder, text)
         }
-        .Choice(o) => {
-            let own = if o is .Font { FONT_BUNDLED } else { UI_BUNDLED }
-            if text.is_empty() || text == own { a.prefs.choose(o, own) } else {
-                if !has_font(mut r.sh, text) { toast(mut a, a.t("That font is not installed")); return }
-                a.prefs.choose(o, text)
-            }
-        }
+        .Choice(_) => {}
     }
     a.field = .None
     a.query = ""

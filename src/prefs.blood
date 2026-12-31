@@ -18,6 +18,7 @@ pub struct Prefs {
     pub roundness: u64 = 100,
     pub zoom: u64 = 100,
     pub ui_font: str = "Vein Sans",
+    pub ui_font_size: u64 = 13,
     pub sidebar_width: u64 = 288,
     pub motion: bool = true,
     pub font: str = "Maple Mono",
@@ -55,7 +56,7 @@ pub struct Prefs {
 /// Una opción con control propio en la pantalla de configuración.
 @derive(Copy, Eq, Show)
 pub enum Opt {
-    Language, Roundness, Zoom, UiFont, SidebarWidth, Motion,
+    Language, Roundness, Zoom, UiFont, UiFontSize, SidebarWidth, Motion,
     Font, FontSize, LineHeight, Ligatures, Padding, Cursor, CursorBlink, DimInactive, Scrollback, Shell, StartFolder,
     RestoreSession, Reconnect, LogSsh, LogFolder, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste, Suggestions,
 }
@@ -67,6 +68,7 @@ pub fn Opt.range(o: Opt) -> Option<(u64, u64, u64)> {
         .Zoom => .Some((80, 150, 5)),
         .SidebarWidth => .Some((220, 420, 20)),
         .FontSize => .Some((8, 32, 1)),
+        .UiFontSize => .Some((11, 17, 1)),
         .LineHeight => .Some((90, 180, 5)),
         .Padding => .Some((4, 40, 2)),
         .DimInactive => .Some((0, 80, 5)),
@@ -77,14 +79,14 @@ pub fn Opt.range(o: Opt) -> Option<(u64, u64, u64)> {
 
 pub fn Prefs.number(p: Prefs, o: Opt) -> u64 {
     match o {
-        .Roundness => p.roundness, .Zoom => p.zoom, .SidebarWidth => p.sidebar_width, .FontSize => p.font_size,
+        .Roundness => p.roundness, .Zoom => p.zoom, .SidebarWidth => p.sidebar_width, .FontSize => p.font_size, .UiFontSize => p.ui_font_size,
         .LineHeight => p.line_height, .Padding => p.padding, .DimInactive => p.dim_inactive, .Scrollback => p.scrollback, _ => 0,
     }
 }
 
 priv fn Prefs.set_number(mut p: Prefs, o: Opt, n: u64) {
     match o {
-        .Roundness => p.roundness = n, .Zoom => p.zoom = n, .SidebarWidth => p.sidebar_width = n, .FontSize => p.font_size = n,
+        .Roundness => p.roundness = n, .Zoom => p.zoom = n, .SidebarWidth => p.sidebar_width = n, .FontSize => p.font_size = n, .UiFontSize => p.ui_font_size = n,
         .LineHeight => p.line_height = n, .Padding => p.padding = n, .DimInactive => p.dim_inactive = n, .Scrollback => p.scrollback = n, _ => {}
     }
 }
@@ -148,7 +150,7 @@ pub fn Prefs.set_keys(mut p: Prefs, action: str, keys: str) {
 
 /// Vuelve el archivo a algo usable: números dentro de su rango y textos conocidos.
 pub fn Prefs.tidy(mut p: Prefs) {
-    for o in [Opt.Roundness, .Zoom, .SidebarWidth, .FontSize, .LineHeight, .Padding, .DimInactive, .Scrollback] {
+    for o in [Opt.Roundness, .Zoom, .SidebarWidth, .FontSize, .UiFontSize, .LineHeight, .Padding, .DimInactive, .Scrollback] {
         if o.range() is .Some((lo, hi, _)) { p.set_number(o, std.num.max(lo, std.num.min(hi, p.number(o)))) }
     }
     p.language = known_lang(p.language)

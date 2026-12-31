@@ -1,7 +1,7 @@
 /// Francés. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const FRENCH: [(str, str); 573] = [
+pub const FRENCH: [(str, str); 572] = [
     ("Accent", "Accent"),
     ("All", "Tous"),
     ("Animations", "Animations"),
@@ -112,7 +112,7 @@ pub const FRENCH: [(str, str); 573] = [
     ("Folder for new tabs", "Dossier des nouveaux onglets"),
     ("Folder for the new tab", "Dossier du nouvel onglet"),
     ("Font", "Police"),
-    ("Font name", "Nom de la police"),
+    ("Search a font", "Chercher une police"),
     ("For new panes", "Pour les nouveaux volets"),
     ("Go to {}", "Aller à {}"),
     ("Green", "Vert"),
@@ -132,7 +132,7 @@ pub const FRENCH: [(str, str); 573] = [
     ("New tab in a folder", "Nouvel onglet dans un dossier"),
     ("New tab with {}", "Nouvel onglet avec {}"),
     ("Next", "Suivant"),
-    ("Next font", "Police suivante"),
+    ("In use", "Utilisée"),
     ("Next tab", "Onglet suivant"),
     ("No closed tabs", "Aucun onglet fermé"),
     ("No command with that name", "Aucune commande de ce nom"),
@@ -148,7 +148,6 @@ pub const FRENCH: [(str, str); 573] = [
     ("Paste {} lines?", "Coller {} lignes ?"),
     ("Press the keys", "Appuyez sur les touches"),
     ("Previous", "Précédent"),
-    ("Previous font", "Police précédente"),
     ("Previous tab", "Onglet précédent"),
     ("Quit", "Quitter"),
     ("Quit BloodyTerm", "Quitter BloodyTerm"),
