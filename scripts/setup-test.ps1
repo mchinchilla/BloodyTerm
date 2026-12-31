@@ -145,7 +145,7 @@ $shell.SendKeys('~')
 Start-Sleep 8
 Set-Front
 # A command typed without its first letter also creates the file, empty.
-function Test-Answer([string]$path) { (Get-Content $path -ErrorAction SilentlyContinue | Out-String) -match '22022' }
+function Test-Answer([string]$path, [string]$like = '22022') { (Get-Content $path -ErrorAction SilentlyContinue | Out-String) -match $like }
 # Only a shell opened by the SSH server knows this address, so another window cannot answer for it.
 foreach ($try in 1..2) {
     $shell.SendKeys('echo {%}SSH_CONNECTION{%} > bt-ssh-mark.txt~')
@@ -175,8 +175,8 @@ function Test-Saved([string]$name, [scriptblock]$between) {
     Set-Front
     foreach ($try in 1..2) {
         $shell.SendKeys("echo {%}USERNAME{%} {%}SSH_CONNECTION{%} > $name.txt~")
-        foreach ($i in 1..20) { if (Test-Answer "C:\Users\bt-saved*\$name.txt") { break }; Start-Sleep 1 }
-        if (Test-Answer "C:\Users\bt-saved*\$name.txt") { break }
+        foreach ($i in 1..20) { if (Test-Answer "C:\Users\bt-saved*\$name.txt" 'bt-saved .*22022') { break }; Start-Sleep 1 }
+        if (Test-Answer "C:\Users\bt-saved*\$name.txt" 'bt-saved .*22022') { break }
         Get-Shot "$name-try-$try"
         "The session $name did not answer to what was typed, try $try"
         Set-Front
@@ -256,8 +256,9 @@ function Test-Back([string]$file) {
     foreach ($try in 1..2) {
         Set-Front
         $shell.SendKeys("echo {%}USERNAME{%} {%}SSH_CONNECTION{%} > $file.txt~")
-        foreach ($i in 1..15) { if (Test-Answer "C:\Users\bt-saved*\$file.txt") { break }; Start-Sleep 1 }
-        if (Test-Answer "C:\Users\bt-saved*\$file.txt") { break }
+        # The key that holds Shift gets lost sometimes too, and then the name of the user does not arrive.
+        foreach ($i in 1..15) { if (Test-Answer "C:\Users\bt-saved*\$file.txt" 'bt-saved .*22022') { break }; Start-Sleep 1 }
+        if (Test-Answer "C:\Users\bt-saved*\$file.txt" 'bt-saved .*22022') { break }
         "The session did not answer after $file, try $try"
     }
     Get-Shot $file

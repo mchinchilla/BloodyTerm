@@ -94,6 +94,9 @@ function Close-Pane([string]$what) {
     Send-Chord '^+w'
     Start-Sleep 2
     Get-Shot "line-close-$what"
+    # It asks first, because the session is connected.
+    if ((Get-Bridges) -lt 1) { throw "The pane of $what closed without asking" }
+    $shell.SendKeys('~')
     foreach ($i in 1..20) { if (-not (Get-Bridges)) { break }; Start-Sleep -Milliseconds 500 }
     if (Get-Bridges) { throw "Closing the pane of $what left its process" }
     "Telnet and serial: closing the pane of $what ends it"
