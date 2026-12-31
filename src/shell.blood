@@ -196,6 +196,11 @@ pub fn write_hooks(data_dir: str, home: str) -> str needs { std.sys.Fs } fails {
     dir.clone()
 }
 
+/// La carpeta que contiene a `path`, o nada. `std.path.parent` solo entiende las barras de Unix.
+pub fn above(path: str) -> str { above_in(std.path.host_flavor(), path) }
+
+pub fn above_in(flavor: std.path.PathFlavor, path: str) -> str { (try std.path.parent_in(flavor, path)).ok() ?? "" }
+
 /// Último tramo de una ruta: `E:\Dev\Vein` da `Vein` y `C:\` da `C:\`.
 pub fn base_name(path: str) -> str {
     let end = path.len()

@@ -311,7 +311,7 @@ pub fn tend_drops(mut a: App, mut r: Rig) needs { Sys } {
     r.last_io = a.now
     for path in split_paths(buf[0..n]) {
         let name = base_name(path)
-        let up = (try std.path.parent(path)).ok() ?? ""
+        let up = above(path)
         if !plain_name(name) || up.is_empty() { a.files.skip(name, "That name is not valid", 1); continue }
         let dir = if (try stat_real(path)).ok() is .Some(st) { st.kind is .Dir } else { false }
         let _ = a.files.copy_items(.Local, up, [Entry { name: name.clone(), dir }])

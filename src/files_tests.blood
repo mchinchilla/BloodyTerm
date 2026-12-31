@@ -189,3 +189,11 @@ test "sin nombres válidos no se ofrece nada" {
     let d = FileDrag { from: .Remote, dir: "/srv", items: [Entry { name: "..", dir: true }], start: (0.0, 0.0), at: (0.0, 0.0) }
     assert d.offer("ana@uno:22").is_empty()
 }
+
+test "la carpeta de una ruta, con las barras de cada sistema" {
+    assert above_in(.Windows, "C:\\Users\\ana\\año.txt") == "C:\\Users\\ana"
+    assert above_in(.Windows, "C:\\Users") == "C:\\"
+    assert above_in(.Posix, "/casa/ana/año.txt") == "/casa/ana"
+    assert above_in(.Posix, "/casa") == "/"
+    if std.os.windows() { assert above("C:\\Users\\ana") == "C:\\Users" } else { assert above("/casa/ana") == "/casa" }
+}

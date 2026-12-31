@@ -243,6 +243,12 @@ $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Cl
 Start-Sleep 1
 Set-Front
 Get-Shot 'drag-after'
+# The arrow that goes up one folder on this computer's side.
+[void][Native.Mouse]::SetCursorPos(32, 106)
+Start-Sleep -Milliseconds 300
+foreach ($f in 2, 4) { [Native.Mouse]::mouse_event($f, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
+Start-Sleep 2
+Get-Shot 'folder-up'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
 # The other one asks in the terminal: first about a server never seen, and then for the password, since the saved one is wrong.

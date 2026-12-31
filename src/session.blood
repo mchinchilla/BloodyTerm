@@ -93,7 +93,7 @@ pub fn pick_file(mut a: App, p: Place, i: u64) needs { Sys } {
 
 pub fn parent_folder(mut a: App, p: Place) needs { Sys } {
     match p {
-        .Local => { if (try std.path.parent(a.files.near.dir)).ok() is .Some(up) && !up.is_empty() { show_local(mut a, up) } }
+        .Local => { let up = above(a.files.near.dir); if !up.is_empty() && up != a.files.near.dir { show_local(mut a, up) } }
         .Remote => a.files.browse(remote_parent(a.files.far.dir)),
     }
 }
@@ -160,7 +160,7 @@ pub fn rename_file(mut a: App, p: Place, from: str, name: str) needs { Sys } {
     if !plain_name(name) { toast(mut a, a.t("That name is not valid")); return }
     a.files.fresh_start()
     if p is .Remote { a.files.queue.push(.Rename { from: from.clone(), to: remote_join(remote_parent(from), name) }); return }
-    let to = std.path.join((try std.path.parent(from)).ok() ?? a.files.near.dir, name)
+    let to = std.path.join(above(from), name)
     // En macOS "a" y "A" son el mismo archivo: cambiar solo mayúsculas no pisa nada.
     let there = (try std.sys.Fs.lstat(to)).ok()
     let same = there is .Some(x) && (try std.sys.Fs.lstat(from)).ok() is .Some(y) && x.inode == y.inode && x.dev == y.dev && fold(name) == fold(base_name(from))
