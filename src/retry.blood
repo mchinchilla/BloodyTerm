@@ -71,13 +71,30 @@ pub fn Retry.begin(mut r: Retry, pass: str, mark: str = "") {
 /// Si se puede saber cuándo entra. En Windows no siempre.
 pub fn Retry.tracks(r: Retry, windows: bool) -> bool { !windows || !r.mark.is_empty() }
 
+/// Lo que escribe ssh, 8.1 y 9.5, al perder una conexión ya abierta.
+priv const DROPS: [str; 10] = [
+    " closed by remote host.", "Read from remote host ", "client_loop: ", "ssh_dispatch_run_fatal: ", " not responding.",
+    "Connection reset by ", "Connection closed by ", "Disconnected from ", "Received disconnect from ", " timed out",
+]
+
 /// Si ssh dice al final de `text` que perdió la conexión. En Windows no hay conexión compartida a la que preguntarle, y
-/// `exit` después de un comando que dio 255 termina igual que un corte: ahí ssh solo dice "Connection to x closed.".
+/// `exit` después de un comando que dio 255 termina igual que un corte. Ahí ssh se despide con "Connection to x closed.":
+/// entonces solo cuenta lo que esté pegado antes, porque lo demás puede ser de otro ssh que corrió adentro.
 pub fn says_dropped(text: str) -> bool {
-    let b = std.bytes.of_str(text)
-    for t in [" closed by remote host.", "Read from remote host ", "client_loop: ", "ssh_dispatch_run_fatal: ", " not responding."] {
-        if has(b.view_of(), t) { return true }
+    let t: str = text.trim().clone()
+    let bye = "Connection to "
+    if t.ends_with(" closed.") && has(std.bytes.of_str(t).view_of(), bye) {
+        let parts: Vec<str> = []
+        for x in t.split(bye) { parts.push(x.clone()) }
+        let last = parts[parts.len() - 1].len()
+        let before: str = t[0..t.len() - last - bye.len()].trim().clone()
+        if before.ends_with(" closed by remote host.") { return true }
+        // Lo que sigue a ese aviso es el motivo, corto y sin prompt.
+        let read: Vec<str> = []
+        for x in before.split("Read from remote host ") { read.push(x.clone()) }
+        return read.len() > 1 && !has(std.bytes.of_str(read[read.len() - 1]).view_of(), ">") && read[read.len() - 1].len() < 200
     }
+    for x in DROPS { if has(std.bytes.of_str(t).view_of(), x) { return true } }
     false
 }
 

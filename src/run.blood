@@ -169,7 +169,7 @@ priv fn clear_way(mut a: App, i: u64) {
     a.panes[i].state.feed(std.bytes.of_str("$text\x1b[H").view_of(), a.now, mut none)
 }
 
-/// Lo que se lee desde un poco antes del cursor, con los renglones cortados otra vez unidos.
+/// Lo que se lee desde un poco antes y hasta el cursor, con los renglones cortados otra vez unidos.
 priv fn near_cursor(a: App, i: u64) -> str {
     let term = a.panes[i].state.term
     let at = term.cursor().row
@@ -177,10 +177,9 @@ priv fn near_cursor(a: App, i: u64) -> str {
     let out: str = ""
     for y in 0..at + 1 {
         if y + 6 < at { continue }
-        let row = term.row_text(y)
         let n: u64 = 0
-        for _ in row.chars() { n += 1 }
-        out.push(row)
+        // Después del cursor puede quedar lo que dibujó un programa de pantalla completa.
+        for c in term.row_text(y).chars() { if y < at || n < term.cursor().col { out.push(std.text.from_scalar(c)) }; n += 1 }
         while n < cols { out.push(" "); n += 1 }
     }
     out

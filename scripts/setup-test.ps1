@@ -44,7 +44,8 @@ Add-Content "$ssh\config" 'Host bt-trial', '  HostName 127.0.0.1', '  Port 22022
 $said = cmd /c 'ssh -o BatchMode=yes bt-trial echo hello 2>&1' | Out-String
 "Plain ssh says: $said"
 if ($said -notmatch 'hello') { throw 'The SSH server of the trial does not work' }
-$env:BLOODYTERM_DATA = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-data'
+# Spaces, accents and & as a user's folder may have: the path goes through cmd.
+$env:BLOODYTERM_DATA = Join-Path ([IO.Path]::GetTempPath()) "bt & da$([char]0xF1)a data"
 # An account that enters with a password, made here and never shown. One session has it saved and the other has a wrong one.
 $pass = 'Bt9' + [Guid]::NewGuid().ToString('N')
 [void](New-LocalUser bt-saved -Password (ConvertTo-SecureString $pass -AsPlainText -Force))
@@ -280,6 +281,18 @@ Start-Sleep 12
 Get-Shot 'drop-refused'
 Start-Service sshd
 Test-Back 'drop-server'
+# With a full-screen program open, as vim would be.
+$esc = [char]27
+[IO.File]::WriteAllText('C:\Users\Public\bt-alt.cmd', "@echo ${esc}[?1049h${esc}[2J${esc}[12;1Hfull screen${esc}[3;1H`r`n@pause >nul`r`n")
+$entered = Get-Entered 'Accepted'
+Set-Front
+$shell.SendKeys('C:\Users\Public\bt-alt.cmd~')
+Start-Sleep 4
+Get-Shot 'drop-alt-before'
+Stop-Sessions
+Start-Sleep -Milliseconds 700
+Get-Shot 'drop-alt-said'
+Test-Back 'drop-alt'
 # Logging out with 255, the code of a dropped connection. Windows' server loses the code of a session with a terminal, so this one has none.
 function Get-Code { @(Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" | Where-Object CommandLine -Match 'bt-code') }
 Set-Front
@@ -307,6 +320,14 @@ Get-Shot 'drop-enter'
 # If the tab had closed instead of waiting, Enter would have opened nothing.
 if (-not (Get-Code).Count) { throw 'Enter did not connect again' }
 'Enter connected again'
+# The same session, now cut: only what ssh says is different.
+$was = (Get-Code).ProcessId
+Stop-Sessions
+foreach ($i in 1..30) { $now = (Get-Code).ProcessId; if ($now -and $now -ne $was) { break }; Start-Sleep 1 }
+Start-Sleep 6
+Get-Shot 'drop-code-cut'
+if (-not $now -or $now -eq $was) { throw 'The session without a terminal did not come back after a cut' }
+'The same session came back after a cut'
 foreach ($try in 1..2) {
     Set-Front
     $shell.SendKeys('exit 0~')

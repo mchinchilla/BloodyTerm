@@ -42,8 +42,11 @@ test "los intentos se espacian y se acaban" {
 }
 
 test "en Windows un corte se distingue de salir por lo último que dice ssh" {
-    for t in ["Connection to web closed by remote host.   Connection to web closed.", "client_loop: send disconnect: Connection reset", "Read from remote host web: Connection reset by peer", "Timeout, server web not responding."] { assert says_dropped(t) }
+    for t in ["Connection to web closed by remote host.   Connection to web closed.", "client_loop: send disconnect: Connection reset", "Read from remote host web: Connection reset by peer", "Timeout, server web not responding.", "Read from remote host web: Unknown error   Connection to web closed.",
+        "Connection reset by 1.2.3.4 port 22", "Connection closed by 1.2.3.4 port 22", "Connection to 1.2.3.4 port 22 timed out", "Received disconnect from 1.2.3.4 port 22:11: bye   Disconnected from 1.2.3.4 port 22"] { assert says_dropped(t) }
     for t in ["", "C:\\> exit 255   Connection to web closed."] { assert !says_dropped(t) }
+    // Otro ssh falló adentro, y después salió.
+    for t in ["Connection closed by 9.9.9.9 port 22   C:\\> exit   Connection to web closed.", "ssh: connect to host b port 22: Connection timed out   $$ exit   Connection to web closed."] { assert !says_dropped(t) }
     assert ssh_code(0xFFFF_FFFF) == 255 && ssh_code(255) == 255 && ssh_code(3) == 3
 }
 
