@@ -4,6 +4,9 @@ $ErrorActionPreference = 'Stop'
 [void](New-Item -ItemType Directory -Force $Shots)
 $Shots = (Resolve-Path $Shots).Path
 $dir = "$env:LOCALAPPDATA\Programs\BloodyTerm"
+# On x64 it goes in a folder like the one of a user called José, with every symbol that can break a path. On ARM64, in the usual one.
+$where = @()
+if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') { $dir = "$env:LOCALAPPDATA\Jos$([char]0xE9) & P$([char]0xE9)rez (x86) 100%"; $where = @("/DIR=`"$dir`"") }
 function Get-Shot([string]$name) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -11,7 +14,7 @@ function Get-Shot([string]$name) {
     [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
     $b.Save("$Shots\$name.png")
 }
-$p = Start-Process $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$Shots\install.log" -PassThru -Wait
+$p = Start-Process $Setup (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$Shots\install.log") + $where) -PassThru -Wait
 if ($p.ExitCode) { throw "The setup ended with $($p.ExitCode)" }
 foreach ($f in 'bloodyterm.exe', 'conpty.dll', 'OpenConsole.exe', 'assets\fonts\VeinSans-Regular.ttf', 'assets\modules\PSReadLine') {
     if (-not (Test-Path "$dir\$f")) { throw "$f was not installed" }
@@ -73,13 +76,15 @@ $hosts = @(
 function Invoke-Saved([string]$name, [bool]$turn) {
     $once = Join-Path ([IO.Path]::GetTempPath()) 'bt-once'
     if ($turn) { Set-Content $once '' } else { Remove-Item $once -ErrorAction SilentlyContinue }
-    $vars = @{ SSH_ASKPASS = "$dir\bloodyterm.exe"; SSH_ASKPASS_REQUIRE = 'force'; BLOODYTERM_ASK = "bt-saved@${name}:22022"; BLOODYTERM_ASK_USER = 'bt-saved'; BLOODYTERM_ASK_HOST = $name; BLOODYTERM_ASK_PORT = '22022'; BLOODYTERM_ASK_ONCE = $once; BLOODYTERM_ASK_TTY = '' }
+    $vars = @{ SSH_ASKPASS = 'bloodyterm.exe'; PATH = "$env:PATH;$dir"; SSH_ASKPASS_REQUIRE = 'force'; BLOODYTERM_ASK = "bt-saved@${name}:22022"; BLOODYTERM_ASK_USER = 'bt-saved'; BLOODYTERM_ASK_HOST = $name; BLOODYTERM_ASK_PORT = '22022'; BLOODYTERM_ASK_ONCE = $once; BLOODYTERM_ASK_TTY = '' }
+    $path = $env:PATH
     foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
     $q = Start-Process ssh '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL', '-o', 'PubkeyAuthentication=no', '-p', '22022', "bt-saved@$name", 'echo I am %USERNAME%' -PassThru -NoNewWindow -RedirectStandardOutput "$env:TEMP\bt-out" -RedirectStandardError "$env:TEMP\bt-err"
     [void]$q.Handle
     $ended = $q.WaitForExit(40000)
     if (-not $ended) { Stop-Process -Id $q.Id -Force }
-    foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
+    foreach ($k in $vars.Keys) { if ($k -ne 'PATH') { Remove-Item "env:$k" } }
+    $env:PATH = $path
     "ended=$ended code=$($q.ExitCode) $(Get-Content "$env:TEMP\bt-out", "$env:TEMP\bt-err" | Out-String)"
 }
 $said = Invoke-Saved '127.0.0.1' $true

@@ -129,7 +129,7 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
 }
 
 /// Cómo se abre `h`, sea del tipo que sea.
-priv fn host_launch(h: Host, a: App, id: u64) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn host_launch(h: Host, a: App, id: u64) -> Launch needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if h.sftp() { return Launch { program: "sftp", args: sftp_tab_args(h, a.home), env: [] } }
     if h.ssh() { return ssh_launch(h, a.home, a.data, id) }
     let l = line_launch(h, a.prefs.language)
@@ -142,7 +142,7 @@ priv fn host_launch(h: Host, a: App, id: u64) -> Launch needs { std.sys.Fs, std.
 }
 
 /// Cómo se abre una sesión remota. La carpeta `~/.ssh` guarda el socket que comparte con los archivos.
-priv fn ssh_launch(h: Host, home: str, data: str, id: u64) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn ssh_launch(h: Host, home: str, data: str, id: u64) -> Launch needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let dir = std.path.join(home, ".ssh")
     if !usable_dir(dir) && (try std.sys.Fs.create_dir_mode(dir, 0x1C0)).ok() is .None {
         // Sin la carpeta ssh igual conecta; solo se pierde la conexión compartida.
