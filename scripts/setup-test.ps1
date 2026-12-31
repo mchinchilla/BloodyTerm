@@ -280,7 +280,7 @@ Start-Sleep 1
 Set-Front
 Get-Shot 'drag-after'
 # From the server to File Explorer, which stays above BloodyTerm: a folder, and then everything checked inside it.
-$out = Join-Path ([IO.Path]::GetTempPath()) 'bt-out'
+$out = Join-Path ([IO.Path]::GetTempPath()) 'bt-dropped'
 [void](New-Item -ItemType Directory -Force $out)
 $window = Open-Explorer $out
 [void][Native.Mouse]::SetWindowPos([IntPtr]$window.Current.NativeWindowHandle, [IntPtr](-1), 0, 60, 500, 600, 0x40)
