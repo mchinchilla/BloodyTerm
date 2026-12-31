@@ -283,12 +283,14 @@ Start-Service sshd
 Test-Back 'drop-server'
 # With a full-screen program open, as vim would be.
 $esc = [char]27
-[IO.File]::WriteAllText('C:\Users\Public\bt-alt.cmd', "@echo ${esc}[?1049h${esc}[2J${esc}[12;1Hfull screen${esc}[3;1H`r`n@pause >nul`r`n")
+$home2 = (Resolve-Path 'C:\Users\bt-saved*').Path
+[IO.File]::WriteAllText("$home2\bt-alt.cmd", "@echo on > bt-alt.txt`r`n@echo ${esc}[?1049h${esc}[2J${esc}[12;1Hfull screen${esc}[3;1H`r`n@pause >nul`r`n")
 $entered = Get-Entered 'Accepted'
 Set-Front
-$shell.SendKeys('C:\Users\Public\bt-alt.cmd~')
+$shell.SendKeys('bt-alt.cmd~')
 Start-Sleep 4
 Get-Shot 'drop-alt-before'
+if (-not (Test-Path "$home2\bt-alt.txt")) { throw 'The full-screen program did not open' }
 Stop-Sessions
 Start-Sleep -Milliseconds 700
 Get-Shot 'drop-alt-said'
