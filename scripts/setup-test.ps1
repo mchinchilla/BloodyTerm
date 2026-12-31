@@ -30,6 +30,9 @@ if (-not ($mine | Where-Object Name -eq 'OpenConsole.exe')) { throw 'It is not u
 # Type in it: the file only appears if keyboard, console and shell all work.
 $mark = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-mark.txt'
 $shell = New-Object -ComObject WScript.Shell
+# After those questions Windows opens the Start menu, which would take the keys.
+$shell.SendKeys('{ESC}')
+Start-Sleep 2
 if (-not $shell.AppActivate($p.Id)) { 'Windows did not bring BloodyTerm to the front' }
 Start-Sleep 1
 $shell.SendKeys("echo works > `"$mark`"~")
@@ -40,6 +43,15 @@ if (-not (Test-Path $mark)) { Get-Process | Where-Object MainWindowHandle | Form
 $shell.SendKeys('^,')
 Start-Sleep 3
 Get-Shot 'settings'
+# The list of installed fonts, from the Terminal page. The window fills the screen of these machines.
+Add-Type -Namespace Native -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
+foreach ($at in @(50, 171), @(747, 239)) {
+    [void][Native.Mouse]::SetCursorPos($at[0], $at[1])
+    Start-Sleep -Milliseconds 300
+    foreach ($f in 2, 4) { [Native.Mouse]::mouse_event($f, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
+    Start-Sleep 2
+}
+Get-Shot 'fonts'
 Stop-Process -Id $p.Id
 Start-Sleep 2
 $p = Start-Process "$dir\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
