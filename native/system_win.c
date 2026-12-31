@@ -421,11 +421,12 @@ static bool out_ask(Out *o) {
     return ok;
 }
 
-// Espera sin dejar de atender a este hilo.
+// Espera sin dejar de atender a este hilo. Lo que ya estaba en la cola también cuenta: si el Explorador pide los archivos justo
+// cuando termina el arrastre, Windows da ese pedido por visto y esperando sólo lo nuevo no se atendía nunca.
 static void pump(HANDLE until, DWORD ms) {
-    DWORD got = MsgWaitForMultipleObjects(until ? 1 : 0, until ? &until : NULL, FALSE, ms, QS_ALLINPUT);
+    MsgWaitForMultipleObjectsEx(until ? 1 : 0, until ? &until : NULL, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG m;
-    if (got == WAIT_OBJECT_0 + (until ? 1u : 0u)) while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
 }
 
 // Las rutas de lo que llegó, como las quiere el Explorador.
