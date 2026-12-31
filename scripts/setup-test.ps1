@@ -36,7 +36,9 @@ Start-Sleep 2
 if (-not $shell.AppActivate($p.Id)) { 'Windows did not bring BloodyTerm to the front' }
 Start-Sleep 1
 $shell.SendKeys("echo works > `"$mark`"~")
-Start-Sleep 4
+# The first command of a shell takes long on a slow machine.
+foreach ($i in 1..30) { if (Test-Path $mark) { break }; Start-Sleep 1 }
+Start-Sleep 1
 Get-Shot 'typed'
 if (-not (Test-Path $mark)) { Get-Process | Where-Object MainWindowHandle | Format-Table Id, Name, MainWindowTitle | Out-String; throw 'What was typed did not reach the shell' }
 "Typed text reached the shell: $(Get-Content $mark)"
