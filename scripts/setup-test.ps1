@@ -138,11 +138,13 @@ Start-Sleep 1
 $shell.SendKeys('~')
 Start-Sleep 8
 Set-Front
+# A command typed without its first letter also creates the file, empty.
+function Test-Answer([string]$path) { (Get-Content $path -ErrorAction SilentlyContinue | Out-String) -match '22022' }
 # Only a shell opened by the SSH server knows this address, so another window cannot answer for it.
 foreach ($try in 1..2) {
     $shell.SendKeys('echo {%}SSH_CONNECTION{%} > bt-ssh-mark.txt~')
-    foreach ($i in 1..20) { if (Test-Path $far) { break }; Start-Sleep 1 }
-    if (Test-Path $far) { break }
+    foreach ($i in 1..20) { if (Test-Answer $far) { break }; Start-Sleep 1 }
+    if (Test-Answer $far) { break }
     # These machines sometimes lose the first letter that SendKeys sends.
     Get-Shot "ssh-try-$try"
     "The SSH session did not answer to what was typed, try $try"
@@ -167,8 +169,8 @@ function Test-Saved([string]$name, [scriptblock]$between) {
     Set-Front
     foreach ($try in 1..2) {
         $shell.SendKeys("echo {%}USERNAME{%} {%}SSH_CONNECTION{%} > $name.txt~")
-        foreach ($i in 1..20) { if (Test-Path "C:\Users\bt-saved*\$name.txt") { break }; Start-Sleep 1 }
-        if (Test-Path "C:\Users\bt-saved*\$name.txt") { break }
+        foreach ($i in 1..20) { if (Test-Answer "C:\Users\bt-saved*\$name.txt") { break }; Start-Sleep 1 }
+        if (Test-Answer "C:\Users\bt-saved*\$name.txt") { break }
         Get-Shot "$name-try-$try"
         "The session $name did not answer to what was typed, try $try"
         Set-Front
@@ -248,8 +250,8 @@ function Test-Back([string]$file) {
     foreach ($try in 1..2) {
         Set-Front
         $shell.SendKeys("echo {%}USERNAME{%} {%}SSH_CONNECTION{%} > $file.txt~")
-        foreach ($i in 1..15) { if (Test-Path "C:\Users\bt-saved*\$file.txt") { break }; Start-Sleep 1 }
-        if (Test-Path "C:\Users\bt-saved*\$file.txt") { break }
+        foreach ($i in 1..15) { if (Test-Answer "C:\Users\bt-saved*\$file.txt") { break }; Start-Sleep 1 }
+        if (Test-Answer "C:\Users\bt-saved*\$file.txt") { break }
         "The session did not answer after $file, try $try"
     }
     Get-Shot $file
