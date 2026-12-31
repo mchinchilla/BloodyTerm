@@ -148,12 +148,73 @@ function Test-Saved([string]$name, [scriptblock]$between) {
     if ($got -notmatch 'bt-saved .*22022') { throw "The session $name did not answer: $got" }
     "The session $name answered: $got"
 }
+# Dragging: a folder (the first row) from one pane to the other, and then a file and a folder from File Explorer.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace Native -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool draw);'
+function Move-Drag([int]$x, [int]$y, [int]$x2, [int]$y2, [string]$shot) {
+    [void][Native.Mouse]::SetCursorPos($x, $y)
+    Start-Sleep -Milliseconds 400
+    [Native.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+    foreach ($i in 1..30) {
+        [void][Native.Mouse]::SetCursorPos($x + ($x2 - $x) * $i / 30, $y + ($y2 - $y) * $i / 30)
+        # Only a move sent as input counts as dragging for some programs.
+        [Native.Mouse]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 40
+    }
+    Start-Sleep 1
+    Get-Shot $shot
+    [Native.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+}
+function Wait-Far([string]$name, [string]$text) {
+    foreach ($i in 1..20) { if (Test-Path "C:\Users\bt-saved*\$name") { break }; Start-Sleep 1 }
+    Start-Sleep 1
+    $got = Get-Content "C:\Users\bt-saved*\$name" -ErrorAction SilentlyContinue | Out-String
+    if ($got.Trim() -ne $text) { Get-Shot 'drag-failed'; throw "$name did not reach the server: '$got'" }
+    "Dragged to the server: $name"
+}
+$here = "$HOME\.aaa"
+[void](New-Item -ItemType Directory -Force $here)
+Set-Content "$here\pane.txt" 'from the other pane'
+$drag = Join-Path ([IO.Path]::GetTempPath()) 'bt-drag'
+$odd = "a$([char]0xF1)o.txt"
+[void](New-Item -ItemType Directory -Force "$drag\zfolder")
+Set-Content "$drag\zfolder\inside.txt" 'inside a folder'
+Set-Content "$drag\$odd" 'from Explorer'
 Test-Saved 'zz-good' {}
 Set-Front
 $shell.SendKeys('^+u')
 Start-Sleep 8
 Set-Front
 Get-Shot 'zz-good-files'
+Move-Drag 160 140 760 420 'drag-panes'
+Wait-Far '.aaa\pane.txt' 'from the other pane'
+Start-Process explorer.exe $drag
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$by = { param($prop, $value) New-Object System.Windows.Automation.PropertyCondition $prop, $value }
+$ae = [System.Windows.Automation.AutomationElement]
+$window = $null
+foreach ($i in 1..20) {
+    Start-Sleep 1
+    $window = $root.FindAll('Children', (& $by $ae::ClassNameProperty 'CabinetWClass')) | Where-Object { $_.Current.Name -like '*bt-drag*' } | Select-Object -First 1
+    if ($window) { break }
+}
+if (-not $window) { Get-Shot 'drag-failed'; throw 'File Explorer did not open' }
+[void][Native.Mouse]::MoveWindow([IntPtr]$window.Current.NativeWindowHandle, 0, 60, 500, 600, $true)
+Start-Sleep 3
+foreach ($name in $odd, 'zfolder') {
+    # Windows may hide the extension.
+    $item = $window.FindAll('Descendants', (& $by $ae::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem))) | Where-Object { $_.Current.Name -in $name, $name.Replace('.txt', '') } | Select-Object -First 1
+    if (-not $item) { Get-Shot 'drag-failed'; throw "File Explorer does not show $name" }
+    $box = $item.Current.BoundingRectangle
+    Move-Drag ([int]($box.X + [Math]::Min(60, $box.Width / 2))) ([int]($box.Y + $box.Height / 2)) 760 420 "drag-explorer-$(if ($name -eq 'zfolder') { 'folder' } else { 'file' })"
+    if ($name -eq 'zfolder') { Wait-Far 'zfolder\inside.txt' 'inside a folder' } else { Wait-Far $odd 'from Explorer' }
+    if (-not (Test-Path "$drag\$name")) { throw "Dragging took $name away from its folder" }
+}
+$window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+Start-Sleep 1
+Set-Front
+Get-Shot 'drag-after'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
 # The other one asks in the terminal: first about a server never seen, and then for the password, since the saved one is wrong.
@@ -186,7 +247,6 @@ $shell.SendKeys('^,')
 Start-Sleep 3
 Get-Shot 'settings'
 # The list of installed fonts, from the Terminal page. The window fills the screen of these machines.
-Add-Type -Namespace Native -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
 foreach ($at in @(50, 171), @(747, 239)) {
     [void][Native.Mouse]::SetCursorPos($at[0], $at[1])
     Start-Sleep -Milliseconds 300

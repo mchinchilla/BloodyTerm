@@ -14,5 +14,10 @@ int32_t bt_quit_ssh(void) { return 0; }
 
 // Elegir el acento de una letra que se mantiene apretada es de macOS.
 void bt_hold_letters(int32_t on) { (void)on; }
-int64_t bt_drop_zone(const float *zone, size_t n) { (void)zone; (void)n; return 0; }
+int64_t bt_drop_zone(uint64_t window, const float *zone, size_t n) { (void)window; (void)zone; (void)n; return 0; }
 uint64_t bt_drop_take(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
+int32_t bt_drag_out(const uint8_t *data, size_t n) { (void)data; (void)n; return 0; }
+int32_t bt_drag_left(void) { return 0; }
+int64_t bt_drag_waiting(void) { return 0; }
+uint64_t bt_drag_take(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
+void bt_drag_done(int64_t id, int32_t ok) { (void)id; (void)ok; }

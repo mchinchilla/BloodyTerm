@@ -236,8 +236,11 @@ pub struct App {
     pub form: HostForm,
     pub files: Files,
     pub file_drag: Option<FileDrag> = .None,
-    /// Hay archivos del Finder encima del servidor.
+    /// Hay archivos del Finder o del Explorador encima del servidor, o del servidor encima de este equipo.
     pub finder_over: bool = false,
+    pub own_over: bool = false,
+    /// Lo que se soltó en otra app y todavía se está bajando.
+    pub promises: Vec<Promise> = [],
     pub closed: Vec<Closed>,
     /// Paneles que reciben a la vez lo que se escribe en uno de ellos. Vacío es apagado.
     pub cast: Vec<u64> = [],

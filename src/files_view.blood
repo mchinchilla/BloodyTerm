@@ -35,12 +35,13 @@ pub fn App.file_row_at(a: App, x: f32, y: f32) -> Option<(Place, u64)> {
     if i < s.list.len() { .Some((p, i)) } else { .None }
 }
 
-/// Dónde se puede soltar algo del Finder, en partes de la ventana.
-pub fn App.finder_zone(a: App) -> [f32; 4] {
-    if !(a.overlay is .Files) || !a.files.ready || a.win_w < 1.0 || a.win_h < 1.0 { return [0.0, 0.0, 0.0, 0.0] }
+/// Dónde se puede soltar algo, en partes de la ventana: el lado del servidor y el de este equipo.
+pub fn App.drop_zones(a: App) -> [f32; 8] {
+    if !(a.overlay is .Files) || !a.files.ready || a.win_w < 1.0 || a.win_h < 1.0 { return [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
     let w = std.f32.max(80.0, (a.win_w - 36.0) / 2.0)
     let top = TOP_H + HEAD_H + BAR_H
-    [(24.0 + w) / a.win_w, top / a.win_h, w / a.win_w, std.f32.max(0.0, a.win_h - FOOT_H - STATUS_H - top) / a.win_h]
+    let (y, h) = (top / a.win_h, std.f32.max(0.0, a.win_h - FOOT_H - STATUS_H - top) / a.win_h)
+    [(24.0 + w) / a.win_w, y, w / a.win_w, h, 12.0 / a.win_w, y, w / a.win_w, h]
 }
 
 pub fn App.scroll_files(mut a: App, x: f32, dy_pt: f32) {

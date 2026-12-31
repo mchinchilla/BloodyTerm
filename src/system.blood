@@ -6,10 +6,20 @@ pub extern service System {
     fn compact_bar(mut lights: [f32]) = "bt_compact_bar"
     /// Solo en macOS: que mantener una letra apretada muestre sus acentos, o que la repita.
     pub fn hold_letters(on: i32) = "bt_hold_letters"
-    /// Solo en macOS: dónde se aceptan archivos del Finder, en partes de la ventana. El primer bit dice si hay alguno encima; el resto, cuántos bytes esperan.
-    pub fn drop_zone(zone: [f32]) -> i64 = "bt_drop_zone"
+    /// Dónde se aceptan archivos arrastrados, en partes de la ventana (que solo hace falta en Windows): el servidor, para los del Finder o el Explorador, y este
+    /// equipo, para los que salieron del servidor. Los bits: 1 hay algo sobre el servidor, 2 sobre este equipo, 4 se soltó ahí,
+    /// 8 sigue el arrastre propio. El resto, cuántos bytes esperan.
+    pub fn drop_zone(window: u64, zone: [f32]) -> i64 = "bt_drop_zone"
     /// Las rutas que se soltaron, cada una terminada en cero.
     pub fn drop_take(mut out: [u8]) -> u64 = "bt_drop_take"
+    /// Solo en macOS: arrastrar cosas del servidor hacia otra app. Ver `FileDrag.offer`.
+    pub fn drag_out(data: [u8]) -> i32 = "bt_drag_out"
+    /// Si el mouse ya no está sobre la ventana.
+    pub fn drag_left() -> i32 = "bt_drag_left"
+    /// Lo que se soltó afuera y hay que bajar: cuántos bytes esperan, los pedidos, y el aviso de que uno terminó.
+    pub fn drag_waiting() -> i64 = "bt_drag_waiting"
+    pub fn drag_take(mut out: [u8]) -> u64 = "bt_drag_take"
+    pub fn drag_done(id: i64, ok: i32) = "bt_drag_done"
     /// Solo en Windows: el Administrador de credenciales, la consola de ssh y cortar al ssh que nos llamó.
     fn secret_put(key: [u8], value: [u8]) -> i32 = "bt_secret_put"
     fn secret_get(key: [u8], mut out: [u8]) -> i64 = "bt_secret_get"

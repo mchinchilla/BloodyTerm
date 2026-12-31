@@ -1,4 +1,4 @@
-/// Arrastrar archivos: de un panel al otro, y desde el Finder al servidor.
+/// Arrastrar archivos: de un panel al otro, desde el Finder o el Explorador al servidor, y del servidor al Finder.
 namespace bloodyterm
 
 /// Cuánto hay que mover el mouse apretado para que sea un arrastre y no un clic.
@@ -16,7 +16,59 @@ pub struct FileDrag {
     pub marked: bool = false,
     /// Ya se movió lo suficiente.
     pub on: bool = false,
+    /// Lo lleva macOS, así también se puede soltar en otra app.
+    pub out: bool = false,
 }
+
+/// Un archivo o carpeta que se soltó en otra app: `to` es donde tiene que quedar.
+pub struct Promise { pub id: i64, pub to: str }
+
+/// Lo que se le ofrece a otra app: de qué equipo es, y por cada cosa si es carpeta y su ruta. Cada texto termina en cero.
+pub fn FileDrag.offer(d: FileDrag, host: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let put = 0u64
+    let all: Vec<str> = [host.clone()]
+    for e in d.items {
+        if !plain_name(e.name) { continue }
+        put += 1
+        all.push(if e.dir { "d" } else { "f" })
+        all.push(remote_join(d.dir, e.name))
+    }
+    if put == 0 { return out }
+    for t in all { for i in 0..t.len() { out.push(t.byte(i)) }; out.push(0) }
+    out
+}
+
+/// Pide bajar lo que se soltó en otra app. Los pedidos vienen de a cinco textos: número, equipo, tipo, origen y destino.
+/// Devuelve los que se aceptaron y los números de los que no, por ser de un equipo que ya no es el que se ve.
+pub fn Files.fetch(mut f: Files, asked: Vec<str>, host: str) -> (Vec<Promise>, Vec<i64>) {
+    let yes: Vec<Promise> = []
+    let no: Vec<i64> = []
+    f.fresh_start()
+    let i: u64 = 0
+    while i + 4 < asked.len() {
+        let id = (try std.num.parse_i64(asked[i])).ok() ?? 0
+        let (from, to): (str, str) = (asked[i + 3].clone(), asked[i + 4].clone())
+        if !f.ready || asked[i + 1] != host { no.push(id) } else {
+            yes.push(Promise { id, to: to.clone() })
+            f.queue.push(if asked[i + 2] == "d" { .GetTree { from, to } } else { .Get { from, to, replace: false } })
+        }
+        i += 5
+    }
+    (yes, no)
+}
+
+/// Si todavía se está por bajar algo a `path`, aunque la conexión se haya cortado.
+pub fn Files.owes(f: Files, path: str) -> bool {
+    if f.now is .Some(j) && j.lands_on(path) { return true }
+    for j in f.queue { if j.lands_on(path) { return true } }
+    for j in f.clashes { if j.lands_on(path) { return true } }
+    for j in f.paused { if j.lands_on(path) { return true } }
+    for p in f.parked { for j in p.jobs { if j.lands_on(path) { return true } } }
+    false
+}
+
+priv fn Job.lands_on(j: Job, path: str) -> bool { match j { .Get { to, .. } | .GetTree { to, .. } => to == path, _ => false } }
 
 /// Lo que se arrastra al apretar en la fila `i`: todo lo marcado si está marcada, y si no solo ella.
 pub fn Files.lift(f: Files, p: Place, i: u64) -> Vec<Entry> {
@@ -42,6 +94,7 @@ pub fn App.drag_target(a: App) -> Option<Place> {
     if a.finder_over { return .Some(.Remote) }
     let .Some(d) = a.file_drag else { return .None }
     if !d.on { return .None }
+    if d.out { return if a.own_over { .Some(.Local) } else { .None } }
     let to = a.file_list_at(d.at.0, d.at.1)
     if to is .Some(p) && p != d.from { to } else { .None }
 }
@@ -77,7 +130,8 @@ pub fn split_paths(bytes: [u8]) -> Vec<str> {
 /// El cartel que acompaña al mouse.
 pub fn draw_drag(a: App, mut v: ui.View<Msg>) {
     let .Some(d) = a.file_drag else { return }
-    if !d.on || d.items.is_empty() { return }
+    // El que lleva macOS trae su propio dibujo.
+    if !d.on || d.out || d.items.is_empty() { return }
     let ok = a.drag_target() is .Some(_)
     let f = ui.Font.sized(a.look.font, UI_MEDIUM)
     let label = clip(mut v, if d.items.len() == 1 { d.items[0].name.clone() } else { a.t1("{} items", "${d.items.len()}") }, f, 220.0)

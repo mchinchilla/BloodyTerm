@@ -26,7 +26,8 @@ pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
         a.focused = k == ui.engine.EV_FOCUS
         r.grab = .None
         r.drag = .None
-        if a.file_drag is .Some(_) { a.file_drag = .None; a.dirty = true }
+        // Cambiar de app con algo del servidor en la mano es para soltarlo ahí.
+        if a.file_drag is .Some(d) && !d.out && !hand_over(mut a) { a.file_drag = .None; a.dirty = true }
         if a.focus_ix() is .Some(i) { let _ = to_input(a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), "") }
         if a.focused && a.active < a.veins.len() {
             for id in a.veins[a.active].tree.leaves() {
@@ -246,6 +247,7 @@ priv fn drag_files(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, button: ui.B
         return false
     }
     let .Some(d) = a.file_drag else { return false }
+    if d.out { return true }
     // Un cuadro que se abrió en el camino, como el de reemplazar, corta el arrastre.
     if !(a.overlay is .Files) { a.file_drag = .None; a.dirty = true; return false }
     if ev.kind == ui.engine.EV_UP {
@@ -263,20 +265,46 @@ priv fn drag_files(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, button: ui.B
         if (ui.engine.HostEvent { kind: ui.engine.EV_UP, a: -16000, b: -16000, ..ev }).input(-1000.0, -1000.0) is .Some(inp) { r.scene.input_with(mut a, inp, draw, on_msg) }
         while a.pending.len() > had { let _ = try a.pending.pop() }
     }
-    if on { a.dirty = true }
+    if on {
+        a.dirty = true
+        // Mientras macOS lleva un arrastre la app no se redibuja: se le pasa recién al salir de la ventana.
+        if System.drag_left() != 0 { let _ = hand_over(mut a) }
+    }
     on
 }
 
-/// Archivos del Finder: avisa dónde se pueden soltar y sube los que se soltaron.
+/// Le pasa a macOS lo que se arrastra del servidor, para poder soltarlo en otra app. Falso si no se puede.
+priv fn hand_over(mut a: App) -> bool needs { System } {
+    let .Some(d) = a.file_drag else { return false }
+    if !d.on || d.out || !(d.from is .Remote) || !(a.overlay is .Files) || !a.files.ready { return false }
+    let data = d.offer(a.drag_host())
+    if data.is_empty() || System.drag_out(data.view_of()) == 0 { return false }
+    let now = d.clone()
+    now.out = true
+    a.file_drag = .Some(move now)
+    a.dirty = true
+    true
+}
+
+/// De qué equipo son los archivos que se ven.
+priv fn App.drag_host(a: App) -> str { if a.files.host is .Some(h) { "${h.user}@${h.host}:${h.port}" } else { "-" } }
+
+/// Lo que se arrastra con otras apps: avisa dónde se puede soltar, sube lo que llegó y baja lo que se llevaron.
 pub fn tend_drops(mut a: App, mut r: Rig) needs { Sys } {
-    if std.os.target() is .MacOs {} else { return }
-    let zone = a.finder_zone()
-    let state = System.drop_zone(zone)
-    let over = state & 1 != 0
-    if over != a.finder_over { a.finder_over = over; a.dirty = true }
-    if state < 2 { return }
+    if std.os.target() is .Linux { return }
+    let state = System.drop_zone(r.hwnd, a.drop_zones())
+    let (over, own) = (state & 1 != 0, state & 2 != 0)
+    if over != a.finder_over || own != a.own_over { a.finder_over = over; a.own_over = own; a.dirty = true }
+    if a.file_drag is .Some(d) && d.out && (state & 4 != 0 || state & 8 == 0) {
+        let was = d.clone()
+        a.file_drag = .None
+        a.dirty = true
+        if state & 4 != 0 && a.overlay is .Files && a.files.ready { let _ = a.files.land(was) }
+    }
+    tend_promises(mut a, mut r)
+    if state < 16 { return }
     let buf: Vec<u8> = []
-    for _ in 0..(state / 2).to_u64() { buf.push(0) }
+    for _ in 0..(state / 16).to_u64() { buf.push(0) }
     let n = std.num.min(System.drop_take(mut buf), buf.len())
     // Entre que se soltó y ahora pudo abrirse otro cuadro o cortarse la conexión.
     if !(a.overlay is .Files) || !a.files.ready { return }
@@ -289,6 +317,29 @@ pub fn tend_drops(mut a: App, mut r: Rig) needs { Sys } {
         let _ = a.files.copy_items(.Local, up, [Entry { name: name.clone(), dir }])
     }
     a.dirty = true
+}
+
+/// Lo que se soltó en otra app: se baja con la cola de siempre, y al terminar se le avisa a quien lo espera.
+priv fn tend_promises(mut a: App, mut r: Rig) needs { Sys } {
+    let size = System.drag_waiting()
+    if size > 0 {
+        let buf: Vec<u8> = []
+        for _ in 0..size.to_u64() { buf.push(0) }
+        let n = std.num.min(System.drag_take(mut buf), buf.len())
+        let (yes, no) = a.files.fetch(split_paths(buf[0..n]), a.drag_host())
+        for p in yes { a.promises.push(Promise { id: p.id, to: p.to.clone() }) }
+        for id in no { System.drag_done(id, 0) }
+        if !no.is_empty() { toast(mut a, a.t("Not connected")) }
+        r.last_io = a.now
+        a.dirty = true
+    }
+    if a.promises.is_empty() { return }
+    let left: Vec<Promise> = []
+    for p in a.promises {
+        if a.files.owes(p.to) { left.push(Promise { id: p.id, to: p.to.clone() }); continue }
+        System.drag_done(p.id, if (try stat_real(p.to)).ok() is .Some(_) { 1 } else { 0 })
+    }
+    a.promises = move left
 }
 
 /// Lo que queda de un clic que no es el izquierdo: sobre un botón guardado lo edita, y en lo demás no hace nada.

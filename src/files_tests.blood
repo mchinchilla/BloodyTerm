@@ -164,3 +164,28 @@ test "soltar lo marcado lo desmarca, y una fila suelta no toca las marcas" {
     assert f.land(marked) == 1 && f.near.picked.is_empty()
     assert f.queue[1] == .Put { from: "/casa/a.txt", to: "/srv/a.txt", replace: false }
 }
+
+test "lo que se suelta en otra app se pide con su equipo, y se baja donde cayó" {
+    let f = filled()
+    f.far.fill("/srv", [Entry { name: "año", dir: true }, Entry { name: "b.txt", dir: false }, Entry { name: "../x", dir: false }], 0)
+    f.far.toggle_all()
+    let d = FileDrag { from: .Remote, dir: "/srv", items: f.lift(.Remote, 0), start: (0.0, 0.0), at: (0.0, 0.0) }
+    let data = d.offer("ana@uno:22")
+    assert split_paths(data.view_of()) == ["ana@uno:22", "d", "/srv/año", "f", "/srv/b.txt"]
+    let (yes, no) = f.fetch(["7", "ana@uno:22", "d", "/srv/año", "/casa/Escritorio/año", "8", "ana@dos:22", "f", "/srv/b.txt", "/casa/b.txt"], "ana@uno:22")
+    assert yes.len() == 1 && yes[0].id == 7 && no == [8]
+    assert f.queue[0] == .GetTree { from: "/srv/año", to: "/casa/Escritorio/año" }
+    // Se le debe hasta que termina, también si se corta la conexión en el camino.
+    assert f.owes("/casa/Escritorio/año") && !f.owes("/casa/b.txt")
+    f.now = .Some(f.queue[0].clone())
+    f.queue = []
+    let _ = f.on_news(.Failed(.Lost("se cortó")))
+    assert f.owes("/casa/Escritorio/año")
+    f.paused = []
+    assert !f.owes("/casa/Escritorio/año")
+}
+
+test "sin nombres válidos no se ofrece nada" {
+    let d = FileDrag { from: .Remote, dir: "/srv", items: [Entry { name: "..", dir: true }], start: (0.0, 0.0), at: (0.0, 0.0) }
+    assert d.offer("ana@uno:22").is_empty()
+}

@@ -4,7 +4,10 @@
 #endif
 #include <windows.h>
 #include <wincred.h>
+#include <ole2.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -154,5 +157,109 @@ int32_t bt_quit_ssh(void) {
 
 // Elegir el acento de una letra que se mantiene apretada es de macOS.
 void bt_hold_letters(int32_t on) { (void)on; }
-int64_t bt_drop_zone(const float *zone, size_t n) { (void)zone; (void)n; return 0; }
-uint64_t bt_drop_take(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
+
+// Archivos arrastrados desde el Explorador. Windows llama a este objeto en el hilo de la ventana, mientras ella lee sus
+// mensajes; acá solo se anota, y la app pregunta en cada vuelta con `bt_drop_zone`.
+static float drop_area[4];      // En partes de la ventana.
+static int drop_over, drop_files;
+static uint8_t *dropped;        // Rutas, cada una terminada en cero.
+static size_t dropped_len;
+static HWND drop_window;
+
+static DWORD drag_over(POINTL at) {
+    POINT p = {at.x, at.y};
+    RECT r;
+    drop_over = 0;
+    if (drop_files && ScreenToClient(drop_window, &p) && GetClientRect(drop_window, &r) && r.right > 0 && r.bottom > 0) {
+        float x = (float)p.x / (float)r.right, y = (float)p.y / (float)r.bottom;
+        drop_over = x >= drop_area[0] && x < drop_area[0] + drop_area[2] && y >= drop_area[1] && y < drop_area[1] + drop_area[3];
+    }
+    return drop_over ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+}
+
+static FORMATETC file_list = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+
+static HRESULT STDMETHODCALLTYPE drop_query(IDropTarget *me, REFIID id, void **out) {
+    static const GUID unknown = {0, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}}, target = {0x122, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
+    bool ours = !memcmp(id, &unknown, sizeof unknown) || !memcmp(id, &target, sizeof target);
+    *out = ours ? me : NULL;
+    return ours ? S_OK : E_NOINTERFACE;
+}
+// Vive tanto como el programa: no hace falta contar quién lo usa.
+static ULONG STDMETHODCALLTYPE drop_ref(IDropTarget *me) { (void)me; return 1; }
+
+static HRESULT STDMETHODCALLTYPE drop_enter(IDropTarget *me, IDataObject *data, DWORD keys, POINTL at, DWORD *effect) {
+    (void)me; (void)keys;
+    drop_files = (*effect & DROPEFFECT_COPY) && data->lpVtbl->QueryGetData(data, &file_list) == S_OK;
+    *effect = drag_over(at);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE drop_move(IDropTarget *me, DWORD keys, POINTL at, DWORD *effect) {
+    (void)me; (void)keys;
+    *effect = drag_over(at);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE drop_leave(IDropTarget *me) { (void)me; drop_over = drop_files = 0; return S_OK; }
+
+static HRESULT STDMETHODCALLTYPE drop_land(IDropTarget *me, IDataObject *data, DWORD keys, POINTL at, DWORD *effect) {
+    (void)me; (void)keys;
+    STGMEDIUM m = {0};
+    *effect = drag_over(at);
+    drop_over = drop_files = 0;
+    if (*effect == DROPEFFECT_NONE) return S_OK;
+    *effect = DROPEFFECT_NONE;
+    if (data->lpVtbl->GetData(data, &file_list, &m) != S_OK) return S_OK;
+    HDROP list = (HDROP)m.hGlobal;
+    UINT count = DragQueryFileW(list, 0xFFFFFFFF, NULL, 0);
+    for (UINT i = 0; i < count; i++) {
+        UINT len = DragQueryFileW(list, i, NULL, 0);
+        wchar_t *path = calloc((size_t)len + 1, sizeof *path);
+        if (!path) break;
+        DragQueryFileW(list, i, path, len + 1);
+        int n = WideCharToMultiByte(CP_UTF8, 0, path, -1, NULL, 0, NULL, NULL);
+        uint8_t *more = n > 1 ? realloc(dropped, dropped_len + (size_t)n) : NULL;
+        if (more) {
+            dropped = more;
+            WideCharToMultiByte(CP_UTF8, 0, path, -1, (char *)dropped + dropped_len, n, NULL, NULL);
+            dropped_len += (size_t)n;
+            *effect = DROPEFFECT_COPY;
+        }
+        free(path);
+    }
+    ReleaseStgMedium(&m);
+    return S_OK;
+}
+
+static IDropTargetVtbl drop_calls = {drop_query, drop_ref, drop_ref, drop_enter, drop_move, drop_leave, drop_land};
+static IDropTarget drop_target = {&drop_calls};
+
+int64_t bt_drop_zone(uint64_t window, const float *zone, size_t n) {
+    static bool tried;
+    if (n < 4 || !window) return 0;
+    if (!tried) {
+        tried = true;
+        drop_window = (HWND)(uintptr_t)window;
+        // Si no se puede, la app anda igual, sin arrastrar desde afuera.
+        if (SUCCEEDED(OleInitialize(NULL))) RegisterDragDrop(drop_window, &drop_target);
+    }
+    memcpy(drop_area, zone, sizeof drop_area);
+    if (zone[2] <= 0) drop_over = 0;
+    return (int64_t)dropped_len * 16 + (drop_over ? 1 : 0);
+}
+
+uint64_t bt_drop_take(uint8_t *out, size_t cap) {
+    size_t n = dropped_len;
+    if (n > cap) return 0;
+    if (n) memcpy(out, dropped, n);
+    free(dropped);
+    dropped = NULL;
+    dropped_len = 0;
+    return n;
+}
+
+// Arrastrar del servidor hacia afuera es de macOS.
+int32_t bt_drag_out(const uint8_t *data, size_t n) { (void)data; (void)n; return 0; }
+int32_t bt_drag_left(void) { return 0; }
+int64_t bt_drag_waiting(void) { return 0; }
+uint64_t bt_drag_take(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
+void bt_drag_done(int64_t id, int32_t ok) { (void)id; (void)ok; }

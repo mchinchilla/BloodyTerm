@@ -1,6 +1,7 @@
 // Lo que BloodyTerm le pide a macOS por su cuenta: la lista de letras y dónde van los botones de la ventana.
 #include <AppKit/AppKit.h>
 #include <CoreText/CoreText.h>
+#include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <objc/runtime.h>
 #include <stdint.h>
 #include <string.h>
@@ -88,6 +89,7 @@ static bool asked;          // Preguntó dónde ponerlas: esta letra tiene acent
 static bool inserted;       // Escribió algo.
 static bool commanded;      // Devolvió la tecla: no era para él.
 static int repeats;         // De la tecla que se mantiene apretada.
+static NSEvent *last_mouse;  // Para empezar un arrastre hace falta el evento que lo causó.
 
 static const NSRange nowhere = {NSNotFound, 0};
 
@@ -154,6 +156,7 @@ static bool menu_key(NSEvent *e) {
 static NSEvent *next_event(id app, SEL sel, NSEventMask mask, NSDate *until, NSRunLoopMode mode, BOOL take) {
     NSEvent *(*system)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL) = (NSEvent *(*)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL))old_next;
     NSEvent *e = system(app, sel, mask, until, mode, take);
+    if (take && (e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeLeftMouseDragged)) last_mouse = e;
     while (take && e && menu_key(e)) {
         NSView *view = (NSView *)e.window.firstResponder;
         if (![view isKindOfClass:NSClassFromString(@"UiMetalView")]) break;
@@ -189,33 +192,142 @@ void bt_hold_letters(int32_t on) {
     old_interpret = replace(view, @selector(interpretKeyEvents:), (IMP)interpret);
 }
 
-// Archivos arrastrados desde el Finder. `pkg/ui` (Blood 0.0.27) no los recibe: se le agrega a su vista lo que macOS pide.
-// Acá solo se anota; la app pregunta en cada vuelta con `bt_drop_zone`.
-static NSRect drop_area;            // En partes de la vista, desde arriba.
-static bool drop_over;
+// Archivos arrastrados: desde el Finder, y del servidor hacia afuera. `pkg/ui` (Blood 0.0.27) no lo ofrece: se le agrega a
+// su vista lo que macOS pide. Acá solo se anota; la app pregunta en cada vuelta con `bt_drop_zone` y `bt_drag_waiting`.
+static NSRect drop_area[2];         // Servidor y este equipo, en partes de la vista, desde arriba.
+static bool drop_over[2];
+static bool own_dropped;            // Lo nuestro se soltó en el panel de este equipo.
+static bool own_drag;               // Hay un arrastre nuestro en marcha.
 static NSMutableData *dropped;      // Rutas, cada una terminada en cero.
+
+// Lo que se arrastra del servidor se promete: recién al soltarlo se sabe adónde va, y ahí se baja.
+@interface BtDragOut : NSObject <NSDraggingSource, NSFilePromiseProviderDelegate>
+@end
+static BtDragOut *out_source;
+static NSOperationQueue *out_queue;
+static NSMutableData *out_asked;    // Pedidos: número, equipo, tipo, origen y destino, cada uno terminado en cero.
+static NSMutableDictionary<NSNumber *, void (^)(NSError *)> *out_waiting;
+static int64_t out_last;
+
+@implementation BtDragOut
+- (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c { (void)s; (void)c; return NSDragOperationCopy; }
+- (void)draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)o { (void)s; (void)p; (void)o; own_drag = false; drop_over[1] = false; }
+- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)f fileNameForType:(NSString *)type { (void)type; return [f.userInfo[2] lastPathComponent]; }
+- (NSOperationQueue *)operationQueueForFilePromiseProvider:(NSFilePromiseProvider *)f { (void)f; return out_queue; }
+- (void)filePromiseProvider:(NSFilePromiseProvider *)f writePromiseToURL:(NSURL *)url completionHandler:(void (^)(NSError *))done {
+    // No corre en el hilo de la ventana.
+    @synchronized(out_waiting) {
+        out_last++;
+        out_waiting[@(out_last)] = [done copy];
+        NSArray<NSString *> *what = f.userInfo;
+        for (NSString *t in @[@(out_last).stringValue, what[0], what[1], what[2], url.path]) {
+            const char *c = t.UTF8String;
+            [out_asked appendBytes:c length:strlen(c) + 1];
+        }
+    }
+}
+@end
+
+// Empieza a arrastrar afuera de la app. `data` trae el equipo y, por cada cosa, "f" o "d" y su ruta en el servidor.
+int32_t bt_drag_out(const uint8_t *data, size_t n) {
+    @autoreleasepool {
+        NSView *view = (NSView *)last_mouse.window.contentView;
+        view = [last_mouse.window.firstResponder isKindOfClass:NSView.class] ? (NSView *)last_mouse.window.firstResponder : view;
+        if (own_drag || !view || !n || data[n - 1] || !(NSEvent.pressedMouseButtons & 1)) return 0;
+        NSMutableArray<NSString *> *parts = [NSMutableArray new];
+        for (size_t at = 0; at < n;) {
+            size_t len = strlen((const char *)data + at);
+            NSString *s = [[NSString alloc] initWithBytes:data + at length:len encoding:NSUTF8StringEncoding];
+            if (!s) return 0;
+            [parts addObject:s];
+            at += len + 1;
+        }
+        if (!out_source) {
+            out_source = [BtDragOut new];
+            out_queue = [NSOperationQueue new];
+            out_asked = [NSMutableData new];
+            out_waiting = [NSMutableDictionary new];
+        }
+        NSPoint p = [view convertPoint:last_mouse.locationInWindow fromView:nil];
+        NSMutableArray<NSDraggingItem *> *items = [NSMutableArray new];
+        for (NSUInteger i = 1; i + 1 < parts.count; i += 2) {
+            bool folder = [parts[i] isEqual:@"d"];
+            UTType *type = folder ? UTTypeFolder : [UTType typeWithFilenameExtension:parts[i + 1].pathExtension conformingToType:UTTypeData] ?: UTTypeData;
+            NSFilePromiseProvider *f = [[NSFilePromiseProvider alloc] initWithFileType:type.identifier delegate:out_source];
+            f.userInfo = @[parts[0], parts[i], parts[i + 1]];
+            NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:f];
+            [item setDraggingFrame:NSMakeRect(p.x - 16, p.y - 16, 32, 32) contents:[NSWorkspace.sharedWorkspace iconForContentType:type]];
+            [items addObject:item];
+        }
+        if (!items.count) return 0;
+        own_dropped = false;
+        own_drag = [view beginDraggingSessionWithItems:items event:last_mouse source:out_source] != nil;
+        return own_drag ? 1 : 0;
+    }
+}
+
+// También cuenta como afuera otra ventana que la tape.
+int32_t bt_drag_left(void) {
+    NSWindow *w = last_mouse.window;
+    return w && [NSWindow windowNumberAtPoint:NSEvent.mouseLocation belowWindowWithWindowNumber:0] != w.windowNumber ? 1 : 0;
+}
+
+int64_t bt_drag_waiting(void) {
+    if (!out_waiting) return 0;
+    @synchronized(out_waiting) { return (int64_t)out_asked.length; }
+}
+
+uint64_t bt_drag_take(uint8_t *out, size_t cap) {
+    if (!out_waiting) return 0;
+    @synchronized(out_waiting) {
+        size_t n = out_asked.length;
+        if (n > cap) return 0;
+        if (n) memcpy(out, out_asked.bytes, n);
+        out_asked.length = 0;
+        return n;
+    }
+}
+
+// Avisa a quien lo recibió que el archivo ya está entero, o que no va a estar.
+void bt_drag_done(int64_t id, int32_t ok) {
+    void (^done)(NSError *) = nil;
+    if (!out_waiting) return;
+    @synchronized(out_waiting) {
+        done = out_waiting[@(id)];
+        [out_waiting removeObjectForKey:@(id)];
+    }
+    // Lo que falló ya lo dice la app: así el Finder no muestra otro cartel.
+    if (done) done(ok ? nil : [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil]);
+}
+
+static NSDictionary *only_files(void) { return @{NSPasteboardURLReadingFileURLsOnlyKey: @YES}; }
 
 static NSDragOperation drag_over(id view, SEL sel, id<NSDraggingInfo> info) {
     (void)sel;
     NSRect b = [view bounds];
     NSPoint p = [view convertPoint:info.draggingLocation fromView:nil];
-    drop_over = false;
+    drop_over[0] = drop_over[1] = false;
     if (b.size.width < 1 || b.size.height < 1 || !(info.draggingSourceOperationMask & NSDragOperationCopy)) return NSDragOperationNone;
+    // Lo nuestro viene del servidor, así que solo puede caer en este equipo.
+    int side = out_source && info.draggingSource == out_source ? 1 : 0;
+    if (!side && ![info.draggingPasteboard canReadObjectForClasses:@[NSURL.class] options:only_files()]) return NSDragOperationNone;
     CGFloat x = (p.x - b.origin.x) / b.size.width, y = (p.y - b.origin.y) / b.size.height;
     if (![view isFlipped]) y = 1 - y;
-    drop_over = x >= NSMinX(drop_area) && x < NSMaxX(drop_area) && y >= NSMinY(drop_area) && y < NSMaxY(drop_area);
-    return drop_over ? NSDragOperationCopy : NSDragOperationNone;
+    NSRect r = drop_area[side];
+    drop_over[side] = x >= NSMinX(r) && x < NSMaxX(r) && y >= NSMinY(r) && y < NSMaxY(r);
+    return drop_over[side] ? NSDragOperationCopy : NSDragOperationNone;
 }
 
-static void drag_out(id view, SEL sel, id<NSDraggingInfo> info) { (void)view; (void)sel; (void)info; drop_over = false; }
+static void drag_away(id view, SEL sel, id<NSDraggingInfo> info) { (void)view; (void)sel; (void)info; drop_over[0] = drop_over[1] = false; }
 
 static BOOL drag_ready(id view, SEL sel, id<NSDraggingInfo> info) { return drag_over(view, sel, info) != NSDragOperationNone; }
 
 static BOOL drag_drop(id view, SEL sel, id<NSDraggingInfo> info) {
-    bool here = drag_over(view, sel, info) != NSDragOperationNone;
-    drop_over = false;
+    bool here = drag_over(view, sel, info) != NSDragOperationNone, own = drop_over[1];
+    drop_over[0] = drop_over[1] = false;
     if (!here) return NO;
-    NSArray<NSURL *> *urls = [info.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (own) { own_dropped = true; return YES; }
+    NSArray<NSURL *> *urls = [info.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:only_files()];
     bool any = false;
     for (NSURL *u in urls) {
         // El Finder puede mandar un número de archivo en lugar de la ruta.
@@ -247,7 +359,7 @@ static bool drop_ready(void) {
             if (![v isKindOfClass:c]) continue;
             // Los tipos de `NSDraggingDestination`, para que el sistema los llame bien.
             const struct { SEL sel; IMP to; } add[] = {
-                {@selector(draggingEntered:), (IMP)drag_over}, {@selector(draggingUpdated:), (IMP)drag_over}, {@selector(draggingExited:), (IMP)drag_out},
+                {@selector(draggingEntered:), (IMP)drag_over}, {@selector(draggingUpdated:), (IMP)drag_over}, {@selector(draggingExited:), (IMP)drag_away},
                 {@selector(prepareForDragOperation:), (IMP)drag_ready}, {@selector(performDragOperation:), (IMP)drag_drop},
             };
             for (size_t i = 0; i < sizeof add / sizeof *add; i++) {
@@ -256,19 +368,24 @@ static bool drop_ready(void) {
                 const char *types = m ? method_getTypeEncoding(m) : d.types;
                 if (types) class_replaceMethod(c, add[i].sel, add[i].to, types);
             }
-            [v registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+            [v registerForDraggedTypes:[@[NSPasteboardTypeFileURL] arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes]];
             ready = true;
         }
     }
     return ready;
 }
 
-int64_t bt_drop_zone(const float *zone, size_t n) {
+int64_t bt_drop_zone(uint64_t window, const float *zone, size_t n) {
+    (void)window;
     @autoreleasepool {
-        if (n < 4 || !drop_ready()) return 0;
-        drop_area = NSMakeRect(zone[0], zone[1], zone[2], zone[3]);
-        if (zone[2] <= 0) drop_over = false;
-        return (int64_t)dropped.length * 2 + (drop_over ? 1 : 0);
+        if (n < 8 || !drop_ready()) return 0;
+        for (int i = 0; i < 2; i++) {
+            drop_area[i] = NSMakeRect(zone[i * 4], zone[i * 4 + 1], zone[i * 4 + 2], zone[i * 4 + 3]);
+            if (drop_area[i].size.width <= 0) drop_over[i] = false;
+        }
+        int64_t state = (int64_t)dropped.length * 16 + (drop_over[0] ? 1 : 0) + (drop_over[1] ? 2 : 0) + (own_dropped ? 4 : 0) + (own_drag ? 8 : 0);
+        own_dropped = false;
+        return state;
     }
 }
 
