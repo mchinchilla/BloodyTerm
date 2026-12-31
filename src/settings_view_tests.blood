@@ -10,3 +10,9 @@ test "las tarjetas de los temas entran en la página, con sus colores adentro" {
         assert dot_gap(card) >= 2.0 && 7.0 * DOT + 6.0 * dot_gap(card) <= card - 26.0 + 0.01
     }
 }
+
+test "un color por fila entra con su nombre, y todos se ven una vez" {
+    assert slots_across(page_w(420.0)) == 1 && slots_across(720.0) == 2
+    // 24 de muestra, 104 de código y 20 de espacios: queda lugar para el nombre.
+    for px in 420u64..1400u64 { let w = page_w(px.to_f32()); let n = slots_across(w).to_f32(); assert (w - 24.0 * (n - 1.0)) / n - 148.0 >= 90.0 }
+}

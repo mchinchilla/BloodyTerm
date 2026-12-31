@@ -207,7 +207,7 @@ priv fn text_box(a: App, mut v: ui.View<Msg>, key: str, field: Field, shown: str
 /// Letra: el nombre abre la lista y al lado va su tamaño.
 priv fn font_line(a: App, mut v: ui.View<Msg>, o: Opt, size: Opt, title: str, note: str) {
     line(a, mut v, "$o", title, note, true) { mut v =>
-        let w = std.f32.min(190.0, page_w(a.win_w) - 126.0)
+        let w = std.f32.min(190.0, page_w(a.win_w) - 134.0)
         let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)), hover_bg: .Some(ink(a.look.selected)), pressed_bg: .Some(ink(a.look.pressed)), clip_children: true })
         v.row("name", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL_H }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             let t = txt(mut v, a.look.text, a.look.font, UI_REGULAR)
@@ -293,18 +293,23 @@ priv fn draw_sample(a: App, mut v: ui.View<Msg>, w: f32) {
     v.decorative()
 }
 
+/// Cuántos colores entran por fila, con su nombre y su código.
+pub fn slots_across(w: f32) -> u64 { if w >= 520.0 { 2 } else { 1 } }
+
 priv fn draw_colors(a: App, mut v: ui.View<Msg>, w: f32) {
     draw_sample(a, mut v, w)
     let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
-    let half = std.f32.floor((w - 24.0) / 2.0)
+    let across = slots_across(w)
+    let rows = (SLOTS + across - 1) / across
+    let cell = std.f32.floor((w - 24.0 * (across - 1).to_f32()) / across.to_f32())
     let note = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
-    v.row("note", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center }) { mut v => v.text("t", a.t("Click a color to type another one. Leave it empty to use the theme's."), note) }
-    for r in 0u64..11u64 {
+    v.row("note", ui.Box { w: .Fill, h: .Hug, min_h: 34.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v => v.text("t", a.t("Click a color to type another one. Leave it empty to use the theme's."), note) }
+    for r in 0..rows {
         v.row_at("cr", r, ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, gap: 24.0 }) { mut v =>
-            for c in 0u64..2u64 {
-                // Los once primeros a la izquierda y el resto a la derecha.
-                let i = r + c * 11
-                if i < SLOTS { draw_slot(a, mut v, p, i, half) }
+            for c in 0..across {
+                // La primera mitad a la izquierda y el resto a la derecha.
+                let i = r + c * rows
+                if i < SLOTS { draw_slot(a, mut v, p, i, cell) }
             }
         }
     }
@@ -361,16 +366,16 @@ priv fn draw_behavior(a: App, mut v: ui.View<Msg>) {
 
 priv fn draw_shortcuts(a: App, mut v: ui.View<Msg>) {
     let note = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
-    v.row("note", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v => v.text("t", a.t("Click one and press the new keys. Backspace removes it and Esc cancels."), note) }
+    v.row("note", ui.Box { w: .Fill, h: .Hug, min_h: 28.0, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v => v.text("t", a.t("Click one and press the new keys. Backspace removes it and Esc cancels."), note) }
     for i in 0..a.commands.len() {
         let c = a.commands[i]
         let on = a.capture == .Some(i)
-        v.row_at("k", i, ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, align: .Center }) { mut v =>
+        v.row_at("k", i, ui.Box { w: .Fill, h: .Hug, min_h: 38.0, align: .Center, gap: 8.0, pad: ui.Insets.xy(0.0, 3.0) }) { mut v =>
             let t = txt(mut v, a.look.text, a.look.font, UI_REGULAR)
             v.text("t", c.title, t)
             v.space()
             let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(if on { a.look.picked } else { a.look.control })), hover_bg: .Some(ink(if on { a.look.picked } else { a.look.selected })) })
-            v.row("b", ui.Box { style: st, w: .Hug, h: .Fixed { pt: 28.0 }, min_w: 128.0, align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.row("b", ui.Box { style: st, w: .Hug, h: .Fixed { pt: 28.0 }, min_w: if page_w(a.win_w) < STACK_W { 88.0 } else { 128.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 let k = txt(mut v, if on { a.look.accent_text } else if c.keys.is_empty() { a.look.faint } else { a.look.muted }, a.look.font, UI_REGULAR)
                 v.text("t", if on { a.t("Press the keys") } else if c.keys.is_empty() { a.t("None") } else { c.keys.clone() }, k)
             }
