@@ -75,7 +75,7 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 | Automatic reconnection | ✓ | ✓ |
 | Telnet and serial port | ✓ | ✓ |
 | FTP and FTPS | ✓ | ✓ |
-| Scripts | ✓ | – |
+| Scripts | ✓ | ✓ |
 
 Daily use has only been on macOS with Apple Silicon. Windows is new: every change is tested there automatically, but nobody has used it yet with real servers. It should work on Linux, but nobody has tried it. [What has been tested](docs/development.md#what-has-been-tested).
 

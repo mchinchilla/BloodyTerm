@@ -30,6 +30,8 @@ On Windows, x64 and ARM64, every change is built, installed, opened, typed in an
 
 Telnet is tested there on both, against a server on the same machine: typing, Break, resizing, a cut and a close. The serial port was tried by hand on x64 with two virtual ports joined to each other (com0com), and on ARM64 only with a port that does not exist; never with a real adapter.
 
+Scripts are tested there on both, against that Telnet server and over SSH: reading exact text, keys, clipboard, tabs, session log, dialogs, recording, stopping and running on connect. Choosing a file from a script has not been tried on Windows.
+
 Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal: save it in the session.
 
 That needs OpenSSH 8.4 or later; a Windows 10 without updates has an older one. It should work on Linux, but nobody has tried it.

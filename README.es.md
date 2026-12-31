@@ -75,7 +75,7 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 | Reconexión automática | ✓ | ✓ |
 | Telnet y puerto serie | ✓ | ✓ |
 | FTP y FTPS | ✓ | ✓ |
-| Scripts | ✓ | – |
+| Scripts | ✓ | ✓ |
 
 El uso diario fue sólo en macOS con Apple Silicon. Windows es nuevo: cada cambio se prueba ahí en forma automática, pero nadie lo usó todavía con servidores reales. En Linux debería andar, pero nadie lo probó. [Qué se probó](docs/development.es.md#qué-se-probó).
 

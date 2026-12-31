@@ -110,6 +110,7 @@ if (Get-Scripts) { $bad += 'closing the program left its script'; Get-Scripts | 
 $file = "$env:BLOODYTERM_DATA\hosts.json"
 $j = Get-Content $file -Raw -Encoding utf8 | ConvertFrom-Json
 $j.hosts = @($j.hosts) + [pscustomobject]@{ id = 990001; name = 'zz-enter'; host = '127.0.0.1'; user = ''; port = 2323; kind = 'telnet'; script = 'zz-enter.py' }
+foreach ($h in $j.hosts) { if ($h.name -eq 'zz-good') { $h | Add-Member -Force script 'zz-ssh.py' } }
 [IO.File]::WriteAllText($file, ($j | ConvertTo-Json -Depth 8))
 $entered = "$env:TEMP\bt-enter.log"
 Remove-Item $entered -ErrorAction SilentlyContinue
@@ -127,6 +128,19 @@ Start-Sleep 1
 $shell.SendKeys('~')
 if (Wait-Said $entered '^entered True' 30) { "Script: on connect, $(Get-Content $entered)" } else { $bad += "the script on connect did not run: $(Get-Content $entered -ErrorAction SilentlyContinue)" }
 Get-Shot 'script-on-connect'
+# The same over SSH, which starts once the password is accepted.
+$overssh = "$env:TEMP\bt-ssh-script.log"
+Remove-Item $overssh -ErrorAction SilentlyContinue
+Set-Content "$far\zz-ssh.py" "import os, tempfile`nok = crt.Session.Connected`ncrt.Screen.Synchronous = True`ncrt.Screen.IgnoreEscape = True`ncrt.Screen.Send('echo on%OS%e\r')`nok = ok and crt.Screen.WaitForString('onWindows_NTe', 20)`nopen(os.path.join(tempfile.gettempdir(), 'bt-ssh-script.log'), 'w').write('ssh %s' % bool(ok))"
+Start-Sleep 3
+Set-Front
+Send-Chord '^+n'
+Start-Sleep 2
+$shell.SendKeys('zz-good')
+Start-Sleep 1
+$shell.SendKeys('~')
+if (Wait-Said $overssh '^ssh True' 45) { 'Script: on connect over SSH' } else { $bad += "the script did not run over SSH: $(Get-Content $overssh -ErrorAction SilentlyContinue)" }
+Get-Shot 'script-ssh'
 Stop-Process -Id $telnetd.Id
 if ($bad) { throw "Scripts, failed: $($bad -join '; ')" }
 'Scripts: everything checked'

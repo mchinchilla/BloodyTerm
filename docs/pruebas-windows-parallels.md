@@ -13,7 +13,7 @@ Lista de lo que hay que probar en la Mac mini, en la máquina virtual de Windows
 | SSH y archivos con contraseña guardada, y qué pasa si está mal | Sí, contra el OpenSSH de Windows | Sí, igual que en x64 |
 | SSH y archivos contra un servidor Linux real | **Falta** | **Falta** |
 
-En Windows todavía no hay scripts: que no estén no es una falla.
+Los scripts necesitan Python 3.9 o más nuevo instalado. `scripts/scripts-test.ps1`, que corre dentro de `setup-test.ps1`, los prueba contra un servidor telnet de esta misma máquina.
 
 ## Antes de empezar
 

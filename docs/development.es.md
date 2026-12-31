@@ -30,6 +30,8 @@ En Windows, x64 y ARM64, cada cambio se compila, instala, abre, recibe teclas y 
 
 Telnet se prueba ahí en las dos, contra un servidor de la misma máquina: escribir, Break, cambiar el tamaño, un corte y un cierre. El puerto serie se probó a mano en x64 con dos puertos virtuales conectados entre sí (com0com), y en ARM64 sólo con un puerto que no existe; nunca con un adaptador de verdad.
 
+Los scripts se prueban ahí en los dos, contra ese servidor telnet y por SSH: leer el texto exacto, teclas, portapapeles, pestañas, registro de sesión, cuadros, grabar, detener y correr al conectar. Elegir un archivo desde un script no se probó en Windows.
+
 Nadie lo usó todavía ahí con servidores reales; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal: guardala en la sesión.
 
 Hace falta OpenSSH 8.4 o posterior; un Windows 10 sin actualizar trae uno más viejo. En Linux debería andar, pero nadie lo probó.

@@ -1,5 +1,7 @@
 namespace bloodyterm
 
+priv fn conf_port() -> str { if std.os.windows() { "COM3" } else { "/dev/cu.usb" } }
+
 /// Atiende a un script como lo haría la ventana, con las sesiones en memoria. Devuelve lo que mostró.
 priv fn play_conf(dir: str, mut hosts: Vec<Host>, code: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, System } fails { std.sys.IoError } {
     let path = std.path.join(dir, "conf.py")
@@ -62,11 +64,12 @@ test "un script lee y cambia una sesión sin tocar lo demás" {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let hosts = conf_hosts()
-        let said = play_conf(tmp.path(), mut hosts, r##"say = crt.Dialog.MessageBox
+        let said = play_conf(tmp.path(), mut hosts, r##"import os
+say = crt.Dialog.MessageBox
 c = crt.OpenSessionConfiguration("casa\\uno")
 c.Save()
 g = c.GetOption
-say("%s %s %s %s %s %s" % (g("Protocol Name"), g("Hostname"), g("Username"), g("[SSH2] Port"), g("Session Password Saved"), g("Script Filename V2")))
+say("%s %s %s %s %s %s" % (g("Protocol Name"), g("Hostname"), g("Username"), g("[SSH2] Port"), g("Session Password Saved"), g("Script Filename V2").replace(os.sep, "/")))
 c.SetOption("[SSH2] Port", 22)
 c.SetOption("Description", ["uno", "dos ñ"])
 c.SetOption("Scrollback", 9000)
@@ -124,10 +127,10 @@ def path(v):
     c.SetOption("Upload Directory V2", old); c.Save()
     return got
 root = path("${VDS_CONFIG_PATH}")
-say(root[len(os.path.dirname(crt.ScriptFullName)):] + " " + path("${VDS_CONFIG_PATH}")[-9:])
+say("/" + root[1 + len(os.path.dirname(crt.ScriptFullName)):] + " " + path("${VDS_CONFIG_PATH}")[-9:])
 found = []
 for d, _, files in os.walk(root): found += [os.path.relpath(os.path.join(d, f), root) for f in files]
-say(" ".join(sorted(found)))
+say(" ".join(sorted(f.replace(os.sep, "/") for f in found)))
 d = crt.OpenSessionConfiguration("Default")
 d.SetOption("Protocol Name", "SSH2"); d.Save("Rack/a")
 c = crt.OpenSessionConfiguration("Rack/a"); c.SetOption("Hostname", "10.0.0.1"); c.SetOption("[SSH2] Port", 2222); c.Save()
@@ -136,7 +139,7 @@ with open(root + "/Sessions/Rack/b.ini", "w") as f: f.write('S:"Hostname"=\nD:"P
 c = crt.OpenSessionConfiguration("Rack/b")
 say(c.GetOption("Protocol Name")); c.SetOption("Hostname", "10.0.0.2"); c.SetOption("Port", 2323); c.Save()
 say(open(root + "/Sessions/Rack/b.ini").read().split("\n")[1])
-d = crt.OpenSessionConfiguration("Default"); d.SetOption("Protocol Name", "Serial"); d.SetOption("Com Port", "/dev/cu.usb")
+d = crt.OpenSessionConfiguration("Default"); d.SetOption("Protocol Name", "Serial"); d.SetOption("Com Port", "COM3" if os.name == "nt" else "/dev/cu.usb")
 d.SetOption("Baud Rate", 115200.0); d.SetOption("Data Bits", "7"); d.SetOption("Parity", "2"); d.SetOption("CTS Flow", 1); d.SetOption("RTS Flow Control", 2); d.Save("cable")
 c = crt.OpenSessionConfiguration("cable"); say("%s %s %s" % (c.GetOption("Baud Rate"), c.GetOption("Parity"), c.GetOption("CTS Flow")))
 try: crt.OpenSessionConfiguration("Default").Save("../fuera")
@@ -144,7 +147,7 @@ except Exception as e: say(str(e))
 "##)?
         assert said == ["/securecrt securecrt", "Sessions/Casa/uno.ini Sessions/Default.ini Sessions/sw.ini", "Telnet", "S:\"Hostname\"=10.0.0.2", "115200 2 1", "That session name is not valid", "fin"]
         assert hosts.len() == 5 && hosts[2].address() == "10.0.0.1:2222" && hosts[2].folder == "Rack" && hosts[3].kind == "telnet" && hosts[3].address() == "10.0.0.2:2323"
-        assert hosts[4].address() == "/dev/cu.usb 115200" && hosts[4].frame == "7E1" && hosts[4].flow == "rtscts"
+        assert hosts[4].address() == "${conf_port()} 115200" && hosts[4].frame == "7E1" && hosts[4].flow == "rtscts"
         for h in hosts { assert h.problem().is_empty() }
         assert hosts[0] == conf_hosts()[0]
     }
@@ -154,24 +157,25 @@ test "un script recorre y cambia también las sesiones sin nombre" {
     provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
-        let hosts: Vec<Host> = [Host { id: 1, name: "", host: "web9", user: "ana", port: 2200, secret: true }, Host { id: 2, name: "", folder: "Rack", host: "sw", kind: "telnet" }, Host { id: 3, name: "", host: "/dev/cu.usb", kind: "serial" }]
+        let hosts: Vec<Host> = [Host { id: 1, name: "", host: "web9", user: "ana", port: 2200, secret: true }, Host { id: 2, name: "", folder: "Rack", host: "sw", kind: "telnet" }, Host { id: 3, name: "", host: conf_port(), kind: "serial" }]
         let said = play_conf(tmp.path(), mut hosts, r##"import os
 say = crt.Dialog.MessageBox
 c = crt.OpenSessionConfiguration("Default"); c.SetOption("Upload Directory V2", "${VDS_CONFIG_PATH}"); c.Save()
 root = crt.OpenSessionConfiguration("Default").GetOption("Upload Directory V2") + "/Sessions"
-found = sorted(os.path.relpath(os.path.join(d, f), root)[:-4] for d, _, fs in os.walk(root) for f in fs)
+found = sorted(os.path.relpath(os.path.join(d, f), root)[:-4].replace(os.sep, "/") for d, _, fs in os.walk(root) for f in fs)
 for p in found:
     if p == "Default": continue
     c = crt.OpenSessionConfiguration(p)
-    if c.GetOption("Protocol Name") == "Serial": c.SetOption("Com Port", "/dev/cu.dos")
+    if c.GetOption("Protocol Name") == "Serial": c.SetOption("Com Port", "COM7" if os.name == "nt" else "/dev/cu.dos")
     else: c.SetOption("Hostname", "nuevo")
     if p.startswith("ana"): c.SetOption("Identity Filename V2", "${VDS_USER_DATA_PATH}\\claves\\id")
     c.Save()
     say(p + " > " + (c.GetOption("Com Port") if c.GetOption("Protocol Name") == "Serial" else c.GetOption("Hostname")))
 "##)?
-        assert said == ["Rack/sw > nuevo", "ana@web9:2200 > nuevo", "dev/cu.usb 9600 > /dev/cu.dos", "fin"]
-        assert hosts.len() == 3 && hosts[0].name.is_empty() && hosts[0].address() == "ana@nuevo:2200" && !hosts[0].secret && hosts[0].key.ends_with("/Documents/claves/id")
-        assert hosts[1].address() == "nuevo" && hosts[1].folder == "Rack" && hosts[2].host == "/dev/cu.dos"
+        let want: Vec<str> = if std.os.windows() { ["COM3 9600 > COM7", "Rack/sw > nuevo", "ana@web9:2200 > nuevo", "fin"] } else { ["Rack/sw > nuevo", "ana@web9:2200 > nuevo", "dev/cu.usb 9600 > /dev/cu.dos", "fin"] }
+        assert said == want
+        assert hosts.len() == 3 && hosts[0].name.is_empty() && hosts[0].address() == "ana@nuevo:2200" && !hosts[0].secret && std.text.replace(hosts[0].key, "\\", "/").ends_with("/Documents/claves/id")
+        assert hosts[1].address() == "nuevo" && hosts[1].folder == "Rack" && hosts[2].host == (if std.os.windows() { "COM7" } else { "/dev/cu.dos" })
     }
 }
 

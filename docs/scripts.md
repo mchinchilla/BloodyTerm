@@ -16,7 +16,9 @@ They run in the session where they started even if you look at another tab, one 
 | `crt.Dialog` | `MessageBox`, `Prompt` |
 | `crt` | `Sleep`, `GetScriptTab`, `GetTab`, `GetTabCount`, `GetActiveTab`, `GetLastErrorMessage`, `ScriptFullName` |
 
-If a script uses something else, it stops and says what. They need Python 3 (tested with 3.9) and do not work on Windows.
+If a script uses something else, it stops and says what. They need Python 3.9 or later.
+
+On Windows, install it from [python.org](https://www.python.org/downloads/) or from the Microsoft Store; it does not need to be in the `PATH`. BloodyTerm uses the one in the `PATH` first, and then the newest one installed.
 
 ## Recording a script
 
