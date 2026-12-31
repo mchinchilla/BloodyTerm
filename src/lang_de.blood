@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const GERMAN: [(str, str); 583] = [
+pub const GERMAN: [(str, str); 589] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -585,4 +585,10 @@ pub const GERMAN: [(str, str); 583] = [
     ("The SSH of this computer is too old to use a saved password: update Windows", "Das SSH dieses Computers ist zu alt für ein gespeichertes Passwort: Windows aktualisieren"),
     ("Hold a letter to choose its accent", "Buchstaben gedrückt halten, um den Akzent zu wählen"),
     ("If off, holding a letter repeats it", "Ausgeschaltet wird der gehaltene Buchstabe wiederholt"),
+    ("Password for {}", "Passwort für {}"),
+    ("The server did not accept it. Try again.", "Der Server hat es nicht akzeptiert. Versuche es erneut."),
+    ("Save password", "Passwort speichern"),
+    ("It is saved when it lets you in.", "Es wird gespeichert, sobald die Anmeldung gelingt."),
+    ("Password saved", "Passwort gespeichert"),
+    ("Connect", "Verbinden"),
 ]

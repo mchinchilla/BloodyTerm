@@ -118,8 +118,15 @@ int64_t bt_ask(const uint8_t *prompt, size_t len, int32_t show, uint8_t *out, si
         wchar_t *text = wide(prompt, len);
         if (text) WriteConsoleW(screen, text, (DWORD)wcslen(text), &n, NULL);
         free(text);
-        SetConsoleMode(in, ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | (show ? ENABLE_ECHO_INPUT : 0));
+        SetConsoleMode(in, ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | (show == 1 ? ENABLE_ECHO_INPUT : 0));
         FlushConsoleInputBuffer(in);
+        // El aviso para la ventana: enseguida puede llegar la contraseña.
+        wchar_t note[1024];
+        DWORD m = show == 2 ? GetEnvironmentVariableW(L"BLOODYTERM_ASK_NOTE", note, 1024) : 0;
+        if (m > 0 && m < 1024) {
+            HANDLE f = CreateFileW(note, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        }
         wchar_t line[1024];
         if (ReadConsoleW(in, line, 1023, &n, NULL) && n > 0) {
             while (n > 0 && (line[n - 1] == L'\r' || line[n - 1] == L'\n')) n--;
@@ -128,7 +135,7 @@ int64_t bt_ask(const uint8_t *prompt, size_t len, int32_t show, uint8_t *out, si
         }
         SecureZeroMemory(line, sizeof line);
         SetConsoleMode(in, mode);
-        if (!show) WriteConsoleW(screen, L"\r\n", 2, &n, NULL);
+        if (show != 1) WriteConsoleW(screen, L"\r\n", 2, &n, NULL);
     }
     if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
     if (screen != INVALID_HANDLE_VALUE) CloseHandle(screen);

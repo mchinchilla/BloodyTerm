@@ -28,6 +28,8 @@ Si se corta la red o se desenchufa el cable, vuelve a conectar solo; si cierra e
 
 Opcionales, en el Llavero de macOS o el Administrador de credenciales de Windows. Con una guardada, la terminal y los archivos se conectan con un clic.
 
+Cuando una sesión SSH guardada pide su contraseña, un cuadro te deja escribirla y elegir **Guardar contraseña**. Se guarda recién cuando con ella lograste entrar. Cancelar deja la pregunta en la terminal. También podés escribirla en la sesión misma, que en FTP es la única forma. Si la sesión no tiene usuario, o el servidor la pide de una manera poco común, la pregunta queda en la terminal.
+
 ## Importar de SecureCRT
 
 Desde la paleta de comandos. Trae nombre, carpeta, equipo, usuario y puerto de las sesiones SSH2, y no repite las que ya están. Sólo lee la carpeta de SecureCRT.

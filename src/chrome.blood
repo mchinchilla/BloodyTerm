@@ -63,6 +63,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             .NewFolder(_) => draw_ask(a, mut v, lit, a.t("New folder"), a.t("Folder name"), a.t("Create")),
             .Replace => draw_replace(a, mut v, lit),
             .ScriptSay | .ScriptPrompt => draw_script_box(a, mut v, lit),
+            .Password(id) => draw_password(a, mut v, lit, id),
             .Modes { paths, .. } => draw_modes(a, mut v, lit, paths),
             .Sync => draw_sync(a, mut v, lit),
             .Retitle { .. } => draw_ask(a, mut v, lit, a.t("Rename"), a.t("New name"), a.t("Rename")),

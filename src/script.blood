@@ -283,7 +283,7 @@ pub fn wrap_rows(text: str, width: u64, rows: u64) -> Vec<str> {
     out
 }
 
-pub fn App.script_fresh(a: App) -> bool { a.overlay is .ScriptSay | .ScriptPrompt && elapsed(a.script.shown_ns, a.now) < BOX_NS }
+pub fn App.script_fresh(a: App) -> bool { a.overlay is .ScriptSay | .ScriptPrompt && elapsed(a.script.shown_ns, a.now) < BOX_NS || a.overlay is .Password(_) && elapsed(a.ask_ns, a.now) < BOX_NS }
 
 /// Contesta el cuadro abierto y lo cierra.
 pub fn answer_script(mut a: App, mut r: Rig, move back: ScriptReply) needs { Sys } {

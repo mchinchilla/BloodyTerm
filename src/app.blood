@@ -82,6 +82,8 @@ pub enum Overlay {
     /// Un aviso o una pregunta del script que corre: está en `App.script.asked`.
     ScriptSay,
     ScriptPrompt,
+    /// La contraseña que ssh está pidiendo en este panel.
+    Password(u64),
     /// Con qué nombre se guarda lo grabado.
     ScriptName,
     /// Sesiones de SecureCRT que se van a agregar, y qué quedó afuera.
@@ -119,6 +121,7 @@ pub enum Msg {
     HostDrop(u64),
     FormAt(u64),
     FormForget,
+    AskSave,
     FormKind(u64),
     FormFlow(u64),
     FormTls(u64),
@@ -262,6 +265,10 @@ pub struct App {
     pub blink: u64,
     /// Texto de la paleta o del campo de renombrar.
     pub query: str,
+    /// En el cuadro de la contraseña: guardarla si sirve, si la anterior no sirvió, y desde cuándo se ve.
+    pub ask_save: bool = false,
+    pub ask_no: bool = false,
+    pub ask_ns: u64 = 0,
     pub picked: u64,
     pub modes: ModeForm = ModeForm {},
     pub cmd: CmdWindow = CmdWindow {},

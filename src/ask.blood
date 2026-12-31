@@ -1,0 +1,95 @@
+/// El cuadro que pide la contraseña de una sesión SSH y ofrece guardarla. La pide ssh a este mismo programa, que avisa
+/// con un archivo vacío: así ningún texto del servidor puede abrirlo. Lo escrito va a la terminal, igual que si se tecleara ahí.
+namespace bloodyterm
+
+priv const LOOK_NS: u64 = 100_000_000
+
+/// Si el panel `id` sigue esperando lo que se escriba en el cuadro.
+pub fn App.asking(a: App, id: u64) -> bool { a.pane_ix(id) is .Some(i) && !a.panes[i].act.ended && !a.panes[i].retry.up && a.panes[i].retry.open }
+
+/// Mira si alguna sesión está pidiendo su contraseña y abre el cuadro cuando se la está mirando.
+pub fn tend_asks(mut a: App, mut r: Rig) needs { Sys } {
+    if a.overlay is .Password(id) && !a.asking(id) { a.overlay = .None; a.query = ""; relayout(mut a, mut r) }
+    for i in 0..a.panes.len() {
+        if a.panes[i].act.ended || a.panes[i].retry.up || a.panes[i].retry.note.is_empty() || elapsed(a.panes[i].retry.looked_ns, a.now) < LOOK_NS { continue }
+        a.panes[i].retry.looked_ns = a.now
+        if (try std.sys.Fs.remove(a.panes[i].retry.note)).ok() is .None { continue }
+        a.panes[i].retry.asks += 1
+        a.panes[i].retry.due = true
+        // La anterior no sirvió.
+        a.panes[i].retry.typed = ""
+    }
+    if !(a.overlay is .None) { return }
+    let .Some(i) = a.focus_ix() else { return }
+    let id = a.panes[i].id
+    if !a.panes[i].retry.due || a.panes[i].act.ended || a.panes[i].retry.up || a.script.on && a.script.ear(id) is .Some(_) { return }
+    close_find(mut a)
+    a.ask_no = a.panes[i].retry.asks > 1 || a.panes[i].retry.sent()
+    // En el segundo intento queda como se había elegido.
+    if a.panes[i].retry.asks < 2 && a.panes[i].host is .Some(h) { a.ask_save = h.secret }
+    a.panes[i].retry.due = false
+    a.panes[i].retry.open = true
+    a.ask_ns = a.now
+    a.query = ""
+    a.overlay = .Password(id)
+    relayout(mut a, mut r)
+}
+
+/// Manda lo escrito. Vuelve a mirar que la sesión siga esperándolo: si ya entró, iría a parar a una shell abierta.
+pub fn give_password(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    if a.query.is_empty() && a.asking(id) { return }
+    let said = std.mem.take(mut a.query)
+    let good = a.asking(id)
+    a.overlay = .None
+    if good && a.pane_ix(id) is .Some(i) {
+        a.panes[i].retry.open = false
+        if a.ask_save { a.panes[i].retry.typed = said.clone() }
+        send(mut r, id, std.bytes.of_str("$said\r").view_of())
+    }
+    relayout(mut a, mut r)
+}
+
+/// La sesión `i` acaba de entrar: si se pidió guardar la contraseña, ya se sabe que es la buena.
+pub fn keep_typed(mut a: App, r: Rig, i: u64) needs { Sys } {
+    let said = std.mem.take(mut a.panes[i].retry.typed)
+    a.panes[i].retry.due = false
+    let .Some(h) = a.panes[i].host.clone() else { return }
+    if said.is_empty() { return }
+    // La sesión guardada pudo cambiar de equipo mientras tanto.
+    let .Some(k) = a.host_ix(h.id) else { return }
+    if a.hosts[k].vault_key() != h.vault_key() { return }
+    if !keep_secret(h.vault_key(), said) { toast(mut a, a.t("Could not save the password")); return }
+    a.hosts[k].secret = true
+    for p in 0..a.panes.len() { if a.panes[p].host is .Some(x) && x.id == h.id && x.vault_key() == h.vault_key() { a.panes[p].host = .Some(Host { secret: true, ..x.clone() }) } }
+    keep_hosts(mut a, r)
+    toast(mut a, a.t("Password saved"))
+}
+
+pub fn draw_password(a: App, mut v: ui.View<Msg>, seen: f32, id: u64) {
+    let .Some(i) = a.pane_ix(id) else { return }
+    let .Some(h) = a.panes[i].host else { return }
+    let w = std.f32.min(440.0, a.win_w - 32.0)
+    panel(a, mut v, seen, w, a.win_h * 0.24) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            let f = ui.Font.sized(a.look.font + 2.0, UI_MEDIUM)
+            let t = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
+            v.text("h", clip(mut v, a.t1("Password for {}", a.pane_name(i)), f, w - 40.0), t)
+            let b = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
+            v.text("who", clip(mut v, h.address(), ui.Font.sized(a.look.small, UI_REGULAR), w - 40.0), b)
+            if a.ask_no {
+                let no = txt(mut v, a.look.accent, a.look.small, UI_REGULAR)
+                v.text("no", a.t("The server did not accept it. Try again."), no)
+            }
+            let st = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radius: a.look.r_small, clip_children: true })
+            v.row("f", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                draw_input(a, mut v, dots(a.query), "", a.look.font, w - 70.0)
+            }
+            draw_switch(a, mut v, "keep", a.t("Save password"), a.ask_save, .AskSave)
+            if a.ask_save { v.text("why", a.t("It is saved when it lets you in."), b) }
+            v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                button(a, mut v, "no", a.t("Cancel"), false, .Dismiss)
+                button(a, mut v, "yes", a.t("Connect"), true, .Accept)
+            }
+        }
+    }
+}

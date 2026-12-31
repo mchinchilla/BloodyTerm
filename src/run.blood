@@ -103,7 +103,7 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
     }
     if host is .Some(h) { l = host_launch(h, a) }
     let retry = Retry {}
-    retry.begin(pass_of(l), mark_of(l))
+    retry.begin(pass_of(l), mark_of(l), note_of(l))
     l.env.push(("TERM_PROGRAM", "bloodyterm"))
     let act = Activity {}
     let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
@@ -191,7 +191,7 @@ pub fn reconnect(mut a: App, mut r: Rig, i: u64, auto: bool = false) needs { Sys
     let .Some(h) = a.panes[i].host.clone() else { return }
     let l = host_launch(h, a)
     if std.os.windows() { clear_way(mut a, i) }
-    a.panes[i].retry.begin(pass_of(l), mark_of(l))
+    a.panes[i].retry.begin(pass_of(l), mark_of(l), note_of(l))
     a.panes[i].log.say(a.t("Connecting again"))
     l.env.push(("TERM_PROGRAM", "bloodyterm"))
     let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
@@ -212,6 +212,11 @@ pub fn reconnect(mut a: App, mut r: Rig, i: u64, auto: bool = false) needs { Sys
 
 priv fn pass_of(l: Launch) -> str {
     for (k, v) in l.env { if k == "BLOODYTERM_ASK_ONCE" { return v.clone() } }
+    ""
+}
+
+priv fn note_of(l: Launch) -> str {
+    for (k, v) in l.env { if k == ASK_NOTE { return v.clone() } }
     ""
 }
 
@@ -258,6 +263,7 @@ pub fn tend_retries(mut a: App, mut r: Rig) needs { Sys } {
             a.panes[i].retry.up = true
             a.panes[i].retry.up_ns = a.now
             a.panes[i].retry.tail = []
+            keep_typed(mut a, r, i)
             on_login(mut a, i)
         }
     }
@@ -277,7 +283,7 @@ priv fn stop_waiting(mut a: App, h: Host) {
     }
 }
 
-priv fn Retry.sent(r: Retry) -> bool needs { std.sys.Fs } { !r.pass.is_empty() && !((try std.sys.Fs.exists(r.pass)).ok() ?? false) }
+pub fn Retry.sent(r: Retry) -> bool needs { std.sys.Fs } { !r.pass.is_empty() && !((try std.sys.Fs.exists(r.pass)).ok() ?? false) }
 
 /// Deja de reintentar y lo dice en el panel.
 pub fn stop_retry(mut a: App, i: u64) {
@@ -584,7 +590,8 @@ priv fn on_exit(mut a: App, mut r: Rig, id: u64) needs { Sys } {
         let alt = a.panes[p].state.term.is_alt_screen()
         if h.ssh() { code = ssh_code(code) }
         // Entró y se cortó sin que diera tiempo a notarlo.
-        if std.os.windows() && h.ssh() && !a.panes[p].retry.up && logged_in(a, p, h) { a.panes[p].retry.up = true; a.panes[p].retry.up_ns = a.now }
+        if std.os.windows() && h.ssh() && !a.panes[p].retry.up && logged_in(a, p, h) { a.panes[p].retry.up = true; a.panes[p].retry.up_ns = a.now; keep_typed(mut a, r, p) }
+        a.panes[p].retry.typed = ""
         let said = near_cursor(a, p)
         a.panes[p].state.feed(std.bytes.of_str(calm(alt)).view_of(), a.now, mut none)
         let sent = a.panes[p].retry.sent()

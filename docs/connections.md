@@ -26,6 +26,8 @@ If the network drops or the cable is unplugged, it reconnects by itself; if the 
 
 Optional, in the macOS Keychain or Windows Credential Manager. With one saved, the terminal and the files connect with one click.
 
+When a saved SSH session asks for its password, a dialog lets you type it and choose **Save password**. It is saved only once it has let you in. Cancel leaves the question in the terminal. You can also type it in the session itself, which is the only way in FTP. If the session has no user, or the server asks in an unusual way, the question stays in the terminal.
+
 ## Import from SecureCRT
 
 From the command palette. It brings name, folder, host, user and port of the SSH2 sessions, and does not repeat the ones you already have. It only reads the SecureCRT folder.

@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const PORTUGUESE: [(str, str); 583] = [
+pub const PORTUGUESE: [(str, str); 589] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -585,4 +585,10 @@ pub const PORTUGUESE: [(str, str); 583] = [
     ("The SSH of this computer is too old to use a saved password: update Windows", "O SSH deste computador é antigo demais para usar uma senha salva: atualize o Windows"),
     ("Hold a letter to choose its accent", "Segurar uma letra para escolher o acento"),
     ("If off, holding a letter repeats it", "Desligado, segurar uma letra a repete"),
+    ("Password for {}", "Senha de {}"),
+    ("The server did not accept it. Try again.", "O servidor não aceitou. Tente de novo."),
+    ("Save password", "Salvar senha"),
+    ("It is saved when it lets you in.", "É salva quando ela permitir entrar."),
+    ("Password saved", "Senha salva"),
+    ("Connect", "Conectar"),
 ]

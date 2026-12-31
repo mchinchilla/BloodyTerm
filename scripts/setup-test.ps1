@@ -515,6 +515,19 @@ Set-Front
 Get-Shot 'zz-wrong-files'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
+# What was typed in the dialog replaced the wrong password once it let us in: after closing the program, nobody types it again.
+$log = @{ LogName = 'OpenSSH/Operational' }
+function Get-Failed { @(Get-WinEvent -FilterHashtable $log | Where-Object Message -Match 'Failed password for bt-saved').Count }
+$before = Get-Failed
+Remove-Item 'C:\Users\bt-saved*\zz-wrong.txt'
+Stop-Process -Id $p.Id
+Start-Sleep 3
+$p = Start-Process "$dir\bloodyterm.exe" -PassThru
+Start-Sleep 20
+Get-Shot 'zz-again'
+Test-Saved 'zz-wrong' {}
+if ((Get-Failed) -ne $before) { throw 'The password saved from the dialog was rejected' }
+'The password saved from the dialog lasted after closing the program'
 Set-Front
 Send-Chord '^+u'
 Start-Sleep 6

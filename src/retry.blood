@@ -19,6 +19,15 @@ pub struct Retry {
     pub pass: str = "",
     /// En Windows, el archivo que ssh crea al entrar. Vacío si esta sesión no puede avisarlo.
     pub mark: str = "",
+    /// El archivo que aparece cuando ssh pide la contraseña de esta sesión, cuándo se lo buscó y cuántas veces la pidió.
+    pub note: str = "",
+    pub looked_ns: u64 = 0,
+    pub asks: u64 = 0,
+    /// Hay que abrir el cuadro que la pide, y ya está abierto.
+    pub due: bool = false,
+    pub open: bool = false,
+    /// La que se escribió ahí para guardar si sirve.
+    pub typed: str = "",
     /// Lo último que dijo el intento en curso.
     pub tail: Vec<u8> = [],
     /// Cuándo avisó `sftp` que perdió la conexión. No termina: se queda en su prompt contestando con lo que recuerda.
@@ -58,7 +67,7 @@ pub fn Retry.hear(mut r: Retry, bytes: [u8]) {
 }
 
 /// Empieza un intento: olvida lo que pasó en el anterior, menos cuántos van.
-pub fn Retry.begin(mut r: Retry, pass: str, mark: str = "") {
+pub fn Retry.begin(mut r: Retry, pass: str, mark: str = "", note: str = "") {
     r.up = false
     r.at_ns = 0
     r.asked_ns = 0
@@ -66,6 +75,11 @@ pub fn Retry.begin(mut r: Retry, pass: str, mark: str = "") {
     r.gone_ns = 0
     r.pass = pass.clone()
     r.mark = mark.clone()
+    r.note = note.clone()
+    r.asks = 0
+    r.due = false
+    r.open = false
+    r.typed = ""
 }
 
 /// Si se puede saber cuándo entra. En Windows no siempre.

@@ -1,7 +1,7 @@
 /// Francés. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const FRENCH: [(str, str); 583] = [
+pub const FRENCH: [(str, str); 589] = [
     ("Accent", "Accent"),
     ("All", "Tous"),
     ("Animations", "Animations"),
@@ -585,4 +585,10 @@ pub const FRENCH: [(str, str); 583] = [
     ("The SSH of this computer is too old to use a saved password: update Windows", "Le SSH de cet ordinateur est trop ancien pour utiliser un mot de passe enregistré : mettez Windows à jour"),
     ("Hold a letter to choose its accent", "Maintenir une lettre pour choisir son accent"),
     ("If off, holding a letter repeats it", "Désactivé, maintenir une lettre la répète"),
+    ("Password for {}", "Mot de passe de {}"),
+    ("The server did not accept it. Try again.", "Le serveur l’a refusé. Réessayez."),
+    ("Save password", "Enregistrer le mot de passe"),
+    ("It is saved when it lets you in.", "Il est enregistré une fois la connexion réussie."),
+    ("Password saved", "Mot de passe enregistré"),
+    ("Connect", "Se connecter"),
 ]

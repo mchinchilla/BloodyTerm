@@ -560,7 +560,7 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
     }
     let step: i64 = if key == ui.engine.HOST_KEY_DOWN || key == ui.engine.HOST_KEY_TAB && !m.shift { 1 } else if key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_TAB { -1 } else { 0 }
     if step == 0 { return }
-    if a.overlay is .ScriptPrompt { return }
+    if a.overlay is .ScriptPrompt | .Password(_) { return }
     if a.overlay is .ScriptSay {
         let n: u64 = if a.script.asked is .Some(q) { say_buttons(q.kind).len() } else { 1 }
         a.picked = if step > 0 { (a.picked + 1) % n } else { (a.picked + n - 1) % n }
@@ -647,6 +647,7 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
     }
     // Sin recortar: puede ser una contraseña con espacios.
     if a.overlay is .ScriptPrompt { let said = a.query.clone(); answer_script(mut a, mut r, ScriptReply { data: move said }); return }
+    if a.overlay is .Password(id) { give_password(mut a, mut r, id); return }
     if a.overlay is .Sync { if a.files.plan is .Some(_) { a.files.accept_plan(); a.query = ""; a.overlay = .Files; relayout(mut a, mut r) }; return }
     if a.overlay is .Modes { .. } && !a.modes.ready() { return }
     if a.overlay is .HostForm { save_form(mut a, mut r); return }
@@ -688,7 +689,7 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
         .Import { hosts, .. } => { add_hosts(mut a, r, hosts); dismiss(mut a, mut r) }
         .Modes { place, paths } => { a.overlay = .Files; apply_modes(mut a, place, paths) }
         .Erase { place, paths } => { a.overlay = .Files; erase_files(mut a, place, paths) }
-        .None | .Files | .Sync | .HostForm | .ButtonForm | .Settings | .ScriptSay | .ScriptPrompt | .ScriptName | .Fonts(_) => {}
+        .None | .Files | .Sync | .HostForm | .ButtonForm | .Settings | .ScriptSay | .ScriptPrompt | .Password(_) | .ScriptName | .Fonts(_) => {}
     }
     relayout(mut a, mut r)
 }
@@ -738,6 +739,7 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
             .FormStamp => { a.form.stamp = !a.form.stamp; a.dirty = true }
             .FormDaily => { a.form.log_daily = !a.form.log_daily; a.dirty = true }
             .FormRaw => { a.form.log_raw = !a.form.log_raw; a.dirty = true }
+            .AskSave => { a.ask_save = !a.ask_save; a.dirty = true }
             .FormForget => { a.form.kept = false; a.form.vals[PASSWORD] = ""; a.dirty = true }
             .BtnAt(n) => { a.bform.at = n; a.dirty = true }
             .BtnKind(on) => { a.refresh_scripts(); a.bform.runs = on; a.bform.at = if on { 2 } else { 1 }; a.dirty = true }
