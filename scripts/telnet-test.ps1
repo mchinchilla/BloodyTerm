@@ -105,8 +105,16 @@ if ($near) {
     Start-Sleep 4
     Get-Shot 'line-busy'
 }
+# The form of a new session shows the kinds.
 Set-Front
-Send-Chord '^+n'
+Send-Chord '^+p'
 Start-Sleep 1
+$shell.SendKeys('New session')
+Start-Sleep 1
+$shell.SendKeys('~')
+Start-Sleep 1
+Invoke-Named 'FTP'
+Start-Sleep 1
+Get-Shot 'line-form'
 $shell.SendKeys('{ESC}')
 Stop-Process -Id $telnetd.Id
