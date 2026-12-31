@@ -1,5 +1,5 @@
 # Installs a setup, opens the program, checks that a shell runs inside, and uninstalls it. For a throwaway machine.
-param([Parameter(Mandatory)][string]$Setup, [string]$Shots = 'shots')
+param([Parameter(Mandatory)][string]$Setup, [string]$Shots = 'shots', [string]$Serial = '')
 $ErrorActionPreference = 'Stop'
 [void](New-Item -ItemType Directory -Force $Shots)
 $Shots = (Resolve-Path $Shots).Path
@@ -538,6 +538,7 @@ Set-Front
 Get-Shot 'files'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
+. "$PSScriptRoot\telnet-test.ps1" -Serial $Serial
 Set-Front
 Send-Chord '^,'
 Start-Sleep 3

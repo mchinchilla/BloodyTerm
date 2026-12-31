@@ -63,3 +63,23 @@ test "el pedido de Break sale del medio y lo demás pasa igual" {
     let (rest, off) = cut_break(std.bytes.of_str("\x1b]7788;x").view_of())
     assert !off && rest.len() == 8
 }
+
+test "los puertos de Windows" {
+    for ok in ["COM1", "com3", "COM256"] { assert com_port(ok) }
+    for bad in ["COM", "COM0", "COM03", "COM1x", "COM1234", "COMA", "/dev/cu.x", "", "COM 1", "COM1\\..\\x"] { assert !com_port(bad) }
+    assert port_name("com3") == "COM3" && port_name("/dev/cu.x") == "/dev/cu.x"
+    let typed = parse_target("com3 115200")
+    if std.os.windows() {
+        assert typed is .Some(h) && h.kind == "serial" && h.address() == "COM3 115200"
+        assert parse_target("COM3") is .Some(h) && h.speed == 0 && h.problem().is_empty()
+        assert parse_target("COM3 0") is .None && parse_target("COM3 1 2") is .None
+    } else { assert typed is .None && !Host { id: 1, name: "", host: "COM3", kind: "serial" }.problem().is_empty() }
+}
+
+test "en Windows nada de la sesión pasa por la línea de cmd" {
+    let l = cmd_launch("C:\\Mis cosas & más\\bloodyterm.exe", ["--serial", "COM3", "9600", "", ""], "es")
+    assert l.program == "cmd.exe" && l.args == ["/d", "/c", "%BLOODYTERM_SELF%"]
+    let to: str = ""
+    for (k, v) in l.env { if k == LINE_TO { to = v.clone() } }
+    assert line_words(to) == ["--serial", "COM3", "9600", "", ""]
+}

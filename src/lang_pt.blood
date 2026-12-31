@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const PORTUGUESE: [(str, str); 589] = [
+pub const PORTUGUESE: [(str, str); 590] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -591,4 +591,5 @@ pub const PORTUGUESE: [(str, str); 589] = [
     ("It is saved when it lets you in.", "É salva quando ela permitir entrar."),
     ("Password saved", "Senha salva"),
     ("Connect", "Conectar"),
+    ("The port looks like COM3", "A porta tem a forma COM3"),
 ]

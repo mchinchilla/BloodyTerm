@@ -21,3 +21,16 @@ int32_t bt_drag_left(void) { return 0; }
 int64_t bt_drag_waiting(void) { return 0; }
 uint64_t bt_drag_take(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
 void bt_drag_done(int64_t id, int32_t ok) { (void)id; (void)ok; }
+
+// Telnet y puerto serie de Windows: acá los hace `line.blood`.
+int32_t bt_line_console(void) { return 0; }
+int32_t bt_line_say(const uint8_t *data, size_t len) { (void)data; (void)len; return 0; }
+int64_t bt_line_size(void) { return 0; }
+int64_t bt_line_telnet(const uint8_t *host, size_t len, int32_t to, uint8_t *out, size_t cap) { (void)host; (void)len; (void)to; (void)out; (void)cap; return -1; }
+int64_t bt_line_serial(const uint8_t *name, size_t len, uint32_t speed, const uint8_t *frame, size_t frame_len, int32_t flow, uint8_t *out, size_t cap) { (void)name; (void)len; (void)speed; (void)frame; (void)frame_len; (void)flow; (void)out; (void)cap; return -3; }
+int32_t bt_line_start(void) { return 0; }
+int64_t bt_line_wait(uint32_t ms, uint8_t *out, size_t cap) { (void)ms; (void)out; (void)cap; return 6; }
+void bt_line_send(const uint8_t *data, size_t len) { (void)data; (void)len; }
+void bt_line_hold(void) {}
+int32_t bt_line_break(const uint8_t *mark, size_t len) { (void)mark; (void)len; return 0; }
+uint64_t bt_line_ports(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }

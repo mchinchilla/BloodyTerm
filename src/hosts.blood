@@ -131,7 +131,8 @@ pub fn Host.problem(h: Host) -> str {
     if h.log_name.len() > 400 || !printable(h.log_name) { return "That file name is not valid" }
     if h.log_line.len() > 200 || !printable(h.log_line) { return "That line text is not valid" }
     if h.kind == "serial" {
-        if !h.host.starts_with("/dev/") || !safe(h.host[5..h.host.len()], "") { return "The port looks like /dev/cu.usbserial-10" }
+        let unix = h.host.starts_with("/dev/") && safe(h.host[5..h.host.len()], "")
+        if !unix && !(std.os.windows() && com_port(h.host)) { return if std.os.windows() { "The port looks like COM3" } else { "The port looks like /dev/cu.usbserial-10" } }
         if h.speed != 0 && (h.speed < 50 || h.speed > 4_000_000) { return "The speed goes from 50 to 4000000" }
         if !frame_ok(h.frame) { return "The format looks like 8N1 or 7E1" }
         if h.flow != "" && h.flow != "rtscts" && h.flow != "xonxoff" { return "That flow control is not valid" }
@@ -189,15 +190,18 @@ pub fn parse_address(text: str) -> Option<Host> {
     if h.problem().is_empty() { .Some(move h) } else { .None }
 }
 
+/// Windows no distingue mayúsculas en sus puertos: así `com3` y `COM3` son el mismo.
+pub fn port_name(s: str) -> str { if com_port(s) { s.upper() } else { s.clone() } }
+
 /// Lo que se puede escribir para conectar: una dirección de ssh, `telnet equipo [puerto]`, `telnet://equipo:puerto`
-/// o `/dev/puerto [velocidad]`.
+/// o `/dev/puerto [velocidad]`, que en Windows es `COM3 [velocidad]`.
 pub fn parse_target(text: str) -> Option<Host> {
     let s: str = text.trim().clone()
     let words: Vec<str> = []
     for w in s.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
-    if s.starts_with("/dev/") {
+    if s.starts_with("/dev/") || std.os.windows() && words.len() > 0 && com_port(words[0]) {
         if words.len() > 2 { return .None }
-        let h = Host { id: 0, name: "", host: words[0].clone(), kind: "serial" }
+        let h = Host { id: 0, name: "", host: port_name(words[0]), kind: "serial" }
         if words.len() == 2 {
             let .Some(n) = (try std.num.parse_u64(words[1])).ok() else { return .None }
             if n == 0 { return .None }

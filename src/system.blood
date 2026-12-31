@@ -26,6 +26,18 @@ pub extern service System {
     fn secret_drop(key: [u8]) = "bt_secret_drop"
     fn ask(prompt: [u8], show: i32, mut out: [u8]) -> i64 = "bt_ask"
     fn quit_ssh() -> i32 = "bt_quit_ssh"
+    /// Solo en Windows: telnet y puerto serie. Ver `line_win.blood`.
+    pub fn line_console() -> i32 = "bt_line_console"
+    pub fn line_say(data: [u8]) -> i32 = "bt_line_say"
+    pub fn line_size() -> i64 = "bt_line_size"
+    pub fn line_telnet(host: [u8], port: i32, mut out: [u8]) -> i64 = "bt_line_telnet"
+    pub fn line_serial(name: [u8], speed: u32, frame: [u8], flow: i32, mut out: [u8]) -> i64 = "bt_line_serial"
+    pub fn line_start() -> i32 = "bt_line_start"
+    pub fn line_wait(ms: u32, mut out: [u8]) -> i64 = "bt_line_wait"
+    pub fn line_send(data: [u8]) = "bt_line_send"
+    pub fn line_hold() = "bt_line_hold"
+    pub fn line_break(mark: [u8]) -> i32 = "bt_line_break"
+    pub fn line_ports(mut out: [u8]) -> u64 = "bt_line_ports"
 }
 
 /// Familias instaladas, por orden alfabético y sin repetir. Vacío si el sistema no las sabe listar.

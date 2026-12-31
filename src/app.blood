@@ -487,7 +487,7 @@ pub fn App.refresh_hits(mut a: App) {
     if a.overlay is .Connect {
         for i in 0..a.hosts.len() { if matches("${a.hosts[i].title()} ${a.hosts[i].address()} ${a.hosts[i].folder}", a.query) { out.push(.Host(i)) } }
         for i in 0..a.aliases.len() { if matches(a.aliases[i], a.query) { out.push(.Alias(i)) } }
-        if parse_target(a.query) is .Some(h) && (h.has_files() || !h.ftp() && has_lines()) { out.push(.Typed) }
+        if parse_target(a.query) is .Some(h) && (h.has_files() || !h.ftp()) { out.push(.Typed) }
         a.hits = move out
         if a.picked >= a.hits.len() { a.picked = 0 }
         return

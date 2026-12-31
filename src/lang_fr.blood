@@ -1,7 +1,7 @@
 /// Francés. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const FRENCH: [(str, str); 589] = [
+pub const FRENCH: [(str, str); 590] = [
     ("Accent", "Accent"),
     ("All", "Tous"),
     ("Animations", "Animations"),
@@ -591,4 +591,5 @@ pub const FRENCH: [(str, str); 589] = [
     ("It is saved when it lets you in.", "Il est enregistré une fois la connexion réussie."),
     ("Password saved", "Mot de passe enregistré"),
     ("Connect", "Se connecter"),
+    ("The port looks like COM3", "Le port s’écrit comme COM3"),
 ]

@@ -12,9 +12,7 @@ pub const LINE_CLOSED: u8 = 1
 pub const LINE_REFUSED: u8 = 254
 pub const LINE_LOST: u8 = 255
 
-pub bundle LineSys = { std.os.Libc, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Tty.Live, std.sys.Dns.Live }
-
-pub fn has_lines() -> bool { !std.os.windows() }
+pub bundle LineSys = { std.os.Libc, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Tty.Live, std.sys.Dns.Live, System }
 
 pub fn frame_ok(s: str) -> bool {
     s.is_empty() || s.len() == 3 && s.byte(0) >= '5' && s.byte(0) <= '8' && (s.byte(1) == 'N' || s.byte(1) == 'E' || s.byte(1) == 'O') && (s.byte(2) == '1' || s.byte(2) == '2')
@@ -33,7 +31,8 @@ pub fn stty_args(dev: str, speed: u64, frame: str, flow: str, linux: bool) -> Ve
 }
 
 /// Puertos serie que hay ahora. En macOS los `cu.` no esperan la señal de portadora.
-pub fn serial_ports() -> Vec<str> needs { std.sys.Fs } {
+pub fn serial_ports() -> Vec<str> needs { std.sys.Fs, System } {
+    if std.os.windows() { return com_ports() }
     let out: Vec<str> = []
     for e in (try std.sys.Fs.list("/dev")).ok() ?? Vec.new<std.sys.DirEntry>() {
         let n = e.name
@@ -48,6 +47,7 @@ pub fn serial_ports() -> Vec<str> needs { std.sys.Fs } {
 pub fn line_launch(h: Host, lang: str) -> Launch needs { std.sys.Process } {
     let me = (try std.sys.Process.self_path()).ok() ?? "bloodyterm"
     let args: Vec<str> = if h.kind == "serial" { ["--serial", h.host.clone(), "${h.speed}", h.frame.clone(), h.flow.clone()] } else { ["--telnet", h.host.clone(), "${if h.port == 0 { 23 } else { h.port }}"] }
+    if std.os.windows() { return cmd_launch(me, args.view_of(), lang) }
     Launch { program: me, args: move args, env: [("BLOODYTERM_LINE", lang.clone())] }
 }
 
@@ -60,8 +60,7 @@ priv fn oops(what: str, why: str) -> u8 needs { std.os.Libc } {
 
 /// El programa cuando hace de puente. `lang` es el idioma de los avisos.
 pub fn line_main(args: [str], lang: str) -> u8 needs { LineSys } {
-    // En Windows no hay puente (`has_lines` no deja crear estas sesiones), y así tampoco se compila.
-    match std.os.target() { .Windows => LINE_REFUSED, _ => line_run(args, lang) }
+    match std.os.target() { .Windows => line_win(args, lang), _ => line_run(args, lang) }
 }
 
 priv fn line_run(args: [str], lang: str) -> u8 needs { LineSys } {
@@ -214,9 +213,9 @@ priv fn bridge(fd: i32, serial: bool, move tel: Telnet, move first: Vec<u8>) -> 
     code
 }
 
-priv fn put_all(mut out: Vec<u8>, bytes: [u8]) { for b in bytes { out.push(b) } }
+pub fn put_all(mut out: Vec<u8>, bytes: [u8]) { for b in bytes { out.push(b) } }
 
-priv fn fill1(text: str, x: str) -> str {
+pub fn fill1(text: str, x: str) -> str {
     let vals: [str; 1] = [x.clone()]
     fill(text, vals[0..1])
 }

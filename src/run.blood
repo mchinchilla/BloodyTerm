@@ -130,7 +130,15 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
 
 /// Cómo se abre `h`, sea del tipo que sea.
 priv fn host_launch(h: Host, a: App) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    if h.sftp() { Launch { program: "sftp", args: sftp_tab_args(h, a.home), env: [] } } else if h.ssh() { ssh_launch(h, a.home, a.data) } else { line_launch(h, a.prefs.language) }
+    if h.sftp() { return Launch { program: "sftp", args: sftp_tab_args(h, a.home), env: [] } }
+    if h.ssh() { return ssh_launch(h, a.home, a.data) }
+    let l = line_launch(h, a.prefs.language)
+    if std.os.windows() {
+        // La consola puede quedarse con el aviso que en otros sistemas llega por la pantalla.
+        let mark = mark_path(a.data)
+        if !mark.is_empty() { l.env.push((MARK_VAR, "\"$mark\"")) }
+    }
+    l
 }
 
 /// Cómo se abre una sesión remota. La carpeta `~/.ssh` guarda el socket que comparte con los archivos.
@@ -154,6 +162,10 @@ priv fn login_mark(h: Host, home: str, data: str) -> str needs { std.sys.Fs, std
     for x in config_args(h, home) { std.sys.arg(mut cmd, x) }
     let .Some(got) = (try std.sys.Process.run(cmd)).ok() else { return "" }
     if runs_own(got.stdout) { return "" }
+    mark_path(data)
+}
+
+priv fn mark_path(data: str) -> str needs { std.sys.Fs, std.sys.Clock } {
     let dir = std.path.join(data, "ask")
     if (try std.sys.Fs.make_dir_all(dir)).ok() is .None { return "" }
     std.path.join(dir, "up-${std.sys.Clock.now()}")
@@ -227,7 +239,11 @@ priv fn mark_of(l: Launch) -> str {
 
 /// Si la sesión ssh del panel `i` ya entró.
 priv fn logged_in(a: App, i: u64, h: Host) -> bool needs { std.sys.Fs, std.sys.Process } {
-    if !std.os.windows() { return master_alive(h, a.home) }
+    if std.os.windows() { took_mark(a, i) } else { master_alive(h, a.home) }
+}
+
+/// En Windows, si ya está el archivo con que la sesión del panel `i` avisa que entró. Lo borra.
+priv fn took_mark(a: App, i: u64) -> bool needs { std.sys.Fs } {
     let mark = a.panes[i].retry.mark.clone()
     if mark.is_empty() || !((try std.sys.Fs.exists(mark)).ok() ?? false) { return false }
     let _ = try std.sys.Fs.remove(mark)
@@ -253,7 +269,12 @@ pub fn tend_retries(mut a: App, mut r: Rig) needs { Sys } {
         if !h.ssh() {
             // Medio segundo por si estaba saliendo solo.
             if a.panes[i].retry.gone_ns > 0 && elapsed(a.panes[i].retry.gone_ns, a.now) > 500_000_000 { hang_up(mut a, mut r, i); continue }
-            if !a.panes[i].retry.up && (if h.sftp() { a.panes[i].retry.sftp_up() } else { a.panes[i].retry.line_up() }) { a.panes[i].retry.up = true; a.panes[i].retry.up_ns = a.now; a.panes[i].retry.tail = []; on_login(mut a, i) }
+            if a.panes[i].retry.up { continue }
+            if !h.sftp() && std.os.windows() {
+                if elapsed(a.panes[i].retry.asked_ns, a.now) < 100_000_000 { continue }
+                a.panes[i].retry.asked_ns = a.now
+            }
+            if if h.sftp() { a.panes[i].retry.sftp_up() } else if std.os.windows() { took_mark(a, i) } else { a.panes[i].retry.line_up() } { a.panes[i].retry.up = true; a.panes[i].retry.up_ns = a.now; a.panes[i].retry.tail = []; on_login(mut a, i) }
             continue
         }
         // Solo después de que haya dicho algo nuevo, y como mucho una vez por segundo.
@@ -590,7 +611,7 @@ priv fn on_exit(mut a: App, mut r: Rig, id: u64) needs { Sys } {
         let alt = a.panes[p].state.term.is_alt_screen()
         if h.ssh() { code = ssh_code(code) }
         // Entró y se cortó sin que diera tiempo a notarlo.
-        if std.os.windows() && h.ssh() && !a.panes[p].retry.up && logged_in(a, p, h) { a.panes[p].retry.up = true; a.panes[p].retry.up_ns = a.now; keep_typed(mut a, r, p) }
+        if std.os.windows() && !h.sftp() && !a.panes[p].retry.up && took_mark(a, p) { a.panes[p].retry.up = true; a.panes[p].retry.up_ns = a.now; keep_typed(mut a, r, p) }
         a.panes[p].retry.typed = ""
         let said = near_cursor(a, p)
         a.panes[p].state.feed(std.bytes.of_str(calm(alt)).view_of(), a.now, mut none)

@@ -1,7 +1,7 @@
 /// Español. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const SPANISH: [(str, str); 589] = [
+pub const SPANISH: [(str, str); 590] = [
     ("Accent", "Acento"),
     ("All", "Todas"),
     ("Animations", "Animaciones"),
@@ -591,4 +591,5 @@ pub const SPANISH: [(str, str); 589] = [
     ("It is saved when it lets you in.", "Se guarda cuando con ella logres entrar."),
     ("Password saved", "Contraseña guardada"),
     ("Connect", "Conectar"),
+    ("The port looks like COM3", "El puerto es como COM3"),
 ]

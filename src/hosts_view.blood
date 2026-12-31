@@ -112,7 +112,7 @@ pub const BAD_LINES: str = "The lines go from 100 to 200000"
 /// Adónde conecta. En el campo del equipo vale `usuario@equipo:puerto`.
 priv fn HostForm.read_place(f: HostForm) -> Result<Host, str> {
     if f.kind == "serial" {
-        let s = Host { id: f.id, name: f.val(0), folder: f.val(1), host: f.val(DEVICE), kind: "serial", frame: f.val(11).upper(), flow: f.flow.clone() }
+        let s = Host { id: f.id, name: f.val(0), folder: f.val(1), host: port_name(f.val(DEVICE)), kind: "serial", frame: f.val(11).upper(), flow: f.flow.clone() }
         if !f.val(10).is_empty() {
             let .Some(n) = (try std.num.parse_u64(f.val(10))).ok() else { return .Err("The speed goes from 50 to 4000000") }
             if n == 0 { return .Err("The speed goes from 50 to 4000000") }
@@ -229,7 +229,7 @@ pub fn dots(s: str) -> str {
 priv fn draw_form_field(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
     let general: str = "${a.prefs.scrollback}"
     let shown: str = if i == PASSWORD { dots(a.form.vals[i]) } else { a.form.vals[i].clone() }
-    let hint = a.t(if i == PASSWORD && a.form.kept { "Saved. Type to change it" } else if i == 4 && a.form.kind == "telnet" { "23" } else if i == 4 && a.form.kind == "ftp" { if a.form.tls == "implicit" { "990" } else { "21" } } else if i == 3 && a.form.kind == "ftp" { "Empty is anonymous" } else if i == LINES { general } else { FIELDS[i].1 })
+    let hint = a.t(if i == PASSWORD && a.form.kept { "Saved. Type to change it" } else if i == 4 && a.form.kind == "telnet" { "23" } else if i == 4 && a.form.kind == "ftp" { if a.form.tls == "implicit" { "990" } else { "21" } } else if i == 3 && a.form.kind == "ftp" { "Empty is anonymous" } else if i == LINES { general } else if i == DEVICE && std.os.windows() { "COM3" } else { FIELDS[i].1.clone() })
     let on = a.form.at == i
     v.row_at("ff", i, ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
         let t = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
@@ -260,7 +260,7 @@ pub fn draw_host_form(a: App, mut v: ui.View<Msg>, seen: f32) {
                     pick_chip(a, mut v, 1, a.t("Terminal"), a.form.more, .FormPage(true))
                 }
             }
-            if has_lines() && !a.form.more {
+            if !a.form.more {
                 v.row("kind", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     for k in 0u64..4u64 { pick_chip(a, mut v, k, a.t(kind_label(KINDS[k])), a.form.kind == KINDS[k], .FormKind(k)) }
                 }

@@ -971,7 +971,10 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
             relayout(mut a, mut r)
         }
         .Break => {
-            if focus is .Some(i) && a.panes[i].host is .Some(h) && !h.ssh() && !h.sftp() && a.can_cast(i) { send(mut r, a.panes[i].id, std.bytes.of_str(LINE_BREAK).view_of()); toast(mut a, a.t("Break sent")) }
+            if focus is .Some(i) && a.panes[i].host is .Some(h) && !h.ssh() && !h.sftp() && a.can_cast(i) {
+                if std.os.windows() { let _ = System.line_break(std.bytes.of_str(a.panes[i].retry.mark).view_of()) } else { send(mut r, a.panes[i].id, std.bytes.of_str(LINE_BREAK).view_of()) }
+                toast(mut a, a.t("Break sent"))
+            }
             else { toast(mut a, a.t("Only an open telnet or serial session can send it")) }
         }
         .Button(id) => press(mut a, mut r, id),

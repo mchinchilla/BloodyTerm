@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const GERMAN: [(str, str); 589] = [
+pub const GERMAN: [(str, str); 590] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -591,4 +591,5 @@ pub const GERMAN: [(str, str); 589] = [
     ("It is saved when it lets you in.", "Es wird gespeichert, sobald die Anmeldung gelingt."),
     ("Password saved", "Passwort gespeichert"),
     ("Connect", "Verbinden"),
+    ("The port looks like COM3", "Der Port hat die Form COM3"),
 ]

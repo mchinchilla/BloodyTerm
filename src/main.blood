@@ -23,7 +23,10 @@ pub fn main() -> u8 {
             let args = std.os.args()
             // ssh nos llama con su pregunta como único argumento.
             if args.len() == 1 && std.sys.Env.var("BLOODYTERM_ASK") is .Some(_) { return answer_ssh(args[0]) }
-            if std.sys.Env.var("BLOODYTERM_LINE") is .Some(lang) && args.len() > 0 && args[0].starts_with("--") { return line_main(args.view_of(), lang) }
+            if std.sys.Env.var("BLOODYTERM_LINE") is .Some(lang) {
+                if args.len() > 0 && args[0].starts_with("--") { return line_main(args.view_of(), lang) }
+                if args.len() == 0 && std.sys.Env.var(LINE_TO) is .Some(to) { return line_main(line_words(to).view_of(), lang) }
+            }
             if std.sys.Env.var("BLOODYTERM_FTP") is .Some(key) && args.len() > 0 && args[0] == "--ftp" { return ftp_main(args.view_of(), key) }
             start(args.view_of())
         }
