@@ -49,26 +49,24 @@ $env:BLOODYTERM_DATA = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-data'
 $pass = 'Bt9' + [Guid]::NewGuid().ToString('N')
 [void](New-LocalUser bt-saved -Password (ConvertTo-SecureString $pass -AsPlainText -Force))
 Add-LocalGroupMember -SID 'S-1-5-32-545' -Member bt-saved -ErrorAction SilentlyContinue
-Add-Type -Namespace Native -Name Vault -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-public struct Cred { public uint Flags, Type; public string Target, Comment; public long Written; public uint Size; public IntPtr Blob; public uint Persist, Count; public IntPtr Attributes; public string Alias, User; }
-[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredWriteW(ref Cred c, uint flags);
-public static bool Put(string target, string secret) {
-    byte[] b = System.Text.Encoding.UTF8.GetBytes(secret);
-    IntPtr p = Marshal.AllocHGlobal(b.Length);
-    Marshal.Copy(b, 0, p, b.Length);
-    Cred c = new Cred { Type = 1, Target = target, User = "BloodyTerm", Size = (uint)b.Length, Blob = p, Persist = 2 };
-    bool ok = CredWriteW(ref c, 0);
-    Marshal.FreeHGlobal(p);
-    return ok;
-}
-'@
+. "$PSScriptRoot\test-vault.ps1"
 if (-not [Native.Vault]::Put('BloodyTerm:bt-saved@127.0.0.1:22022', $pass)) { throw 'Could not save the password of the trial' }
 if (-not [Native.Vault]::Put('BloodyTerm:bt-saved@localhost:22022', 'wrong')) { throw 'Could not save the password of the trial' }
+# An FTP server that only accepts encrypted connections, with a certificate that nobody signs.
+$ftp = Join-Path ([IO.Path]::GetTempPath()) 'bt-ftp'
+[void](New-Item -ItemType Directory -Force $ftp)
+if (-not [Native.Vault]::Put('BloodyTerm:ftps://bt@127.0.0.1:2122', $pass)) { throw 'Could not save the password of the trial' }
+python -m pip install --quiet pyftpdlib==2.2.0 pyOpenSSL
+if ($LASTEXITCODE) { throw 'Could not install the FTP server' }
+$pem = Join-Path ([IO.Path]::GetTempPath()) 'bt-ftp.pem'
+& "$env:ProgramFiles\Git\usr\bin\openssl.exe" req -x509 -newkey rsa:2048 -nodes -keyout "$pem.key" -out "$pem.crt" -days 2 -subj '/CN=bt-trial' 2>$null
+Get-Content "$pem.key", "$pem.crt" | Set-Content $pem
+$ftpd = Start-Process python "`"$PSScriptRoot\ftp-test-server.py`"", '2122', 'bt', $pass, "`"$ftp`"", "`"$pem`"" -PassThru -WindowStyle Hidden -RedirectStandardError "$pem.log"
 [void](New-Item -ItemType Directory -Force $env:BLOODYTERM_DATA)
 $hosts = @(
     @{ id = 1; name = 'zz-good'; host = '127.0.0.1'; user = 'bt-saved'; port = 22022; secret = $true },
-    @{ id = 2; name = 'zz-wrong'; host = 'localhost'; user = 'bt-saved'; port = 22022; secret = $true })
+    @{ id = 2; name = 'zz-wrong'; host = 'localhost'; user = 'bt-saved'; port = 22022; secret = $true },
+    @{ id = 3; name = 'zz-ftps'; host = '127.0.0.1'; user = 'bt'; port = 2122; secret = $true; kind = 'ftp'; tls = 'explicit' })
 [IO.File]::WriteAllText("$env:BLOODYTERM_DATA\hosts.json", (@{ version = 1; hosts = $hosts } | ConvertTo-Json -Depth 5))
 # First without windows: ssh asks the program, which answers once and cuts the connection the second time.
 function Invoke-Saved([string]$name, [bool]$turn) {
@@ -314,6 +312,62 @@ if (-not (Test-Same $HOME)) { Get-Shot 'drag-failed'; throw 'What left the windo
 if (-not (Test-Same $far)) { throw 'Dragging out changed the files of the server' }
 $left = Get-ChildItem "$env:TEMP\BloodyTerm-drag-*" -Force
 if ($left) { throw "The temporary folder was not deleted: $left" }
+# Presses something of BloodyTerm by its name.
+function Invoke-Named([string]$name) {
+    $p.Refresh()
+    $w = $ae::FromHandle($p.MainWindowHandle)
+    foreach ($i in 1..15) {
+        $e = $w.FindFirst('Descendants', (& $by $ae::NameProperty $name))
+        if ($e) { break }
+        Start-Sleep 1
+    }
+    if (-not $e) {
+        Get-Shot 'named-failed'
+        "On screen: $(($w.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' | ')"
+        throw "BloodyTerm does not show $name"
+    }
+    $r = $e.Current.BoundingRectangle
+    Invoke-Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2))
+}
+# Renaming, on this computer's side and on the server's. Both show the same folder, with pane.txt in the second row.
+Invoke-Click 160 140
+Invoke-Named 'Select none'
+foreach ($side in @(31, $here), @(537, $far)) {
+    Invoke-Click $side[0] 168
+    Get-Shot "rename-$($side[0])"
+    Invoke-Named 'Rename'
+    $shell.SendKeys('{BACKSPACE 8}')
+    $shell.SendKeys('renamed.txt~')
+    foreach ($i in 1..10) { if (Test-Path "$($side[1])\renamed.txt") { break }; Start-Sleep 1 }
+    if (-not (Test-Path "$($side[1])\renamed.txt") -or (Test-Path "$($side[1])\pane.txt")) { Get-Shot 'rename-failed'; throw "Renaming did not work in $($side[1])" }
+    Rename-Item "$($side[1])\renamed.txt" 'pane.txt'
+    "Renamed in $($side[1])"
+}
+Invoke-Click 32 106
+$shell.SendKeys('{ESC}')
+Start-Sleep 1
+# FTP with encryption: accept the certificate, and copy a folder there and back.
+Set-Front
+Send-Chord '^+n'
+Start-Sleep 2
+$shell.SendKeys('zz-ftps')
+Start-Sleep 1
+$shell.SendKeys('~')
+Start-Sleep 6
+Set-Front
+Get-Shot 'ftps-certificate'
+Invoke-Named 'Accept it'
+Start-Sleep 5
+Get-Shot 'ftps-open'
+Move-Drag 160 140 760 420 'ftps-up'
+if (-not (Test-Same "$ftp\.aaa")) { Get-Shot 'ftps-failed'; Get-Content "$pem.log" -Tail 60; throw 'The folder is not the same on the FTP server' }
+'Uploaded over FTPS'
+$was = "$here-was"
+Rename-Item $here $was
+Invoke-Named 'Refresh'
+Move-Drag 760 140 160 420 'ftps-down'
+if (-not (Test-Same $here $was)) { Get-Shot 'ftps-failed'; Get-Content "$pem.log" -Tail 60; throw 'The folder that came back from the FTP server is not the same' }
+'Downloaded over FTPS'
 # The arrow that goes up one folder on this computer's side.
 [void][Native.Mouse]::SetCursorPos(32, 106)
 Start-Sleep -Milliseconds 300
@@ -362,6 +416,9 @@ Get-Shot 'fonts'
 Stop-Process -Id $p.Id
 if ($no) { Remove-Item $no }
 Stop-Service sshd
+Stop-Process -Id $ftpd.Id
+cmdkey '/delete:BloodyTerm:ftps://bt@127.0.0.1:2122'
+Remove-Item $pem, "$pem.key", "$pem.crt"
 Remove-LocalUser bt-saved
 foreach ($name in '127.0.0.1', 'localhost') { cmdkey "/delete:BloodyTerm:bt-saved@${name}:22022" }
 Start-Sleep 2

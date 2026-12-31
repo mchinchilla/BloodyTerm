@@ -51,6 +51,8 @@ jobs:
           $now = $was.Replace('__asm__ volatile("nop");', "`n#if defined(__aarch64__)`n  __builtin_arm_nop();`n#else`n  __asm__ volatile(`"nop`");`n#endif`n")
           if ($now -eq $was) { throw "intrin.h changed: look at __nop again" }
           [IO.File]::WriteAllText($h, $now)
+      - name: Build curl
+        run: ./scripts/curl.ps1 -Arch ${{ matrix.arch }}
       - name: Build
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
@@ -59,6 +61,20 @@ jobs:
       - name: Test
         if: matrix.arch == 'x64'
         run: blood test; if ($LASTEXITCODE) { exit 1 }
+      - name: Test copying over FTP
+        if: matrix.arch == 'x64'
+        run: |
+          pip install --quiet pyftpdlib==2.2.0; if ($LASTEXITCODE) { exit 1 }
+          . ./scripts/test-vault.ps1
+          if (-not [Native.Vault]::Put('BloodyTerm:bt-ftp-test', 'secret')) { throw 'Could not save the password' }
+          $server = Start-Process python 'scripts/ftp-test-server.py', '2121', 'bt', 'secret', 'drives' -PassThru -NoNewWindow
+          Start-Sleep 3
+          $env:BLOODYTERM_FTP = 'bt-ftp-test'
+          $env:BLOODYTERM_TEST_FTP = "$((Resolve-Path build/bloodyterm-x64.exe).Path) 127.0.0.1 2121 bt"
+          $env:BLOOD_NO_VERDICT_CACHE = '1'
+          blood test -k 'en Windows'; $bad = $LASTEXITCODE
+          Stop-Process -Id $server.Id
+          if ($bad) { exit 1 }
       - name: Make the installer
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }

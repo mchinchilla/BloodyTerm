@@ -56,9 +56,7 @@ pub fn Host.ftp_tls(h: Host) -> str { if h.tls.is_empty() { "explicit" } else { 
 pub fn Host.ftp_port(h: Host) -> u64 { if h.port != 0 { h.port } else if h.tls == "implicit" { 990 } else { 21 } }
 
 /// Si se pueden ver sus archivos.
-pub fn Host.has_files(h: Host) -> bool { h.ssh() || h.ftp() && has_ftp() }
-
-pub fn has_ftp() -> bool { !std.os.windows() }
+pub fn Host.has_files(h: Host) -> bool { h.ssh() || h.ftp() }
 
 pub fn Host.ssh(h: Host) -> bool { h.kind == "ssh" }
 

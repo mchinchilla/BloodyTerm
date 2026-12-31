@@ -1,5 +1,6 @@
 /// Lo mismo que `sftp_tests` y `resume_tests`, en Windows: acá un archivo abierto no se puede pisar ni borrar, y las rutas
 /// van con barra invertida. El servidor es el `sftp-server` de OpenSSH que trae Git, que nombra los discos como `/c/`.
+/// Con `BLOODYTERM_TEST_FTP`, como en `sftp_tests`, pasan por `scripts/ftp-test-server.py`, que los nombra igual.
 namespace bloodyterm
 
 priv const GIT: str = "C:\\Program Files\\Git\\usr"
@@ -11,6 +12,13 @@ priv fn sides(dir: str) -> (str, str) {
 }
 
 priv fn git_server() -> Sftp needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { Fault } {
+    let ftp: Vec<str> = []
+    for w in (std.sys.Env.var("BLOODYTERM_TEST_FTP") ?? "").split(" ") { if !w.is_empty() { ftp.push(w.clone()) } }
+    if ftp.len() == 4 {
+        let s = Sftp.start(ftp[0], ["--ftp", "none", ftp[1].clone(), ftp[2].clone(), ftp[3].clone(), ""])?
+        let r: Result<(), Fault> = try s.hello()
+        return match move r { .Ok(_) => s, .Err(f) => { Sftp.abort(move s); fail f } }
+    }
     let env = with_env([("PATH", "$GIT\\bin;${std.sys.Env.var("PATH") ?? ""}")])
     let s = Sftp.start("$GIT\\lib\\ssh\\sftp-server.exe", [], env.view_of())?
     let r: Result<(), Fault> = try s.hello()

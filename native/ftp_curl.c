@@ -7,18 +7,22 @@
 #include <time.h>
 
 #ifdef _WIN32
-int32_t bt_ftp_set(int32_t k, const uint8_t *p, size_t n) { (void)k; (void)p; (void)n; return -1; }
-int32_t bt_ftp_begin(int32_t op, const uint8_t *u, size_t un, const uint8_t *q, size_t qn, uint64_t a, uint64_t b) { (void)op; (void)u; (void)un; (void)q; (void)qn; (void)a; (void)b; return -1; }
-int64_t bt_ftp_take(uint8_t *p, size_t n) { (void)p; (void)n; return -1; }
-int32_t bt_ftp_feed(const uint8_t *p, size_t n) { (void)p; (void)n; return -1; }
-int32_t bt_ftp_finish(void) { return -1; }
-void bt_ftp_abort(void) {}
-size_t bt_ftp_text(int32_t w, uint8_t *p, size_t n) { (void)w; (void)p; (void)n; return 0; }
-#else
+/* La deja `scripts/curl.ps1`, con el cifrado de Windows. */
+#define CURL_STATICLIB
+#include <fcntl.h>
+#include <io.h>
+#pragma comment(lib, "libcurl")
+#pragma comment(lib, "ws2_32")
+#pragma comment(lib, "crypt32")
+#pragma comment(lib, "secur32")
+#pragma comment(lib, "bcrypt")
+#pragma comment(lib, "advapi32")
+#pragma comment(lib, "iphlpapi")
+#endif
 #include <curl/curl.h>
 
 #define HOLD (1u << 20)
-#define TEXT 65536
+#define TALK 65536
 
 static CURL *easy;
 static CURLM *multi;
@@ -28,14 +32,14 @@ static uint8_t *held; static size_t held_n, held_at;
 static const uint8_t *src; static size_t src_n;
 static int fresh = 1; /* La conexión es nueva: hay que decirle de nuevo cómo queremos hablar. */
 static time_t last; /* Cuándo terminó lo anterior. */
-static int active, done, result, eof, in_paused, out_paused;
-static char said[TEXT]; static size_t said_n;
+static int active, done, result, ended, in_paused, out_paused;
+static char said[TALK]; static size_t said_n;
 static char print_[128], entry[4096];
 
-static char *dup(const uint8_t *p, size_t n) { char *s = malloc(n + 1); if (!s) abort(); memcpy(s, p, n); s[n] = 0; return s; }
+static char *copy_of(const uint8_t *p, size_t n) { char *s = malloc(n + 1); if (!s) abort(); memcpy(s, p, n); s[n] = 0; return s; }
 
 static void note(char mark, const char *p, size_t n) {
-    if (said_n + n + 3 > TEXT) return;
+    if (said_n + n + 3 > TALK) return;
     said[said_n++] = mark;
     memcpy(said + said_n, p, n); said_n += n;
     if (!n || p[n - 1] != '\n') said[said_n++] = '\n';
@@ -69,7 +73,7 @@ static size_t on_write(char *p, size_t s, size_t n, void *u) {
 
 static size_t on_read(char *p, size_t s, size_t n, void *u) {
     (void)u; n *= s;
-    if (!src_n) { if (eof) return 0; in_paused = 1; return CURL_READFUNC_PAUSE; }
+    if (!src_n) { if (ended) return 0; in_paused = 1; return CURL_READFUNC_PAUSE; }
     if (n > src_n) n = src_n;
     memcpy(p, src, n); src += n; src_n -= n;
     return n;
@@ -88,7 +92,11 @@ static void step(int wait) {
 
 int32_t bt_ftp_set(int32_t k, const uint8_t *p, size_t n) {
     if (k < 1 || k > 4 || memchr(p, 0, n)) return -1;
-    free(opt[k]); opt[k] = n ? dup(p, n) : NULL;
+#ifdef _WIN32
+    /* Con la ventana se habla en bytes: Windows cambiaría los saltos de renglón. */
+    for (int i = 0; i < 3; i++) _setmode(i, _O_BINARY);
+#endif
+    free(opt[k]); opt[k] = n ? copy_of(p, n) : NULL;
     return 0;
 }
 
@@ -111,8 +119,8 @@ int32_t bt_ftp_begin(int32_t op, const uint8_t *u, size_t un, const uint8_t *q, 
     bt_ftp_abort();
     curl_easy_reset(easy);
     curl_slist_free_all(quote); quote = NULL;
-    done = eof = in_paused = out_paused = 0; result = 0; said_n = 0; print_[0] = 0;
-    char *url = dup(u, un), *cmd = dup(q, qn);
+    done = ended = in_paused = out_paused = 0; result = 0; said_n = 0; print_[0] = 0;
+    char *url = copy_of(u, un), *cmd = copy_of(q, qn);
     curl_easy_setopt(easy, CURLOPT_URL, url);
     curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "ftp,ftps");
     curl_easy_setopt(easy, CURLOPT_PROXY, "");
@@ -195,7 +203,7 @@ int32_t bt_ftp_feed(const uint8_t *p, size_t n) {
 /* Termina y devuelve el código de curl. */
 int32_t bt_ftp_finish(void) {
     if (!active) return result;
-    eof = 1;
+    ended = 1;
     while (!done) {
         if (in_paused) { in_paused = 0; curl_easy_pause(easy, CURLPAUSE_CONT); }
         if (out_paused) { out_paused = 0; held_n = held_at = 0; curl_easy_pause(easy, CURLPAUSE_CONT); }
@@ -221,4 +229,3 @@ size_t bt_ftp_text(int32_t w, uint8_t *p, size_t n) {
     memcpy(p, s, k);
     return k;
 }
-#endif
