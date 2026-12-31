@@ -70,7 +70,7 @@ pub fn pick_font(mut a: App, mut r: Rig, o: Opt) needs { Sys } {
 pub fn apply_prefs(mut a: App, mut r: Rig) needs { Sys } {
     a.prefs.tidy()
     let was = r.applied.clone()
-    let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
+    let p = a.prefs.preset()
     a.look = look_for(p, a.prefs.roundness, a.prefs.ui_font_size)
     let _ = r.sh.set_theme(if luma(p.bg) > 0.5 { .Light } else { .Dark })
     if a.prefs.zoom != was.zoom && r.sh.set_ui_scale(a.prefs.zoom * 10) {
@@ -90,7 +90,7 @@ pub fn apply_prefs(mut a: App, mut r: Rig) needs { Sys } {
 
 /// Letra, colores y cursor de un panel. La forma del cursor solo se manda al abrir y cuando cambia: un programa puede tener la suya.
 pub fn style_pane(mut a: App, i: u64, cursor: bool) {
-    let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
+    let p = a.prefs.preset()
     let kind: ui.terminal.ThemeKind = if luma(p.bg) > 0.5 { .Light } else { .Dark }
     a.panes[i].state.set_custom_theme(terminal_theme(p), kind)
     a.panes[i].state.set_metrics(a.metrics, a.font)
@@ -132,6 +132,8 @@ pub fn edit_field(mut a: App, f: Field) {
     a.field = .Some(f)
     a.query = match f {
         .Color(i) => if i < a.prefs.colors.len() { a.prefs.colors[i].clone() } else { "" },
+        // Lo de ahora se ve de fondo, y vacío no cambia nada.
+        .ThemeName => "",
         .Choice(o) => a.prefs.choice(o),
     }
     a.dirty = true
@@ -148,6 +150,7 @@ pub fn commit_field(mut a: App, mut r: Rig) needs { Sys } {
                 a.prefs.set_color(i, hex(c))
             }
         }
+        .ThemeName => if !text.is_empty() && !a.prefs.rename_theme(text) { toast(mut a, a.t("There is already a theme with that name")); return },
         .Choice(.LogFolder) => {
             if !text.is_empty() && !usable_dir(text) { toast(mut a, a.t("That folder does not exist")); return }
             a.prefs.choose(.LogFolder, text)

@@ -1,7 +1,7 @@
 /// Francés. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const FRENCH: [(str, str); 572] = [
+pub const FRENCH: [(str, str); 578] = [
     ("Accent", "Accent"),
     ("All", "Tous"),
     ("Animations", "Animations"),
@@ -118,7 +118,7 @@ pub const FRENCH: [(str, str); 572] = [
     ("Green", "Vert"),
     ("Interface font", "Police de l’interface"),
     ("Interface size", "Taille de l’interface"),
-    ("Joins signs like != and => in Maple Mono. Other fonts keep their own.", "Relie des signes comme != et => dans Maple Mono. Les autres polices gardent les leurs."),
+    ("Joins signs like != and => in the font BloodyTerm brings. Other fonts keep their own.", "Relie des signes comme != et => dans la police fournie avec BloodyTerm. Les autres gardent les leurs."),
     ("Language", "Langue"),
     ("Ligatures", "Ligatures"),
     ("Line height", "Hauteur de ligne"),
@@ -574,4 +574,10 @@ pub const FRENCH: [(str, str); 572] = [
     ("The server rejected the user or password", "Le serveur a refusé l’utilisateur ou le mot de passe"),
     ("The server refused", "Le serveur a refusé"),
     ("The server does not say what kind of file it is", "Le serveur n’indique pas le type de ce fichier"),
+    ("New theme", "Nouveau thème"),
+    ("Delete theme", "Supprimer le thème"),
+    ("Theme name", "Nom du thème"),
+    ("My theme", "Mon thème"),
+    ("There is already a theme with that name", "Un thème porte déjà ce nom"),
+    ("Click a color to type another one. The changes stay in this theme.", "Cliquez sur une couleur pour en écrire une autre. Les changements restent dans ce thème."),
 ]

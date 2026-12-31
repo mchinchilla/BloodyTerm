@@ -1,7 +1,7 @@
 /// Español. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const SPANISH: [(str, str); 572] = [
+pub const SPANISH: [(str, str); 578] = [
     ("Accent", "Acento"),
     ("All", "Todas"),
     ("Animations", "Animaciones"),
@@ -118,7 +118,7 @@ pub const SPANISH: [(str, str); 572] = [
     ("Green", "Verde"),
     ("Interface font", "Letra de la interfaz"),
     ("Interface size", "Tamaño de la interfaz"),
-    ("Joins signs like != and => in Maple Mono. Other fonts keep their own.", "Une signos como != y => en Maple Mono. Las demás letras usan las suyas."),
+    ("Joins signs like != and => in the font BloodyTerm brings. Other fonts keep their own.", "Une signos como != y => en la letra que trae BloodyTerm. Las demás usan las suyas."),
     ("Language", "Idioma"),
     ("Ligatures", "Ligaduras"),
     ("Line height", "Alto de línea"),
@@ -574,4 +574,10 @@ pub const SPANISH: [(str, str); 572] = [
     ("The server rejected the user or password", "El servidor rechazó el usuario o la contraseña"),
     ("The server refused", "El servidor no lo permitió"),
     ("The server does not say what kind of file it is", "El servidor no dice qué tipo de archivo es"),
+    ("New theme", "Tema nuevo"),
+    ("Delete theme", "Borrar tema"),
+    ("Theme name", "Nombre del tema"),
+    ("My theme", "Mi tema"),
+    ("There is already a theme with that name", "Ya hay un tema con ese nombre"),
+    ("Click a color to type another one. The changes stay in this theme.", "Hacé clic en un color para escribir otro. Los cambios quedan en este tema."),
 ]

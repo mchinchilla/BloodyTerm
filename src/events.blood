@@ -687,12 +687,15 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
                 if n < list.len() { a.field = .None; a.prefs.choose(o, list[n].0); save_prefs(mut a, mut r) }
             }
             .Theme(n) => {
+                a.field = .None
                 // Un tema nuevo arranca con sus colores, sin los cambios hechos sobre el anterior.
-                let list = presets()
+                let list = a.prefs.all_themes()
                 if n < list.len() { a.prefs.theme = list[n].name.clone(); a.prefs.colors = []; save_prefs(mut a, mut r) }
             }
             .PickFont(o) => ask_font(mut a, mut r, o),
             .Edit(f) => if a.field != .Some(f) { edit_field(mut a, f) },
+            .NewTheme => { a.prefs.add_theme(a.t("My theme")); save_prefs(mut a, mut r); show_section(mut a, .Colors); edit_field(mut a, .ThemeName) }
+            .DropTheme => { a.field = .None; a.prefs.drop_theme(); save_prefs(mut a, mut r) }
             .ClearColors => { a.field = .None; a.prefs.colors = []; save_prefs(mut a, mut r) }
             .Capture(n) => { a.field = .None; a.capture = if a.capture == .Some(n) { .None } else { .Some(n) }; a.dirty = true }
             .ResetKeys => { a.capture = .None; a.prefs.shortcuts = []; save_prefs(mut a, mut r) }

@@ -5,8 +5,14 @@ namespace bloodyterm
 @derive(std.Json, Eq, Show)
 pub struct Bind { pub action: str, pub keys: str }
 
-pub const FONT_BUNDLED: str = "Maple Mono"
+pub const FONT_BUNDLED: str = "JetBrainsMono Nerd Font"
+/// La que traía hasta la 0.1.2.
+priv const FONT_BEFORE: str = "Maple Mono"
 pub const UI_BUNDLED: str = "Vein Sans"
+
+/// Un tema propio, con sus colores en el orden de `SLOTS`.
+@derive(std.Json, Eq, Show)
+pub struct OwnTheme { pub name: str, pub colors: Vec<str> = [] }
 
 @derive(std.Json, Eq, Show)
 pub struct Prefs {
@@ -15,13 +21,14 @@ pub struct Prefs {
     pub theme: str = "Vein",
     /// Colores cambiados a mano, en el orden de `SLOTS`. Vacío usa el del tema.
     pub colors: Vec<str> = [],
+    pub themes: Vec<OwnTheme> = [],
     pub roundness: u64 = 100,
     pub zoom: u64 = 100,
     pub ui_font: str = "Vein Sans",
     pub ui_font_size: u64 = 13,
     pub sidebar_width: u64 = 288,
     pub motion: bool = true,
-    pub font: str = "Maple Mono",
+    pub font: str = "JetBrainsMono Nerd Font",
     pub font_size: u64 = 14,
     pub line_height: u64 = 107,
     pub ligatures: bool = true,
@@ -134,8 +141,71 @@ pub fn Prefs.choose(mut p: Prefs, o: Opt, v: str) {
     }
 }
 
-/// Guarda un color a mano; vacío vuelve al del tema.
+/// Cuál de los temas propios se está usando.
+pub fn Prefs.own_theme(p: Prefs) -> Option<u64> {
+    for i in 0..p.themes.len() { if p.themes[i].name == p.theme { return .Some(i) } }
+    .None
+}
+
+/// Los que trae BloodyTerm y después los propios.
+pub fn Prefs.all_themes(p: Prefs) -> Vec<Preset> {
+    let out = presets()
+    for t in p.themes { out.push(preset_from(t.name, t.colors.view_of())) }
+    out
+}
+
+/// El tema en uso, con los colores cambiados a mano.
+pub fn Prefs.preset(p: Prefs) -> Preset {
+    if p.own_theme() is .Some(i) { return preset_from(p.theme, p.themes[i].colors.view_of()) }
+    preset_for(p.theme, p.colors.view_of())
+}
+
+/// Un nombre que no usa ningún tema: `want`, o `want 2`, `want 3`...
+pub fn Prefs.free_name(p: Prefs, want: str) -> str {
+    let list = p.all_themes()
+    let name: str = want.clone()
+    let n: u64 = 2
+    while list.view_of().any({ x => fold(x.name) == fold(name) }) { name = "$want $n"; n += 1 }
+    name
+}
+
+/// Copia lo que se ve ahora a un tema propio y pasa a usarlo.
+pub fn Prefs.add_theme(mut p: Prefs, want: str) {
+    let now = p.preset()
+    let colors: Vec<str> = []
+    for i in 0..SLOTS { colors.push(hex(now.slot(i))) }
+    let name = p.free_name(want)
+    p.themes.push(OwnTheme { name: name.clone(), colors: move colors })
+    p.theme = move name
+    p.colors = []
+}
+
+/// Le cambia el nombre al que se usa. Falso si está vacío o ya es de otro.
+pub fn Prefs.rename_theme(mut p: Prefs, want: str) -> bool {
+    let .Some(at) = p.own_theme() else { return false }
+    let name: str = want.trim().clone()
+    if name.is_empty() { return false }
+    let list = p.all_themes()
+    for x in list { if x.name != p.theme && fold(x.name) == fold(name) { return false } }
+    p.themes[at].name = name.clone()
+    p.theme = move name
+    true
+}
+
+/// Borra el que se usa y vuelve al primero.
+pub fn Prefs.drop_theme(mut p: Prefs) {
+    let .Some(at) = p.own_theme() else { return }
+    let _ = try p.themes.remove(at)
+    p.theme = presets()[0].name.clone()
+    p.colors = []
+}
+
+/// Guarda un color a mano. En un tema propio queda en el tema; en los demás, vacío vuelve al del tema.
 pub fn Prefs.set_color(mut p: Prefs, slot: u64, text: str) {
+    if p.own_theme() is .Some(at) {
+        if !text.is_empty() && slot < p.themes[at].colors.len() { p.themes[at].colors[slot] = text.clone() }
+        return
+    }
     while p.colors.len() <= slot { p.colors.push("") }
     p.colors[slot] = text.clone()
     while p.colors.len() > 0 && p.colors[p.colors.len() - 1].is_empty() { let _ = try p.colors.pop() }
@@ -154,8 +224,18 @@ pub fn Prefs.tidy(mut p: Prefs) {
         if o.range() is .Some((lo, hi, _)) { p.set_number(o, std.num.max(lo, std.num.min(hi, p.number(o)))) }
     }
     p.language = known_lang(p.language)
+    // Un tema propio escrito a mano puede venir a medias, repetido o con el nombre de uno de los que ya vienen.
+    let own = std.mem.take(mut p.themes)
+    for t in own {
+        let name: str = t.name.trim().clone()
+        if name.is_empty() || p.all_themes().view_of().any({ x => fold(x.name) == fold(name) }) { continue }
+        let full = preset_from(name, t.colors.view_of())
+        let colors: Vec<str> = []
+        for i in 0..SLOTS { colors.push(hex(full.slot(i))) }
+        p.themes.push(OwnTheme { name, colors: move colors })
+    }
     if p.cursor != "bar" && p.cursor != "underline" { p.cursor = "block" }
-    if p.font.trim().is_empty() { p.font = FONT_BUNDLED }
+    if p.font.trim().is_empty() || p.font == FONT_BEFORE { p.font = FONT_BUNDLED }
     if p.ui_font.trim().is_empty() { p.ui_font = UI_BUNDLED }
 }
 

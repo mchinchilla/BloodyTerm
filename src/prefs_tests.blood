@@ -36,3 +36,52 @@ test "colores y atajos a mano" {
     p.set_keys("find", "")
     assert p.shortcuts.len() == 1 && p.shortcuts[0].keys.is_empty()
 }
+
+test "la letra que venía antes pasa a la de ahora" {
+    let p = std.json.decode<Prefs>("{\"font\":\"Maple Mono\",\"font_size\":17}")?
+    p.tidy()
+    assert p.font == FONT_BUNDLED && p.font_size == 17
+    p.font = "Menlo"
+    p.tidy()
+    assert p.font == "Menlo"
+    assert Prefs {}.font == FONT_BUNDLED && Prefs {}.font_size == 14
+}
+
+test "un tema propio copia lo que se ve y guarda sus cambios" {
+    let p = Prefs { theme: "Nord" }
+    p.set_color(0, "#101010")
+    p.add_theme("Mío")
+    assert p.theme == "Mío" && p.colors.is_empty() && p.themes.len() == 1
+    assert p.preset().bg == 0x101010 && p.preset().fg == 0xD8DEE9
+    p.set_color(1, "#ABCDEF")
+    p.set_color(1, "")
+    p.theme = "Dracula"
+    assert p.preset().bg == 0x282A36
+    p.theme = "Mío"
+    assert p.preset().fg == 0xABCDEF
+    p.add_theme("Mío")
+    assert p.theme == "Mío 2" && p.all_themes().len() == presets().len() + 2
+    assert !p.rename_theme(" ") && !p.rename_theme("nord") && !p.rename_theme("mío")
+    assert p.rename_theme("Mío 2") && p.rename_theme(" Otro ") && p.theme == "Otro"
+    let saved = std.json.decode<Prefs>(std.json.encode_pretty(p))?
+    saved.tidy()
+    assert saved == p
+    p.drop_theme()
+    assert p.theme == "Vein" && p.themes.len() == 1
+}
+
+test "los temas propios escritos a mano se corrigen" {
+    let p = std.json.decode<Prefs>("{\"theme\":\"A\",\"themes\":[{\"name\":\"A\",\"colors\":[\"#fff\",\"nada\"]},{\"name\":\"a\"},{\"name\":\"Nord\"},{\"name\":\" \"}]}")?
+    p.tidy()
+    assert p.themes.len() == 1 && p.themes[0].colors.len() == SLOTS
+    assert p.preset().light && p.preset().bg == 0xFFFFFF && p.preset().accent == presets()[0].accent
+}
+
+test "cada campo de la configuración se distingue de los demás" {
+    let none: Option<Field> = .None
+    for f in [Field.Color(0), .Color(5), .ThemeName, .Choice(.StartFolder)] {
+        assert none != .Some(f)
+        for g in [Field.Color(0), .Color(5), .ThemeName, .Choice(.StartFolder)] { assert (Option<Field>.Some(f) == .Some(g)) == (f == g) }
+    }
+    assert Field.Color(0) != Field.Color(5) && Field.Color(0) != .ThemeName
+}

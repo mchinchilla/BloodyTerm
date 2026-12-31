@@ -158,7 +158,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let saved = load(std.path.join(data, "sesion.json"))
     let (w, h): (f32, f32) = if saved is .Some(s) { (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0)) } else { (1180.0, 740.0) }
     let (prefs, prefs_ok) = load_prefs(prefs_path(data))
-    let look = look_for(preset_for(prefs.theme, prefs.colors.view_of()), prefs.roundness, prefs.ui_font_size)
+    let look = look_for(prefs.preset(), prefs.roundness, prefs.ui_font_size)
 
     // Va antes de la ventana: mientras tanto otro hilo prepara la placa de video.
     let shells = detect_shells()

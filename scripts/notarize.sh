@@ -52,7 +52,7 @@ image() {
     xcrun stapler staple -q "$dir/BloodyTerm.app"
     ln -s /Applications "$dir/Applications"
     dmg=$out/BloodyTerm-$version-macos-$kind.dmg
-    hdiutil create -quiet -ov -volname BloodyTerm -srcfolder "$dir" -fs HFS+ -format UDZO "$tmp/$kind.dmg"
+    hdiutil create -quiet -ov -volname BloodyTerm -srcfolder "$dir" -fs HFS+ -format ULMO "$tmp/$kind.dmg"
     codesign --sign "$sign" --timestamp "$tmp/$kind.dmg"
     notarize "$tmp/$kind.dmg"
     xcrun stapler staple -q "$tmp/$kind.dmg"

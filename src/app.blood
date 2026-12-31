@@ -178,6 +178,9 @@ pub enum Msg {
     Theme(u64),
     Edit(Field),
     ClearColors,
+    /// Copia los colores de ahora a un tema propio.
+    NewTheme,
+    DropTheme,
     Capture(u64),
     ResetKeys,
     OpenData,

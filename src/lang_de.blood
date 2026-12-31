@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const GERMAN: [(str, str); 572] = [
+pub const GERMAN: [(str, str); 578] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -118,7 +118,7 @@ pub const GERMAN: [(str, str); 572] = [
     ("Green", "Grün"),
     ("Interface font", "Schrift der Oberfläche"),
     ("Interface size", "Größe der Oberfläche"),
-    ("Joins signs like != and => in Maple Mono. Other fonts keep their own.", "Verbindet Zeichen wie != und => in Maple Mono. Andere Schriften nutzen eigene."),
+    ("Joins signs like != and => in the font BloodyTerm brings. Other fonts keep their own.", "Verbindet Zeichen wie != und => in der mitgelieferten Schrift. Andere nutzen eigene."),
     ("Language", "Sprache"),
     ("Ligatures", "Ligaturen"),
     ("Line height", "Zeilenhöhe"),
@@ -574,4 +574,10 @@ pub const GERMAN: [(str, str); 572] = [
     ("The server rejected the user or password", "Der Server hat Benutzer oder Passwort abgelehnt"),
     ("The server refused", "Der Server hat abgelehnt"),
     ("The server does not say what kind of file it is", "Der Server nennt die Art der Datei nicht"),
+    ("New theme", "Neues Design"),
+    ("Delete theme", "Design löschen"),
+    ("Theme name", "Name des Designs"),
+    ("My theme", "Mein Design"),
+    ("There is already a theme with that name", "Es gibt schon ein Design mit diesem Namen"),
+    ("Click a color to type another one. The changes stay in this theme.", "Klicke auf eine Farbe, um eine andere einzugeben. Die Änderungen bleiben in diesem Design."),
 ]

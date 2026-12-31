@@ -19,7 +19,7 @@ Parte de [Vein](https://github.com/DevModee/Vein), de DevModee (MIT), de donde s
 
 ## Qué funciona
 
-- **Terminal**: pestañas, paneles divididos, búsqueda, paleta de comandos, 11 temas, cualquier letra instalada y del tamaño que quieras (una Nerd Font para los prompts con íconos), restaurar la sesión. La interfaz viene en inglés; en Configuración se puede elegir español, portugués de Brasil, francés o alemán.
+- **Terminal**: pestañas, paneles divididos, búsqueda, paleta de comandos, 11 temas y los que armes vos, JetBrains Mono con los íconos de Nerd Fonts para los prompts (o cualquier letra instalada, del tamaño que quieras), restaurar la sesión. La interfaz viene en inglés; en Configuración se puede elegir español, portugués de Brasil, francés o alemán.
 - **Sesiones**: guardadas por carpeta en la barra lateral, con equipo, usuario, puerto, clave, equipo de salto y túneles (`L8080:localhost:80`, `R…`, `D1080`). También toma los alias de `~/.ssh/config` y direcciones escritas a mano (`usuario@equipo:puerto`).
 - **SSH**: cada sesión es una pestaña. Si se corta, vuelve a conectar sola, con esperas de 1 a 30 segundos y hasta 30 intentos; Enter prueba ya y Esc lo detiene. No lo hace si saliste vos, si la sesión nunca llegó a abrirse ni si rechazan la contraseña. Si se cortan varios paneles del mismo equipo, entra uno y los demás usan su conexión. Se apaga en Configuración. Dividir un panel remoto abre otro en el mismo equipo.
 - **Telnet y puerto serie**: se eligen al crear la sesión, o se escriben en ⌘N: `telnet equipo 2001`, `/dev/cu.usbserial-10 115200`. En serie se ajustan velocidad, formato (`8N1`) y control de flujo, y un puerto no se abre dos veces. Hay Break en la paleta. Si se corta la red o se desenchufa el cable, vuelve a conectar solo; si cierra el otro lado, espera un Enter. No funcionan en Windows ni transfieren archivos.
@@ -139,4 +139,4 @@ Los instaladores de Windows salen del workflow `windows` de GitHub, como archivo
 
 ## Licencias
 
-[MIT](LICENSE), con el copyright de DevModee por el código de Vein. Las letras [Maple Mono](https://github.com/subframe7536/maple-font) y Vein Sans (basada en Google Sans Flex) son OFL 1.1; sus licencias están en `assets/fonts`. El ícono es propio: está en `brand` y lo dibuja `scripts/icon.sh`.
+[MIT](LICENSE), con el copyright de DevModee por el código de Vein. Las letras [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), con los íconos de [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts), y Vein Sans (basada en Google Sans Flex) son OFL 1.1; sus licencias están en `assets/fonts`. El ícono es propio: está en `brand` y lo dibuja `scripts/icon.sh`.

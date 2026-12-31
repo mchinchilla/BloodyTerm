@@ -7,6 +7,7 @@ app=$2
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^ *version: "\(.*\)"/\1/p' "$root/package.blood" | head -1)
 
+rm -rf "$app/Contents/Resources/fonts" # No fonts from an earlier version.
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts"
 cp "$bin" "$app/Contents/MacOS/bloodyterm"
 chmod 755 "$app/Contents/MacOS/bloodyterm"

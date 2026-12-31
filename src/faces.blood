@@ -1,4 +1,4 @@
-/// Letras: Vein Sans en la interfaz y Maple Mono, con ligaduras, en la terminal.
+/// Letras: Vein Sans en la interfaz y JetBrains Mono con los íconos de Nerd Fonts en la terminal.
 namespace bloodyterm
 
 pub const UI_REGULAR: u8 = ui.FACE_USER
@@ -27,7 +27,7 @@ pub fn font_dir(data: str) -> str needs { std.sys.Fs, std.sys.FsSys, std.sys.Pro
     // En orden: el zip de Windows, la app de macOS, el paquete de Linux, el instalador y el repositorio.
     for (base, rest) in [(own.clone(), "assets/fonts"), (own.clone(), "../Resources/fonts"), (own, "../share/bloodyterm/fonts"), (data.clone(), "fonts"), (here, "assets/fonts")] {
         let dir = full_path(flavor, base, rest)
-        if (try std.sys.Fs.exists(std.path.join_in(flavor, dir, "MapleMono-Medium.ttf"))).ok() ?? false { return dir.clone() }
+        if (try std.sys.Fs.exists(std.path.join_in(flavor, dir, "VeinSans-Regular.ttf"))).ok() ?? false { return dir.clone() }
     }
     ""
 }
@@ -48,15 +48,25 @@ pub fn bind_faces(mut sh: ui.Window, dir: str, p: Prefs) -> Faces needs { ui.Win
         let _ = load_face(mut sh, UI_MEDIUM, dir, "VeinSans-Medium.ttf", sans[0..5], 1)
     }
     if p.font != FONT_BUNDLED && sh.font(MONO, p.font, 0) {
+        set_ligatures(mut sh, true)
         let bold = if sh.font(MONO_BOLD, p.font, 3) { MONO_BOLD } else { MONO }
         return Faces { bold, bold_italic: bold }
     }
-    // Las ligaduras no se pueden apagar en Windows ni en Linux, así que van en otro archivo.
-    let set: str = if p.ligatures { "MapleMono" } else { "MapleMonoNL" }
+    // La cursiva va sin los íconos: con ellos cada archivo pesa diez veces más.
     let f = Faces {}
-    if !load_face(mut sh, MONO, dir, "$set-Medium.ttf", mono[0..6], 0) { f.mono = ui.FACE_MONO }
-    f.bold = if load_face(mut sh, MONO_BOLD, dir, "$set-Bold.ttf", mono[0..6], 3) { MONO_BOLD } else { f.mono }
-    f.italic = if load_face(mut sh, MONO_ITALIC, dir, "$set-MediumItalic.ttf", mono[0..0], 0) { MONO_ITALIC } else { f.mono }
-    f.bold_italic = if load_face(mut sh, MONO_BOLD_ITALIC, dir, "$set-BoldItalic.ttf", mono[0..0], 3) { MONO_BOLD_ITALIC } else { f.bold }
+    if !load_face(mut sh, MONO, dir, "JetBrainsMonoNerdFont-Regular.ttf", mono[0..6], 0) { f.mono = ui.FACE_MONO }
+    f.bold = if load_face(mut sh, MONO_BOLD, dir, "JetBrainsMonoNerdFont-Bold.ttf", mono[0..6], 3) { MONO_BOLD } else { f.mono }
+    f.italic = if load_face(mut sh, MONO_ITALIC, dir, "JetBrainsMono-Italic.ttf", mono[0..0], 0) { MONO_ITALIC } else { f.mono }
+    f.bold_italic = if load_face(mut sh, MONO_BOLD_ITALIC, dir, "JetBrainsMono-BoldItalic.ttf", mono[0..0], 3) { MONO_BOLD_ITALIC } else { f.bold }
+    set_ligatures(mut sh, p.ligatures)
     f
+}
+
+/// Solo macOS deja apagar las ligaduras de una letra.
+pub fn has_ligature_switch() -> bool { std.os.target() is .MacOs }
+
+/// La biblioteca olvida esto al cargar otra letra, así que va siempre después.
+priv fn set_ligatures(mut sh: ui.Window, on: bool) needs { ui.WindowHost } {
+    if !has_ligature_switch() { return }
+    for f in [MONO, MONO_BOLD, MONO_ITALIC, MONO_BOLD_ITALIC] { let _ = sh.font_features(f, if on { "" } else { "-calt,-liga" }) }
 }

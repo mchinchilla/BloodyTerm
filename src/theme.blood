@@ -47,6 +47,14 @@ pub fn Preset.slot(p: Preset, i: u64) -> u32 {
     match i { 0 => p.bg, 1 => p.fg, 2 => p.accent, 3 => p.cursor, 4 => p.selection, _ => p.ansi[std.num.min<u64>(15, i - 5)] }
 }
 
+/// Un tema con los colores de `colors`. Los que falten o no se entiendan son los del primero.
+pub fn preset_from(name: str, colors: [str]) -> Preset {
+    let p = preset_for("", colors)
+    p.name = name.clone()
+    p.light = luma(p.bg) > 0.5
+    p
+}
+
 /// El tema elegido con los cambios hechos a mano. Un nombre desconocido vuelve al primero.
 pub fn preset_for(name: str, custom: [str]) -> Preset {
     let list = presets()

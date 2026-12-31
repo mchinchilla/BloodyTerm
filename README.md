@@ -19,7 +19,7 @@ It started from [Vein](https://github.com/DevModee/Vein), by DevModee (MIT), whi
 
 ## What works
 
-- **Terminal**: tabs, split panes, search, command palette, 11 themes, any installed font at the size you want (a Nerd Font for prompts with icons), session restore. The interface is in English by default; Spanish, Brazilian Portuguese, French and German can be chosen in Settings.
+- **Terminal**: tabs, split panes, search, command palette, 11 themes plus the ones you make yourself, JetBrains Mono with the Nerd Fonts icons for prompts (or any installed font, at the size you want), session restore. The interface is in English by default; Spanish, Brazilian Portuguese, French and German can be chosen in Settings.
 - **Sessions**: saved in folders in the sidebar, with host, user, port, key, jump host and tunnels (`L8080:localhost:80`, `R…`, `D1080`). It also picks up the aliases in `~/.ssh/config` and addresses typed by hand (`user@host:port`).
 - **SSH**: each session is a tab. If it drops, it reconnects by itself, waiting 1 to 30 seconds between attempts, up to 30 attempts; Enter tries now and Esc stops it. It does not reconnect if you logged out, if the session never got to open, or if the password was rejected. If several panes of the same host drop, one logs in and the others use its connection. It can be turned off in Settings. Splitting a remote pane opens another one on the same host.
 - **Telnet and serial port**: chosen when creating the session, or typed in ⌘N: `telnet host 2001`, `/dev/cu.usbserial-10 115200`. For serial you can set speed, format (`8N1`) and flow control, and a port is never opened twice. Break is in the palette. If the network drops or the cable is unplugged, it reconnects by itself; if the other side closes, it waits for Enter. They do not work on Windows and do not transfer files.
@@ -139,4 +139,4 @@ The Windows installers come from the `windows` workflow on GitHub, as artifacts 
 
 ## Licenses
 
-[MIT](LICENSE), with DevModee's copyright for Vein's code. The [Maple Mono](https://github.com/subframe7536/maple-font) and Vein Sans (based on Google Sans Flex) fonts are OFL 1.1; their licenses are in `assets/fonts`. The icon is our own: it is in `brand`, drawn by `scripts/icon.sh`.
+[MIT](LICENSE), with DevModee's copyright for Vein's code. The [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), with the icons from [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts), and Vein Sans (based on Google Sans Flex) fonts are OFL 1.1; their licenses are in `assets/fonts`. The icon is our own: it is in `brand`, drawn by `scripts/icon.sh`.
