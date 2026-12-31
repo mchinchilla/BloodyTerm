@@ -1,0 +1,162 @@
+namespace bloodyterm
+
+priv fn asked_for(text: str) -> str {
+    let hosts: [Host; 4] = [
+        Host { id: 1, name: "Web Uno", folder: "Casa", host: "web1", user: "ana", port: 2200, secret: true },
+        Host { id: 2, name: "db", folder: "Casa", host: "db1" }, Host { id: 3, name: "db", folder: "Trabajo", host: "db2" },
+        Host { id: 4, name: "archivos", host: "f", kind: "ftp" },
+    ]
+    match connect_arg(text, hosts[0..4]) {
+        .Ok(h) => "${h.id} ${h.kind} ${h.address()}${if h.key.is_empty() { "" } else { " ${h.key}" }}",
+        .Err(e) => if e.missing.is_empty() { "no: ${e.say}" } else { "falta: ${e.missing}" },
+    }
+}
+
+test "lo que recibe Connect se entiende como en SecureCRT" {
+    assert asked_for("/S \"Web Uno\"") == "1 ssh ana@web1:2200" && asked_for("/s \"casa\\web uno\"") == "1 ssh ana@web1:2200"
+    assert asked_for("/S Trabajo/db") == "3 ssh db2" && asked_for("/S db").starts_with("no: There are several")
+    assert asked_for("/S nada") == "no: There is no saved session with that name" && asked_for("/S archivos") == "no: That session has no terminal"
+    assert asked_for("/SSH2 /ACCEPTHOSTKEYS /L ana /P 2222 /I \"~/mi clave\" web") == "0 ssh ana@web:2222 ~/mi clave"
+    assert asked_for("web") == "0 ssh web" && asked_for("ana@web:22") == "0 ssh ana@web:22"
+    assert asked_for("/TELNET router 2323") == "0 telnet router:2323" && asked_for("/telnet router") == "0 telnet router"
+    assert asked_for("/SERIAL /dev/cu.usb /BAUD 115200") == "0 serial /dev/cu.usb 115200"
+}
+
+test "un script no puede llevar la contraseña ni colar opciones" {
+    assert asked_for("/SSH2 /L ana /PASSWORD secreta web") == "no: Passwords do not go in the script: save it in the session"
+    assert asked_for("/SSH2 /CIPHER x web") == "falta: Connect /CIPHER"
+    for bad in ["", "\"web", "/SSH2", "/SSH2 /P x web", "/SSH2 /P 0 web", "/SSH2 /P 99999 web", "-oProxyCommand=x", "/SSH2 /L -oProxyCommand=x web", "/SSH2 a b", "/L"] {
+        assert asked_for(bad).starts_with("no: ")
+    }
+}
+
+test "lo que llega de cada pestaña no se mezcla" {
+    let s = Script.start("x", 4, "")
+    s.ears.push(Ear.new(9))
+    s.hear(4, std.bytes.of_str("uno").view_of())
+    s.hear(9, std.bytes.of_str("Password: ").view_of())
+    s.hear(7, std.bytes.of_str("ajeno").view_of())
+    // Al entrar, el script no ve lo que se contestó antes.
+    s.entered(9, "web$$ ")
+    s.hear(9, std.bytes.of_str("dos").view_of())
+    s.reading = 9
+    s.until = .Some(100)
+    s.settle(5)
+    assert s.answers[0].data == hex_of(std.bytes.of_str("web$$ dos").view_of())
+    s.reading = 4
+    s.until = .Some(100)
+    s.settle(5)
+    assert s.answers[1].data == hex_of(std.bytes.of_str("uno").view_of())
+    // Una pestaña cerrada no cierra las demás, y cambiar de panel no cambia el número de la suya.
+    s.ears[1].closed = true
+    s.reading = 9
+    s.until = .Some(100)
+    s.settle(5)
+    assert s.answers[2].why == "closed" && !s.ears[0].closed
+    s.pane = 9
+    assert s.pane_of(0) == 9 && s.pane_of(4) == 4
+}
+
+/// Una ventana de mentira con tres pestañas; la segunda no está conectada y "roto" nunca entra.
+priv fn play_tabs(dir: str, code: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "pestañas.py")
+    std.sys.write_text(path, code)?
+    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let did: Vec<str> = []
+    let (count, polls): (u64, u64) = (3, 0)
+    let since = std.sys.Clock.now()
+    while elapsed(since, std.sys.Clock.now()) < 20_000_000_000 {
+        let .Some(n) = p.next(50_000_000) else { continue }
+        match n {
+            .Ended { ok, .. } => { did.push(if ok { "fin" } else { "mal" }); break }
+            .Ask(q) => {
+                let back = ScriptReply {}
+                match q.op {
+                    "tabs" => back.n = count,
+                    "tab" => { if q.n > count { back.why = "no"; back.text = "no hay" } else { back.n = if q.n < 2 { 0 } else { q.n * 10 } } }
+                    "info" => { back.up = q.pane != 20; back.n = q.pane / 10; back.title = "t${q.pane}" }
+                    "open" => { if q.text.contains("/PASSWORD") { back.why = "no"; back.text = "guardala" } else { count += 1; back.n = if q.text == "roto" { 99 } else { count * 10 }; did.push("abre ${q.text}") } }
+                    "ready" => { polls += 1; if q.pane == 99 { back.gone = true; back.text = "sin ruta" } else { back.up = polls % 3 == 0 } }
+                    "read" => { back.data = hex_of(std.bytes.of_str("eco ${q.pane}$$ ").view_of()) }
+                    "ask" => { back.data = "ls" }
+                    "say" => { back.n = 6; did.push("dice ${q.text.lines()[0]}") }
+                    "fail" => did.push("falla ${q.line} ${q.kind_of} ${q.text}"),
+                    _ => did.push("${q.op} ${q.pane} ${q.data}${q.text}".trim().clone()),
+                }
+                p.reply(std.json.encode(back))
+            }
+        }
+    }
+    ScriptProc.abort(move p)
+    did
+}
+
+@target(os: "macos")
+test "un script abre, usa y cierra pestañas" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let got = play_tabs(d, r##"t = crt.Session.ConnectInTab("/S web")
+assert t.Session.Connected and t.Index == 4 and t.Caption == "t40"
+t.Screen.Send("a")
+assert t.Screen.ReadString("$") == "eco 40" and crt.Screen.ReadString("$") == "eco 0"
+assert crt.GetTab(4) is t and crt.GetTab(1) is crt.GetScriptTab() and crt.GetActiveTab() is crt.GetScriptTab()
+t.Caption = "copia"
+t.Session.Disconnect()
+t.Close()
+x = crt.Session.ConnectInTab("roto", True, True)
+assert crt.GetLastErrorMessage() == "sin ruta"
+try: crt.Session.ConnectInTab("roto")
+except Exception as e: crt.Dialog.MessageBox(str(e))
+crt.Session.Connect("/S otra")
+crt.Session.ConnectInTab("/PASSWORD x web")
+"##)?
+        assert got == ["abre /S web", "send 40 a", "caption 40 copia", "leave 40", "close 40", "abre roto", "abre roto", "dice sin ruta", "join 0 /S otra", "falla 14  guardala", "mal"]
+    }
+}
+
+@target(os: "macos")
+test "el ejemplo de SecureCRT que manda a todas las pestañas anda igual" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        // Lo mismo que hace SendCommandToTabs.py: recorrerlas, saltear la que no está conectada y volver.
+        let got = play_tabs(d, r##"first = crt.GetScriptTab()
+command = crt.Dialog.Prompt("Enter command", "Send", "ls -al", False)
+if crt.Dialog.MessageBox("Are you sure?", "Confirm", BUTTON_YESNO) != IDYES: raise SystemExit("no")
+for i in range(1, crt.GetTabCount()+1):
+    tab = crt.GetTab(i)
+    tab.Activate()
+    if tab.Session.Connected == True: tab.Screen.Send(command + "\n")
+first.Activate()
+"##)?
+        assert got == ["dice Are you sure?", "show 0", "send 0 ls", "show 20", "show 30", "send 30 ls", "show 0", "fin"]
+    }
+}
+
+test "si se junta demasiado pierde la pestaña que más mandó" {
+    let s = Script.start("x", 4, "")
+    s.ears.push(Ear.new(9))
+    // Justo hasta el límite, de a un mega.
+    let big: str = "a"
+    for _ in 0..20 { big = "$big$big" }
+    for _ in 0..HEARD_MAX / 1_048_576 { s.hear(9, std.bytes.of_str(big).view_of()) }
+    assert !s.ears[1].lost
+    s.hear(4, std.bytes.of_str("ok").view_of())
+    assert s.ears[1].lost && !s.ears[0].lost && s.ears[0].heard.len() == 2
+}
+
+test "la sesión que abrió un script vuelve a ser una más cuando termina" {
+    let b = Boot {}
+    b.mute = true
+    // Entró, se cortó y volvió con el script andando: la sigue manejando él.
+    assert b.muted(true) && b.muted(true) && !b.muted(false) && !b.mute
+    // El script terminó antes de que entrara: esa vez no corre, la siguiente sí.
+    let c = Boot {}
+    c.mute = true
+    assert c.muted(false) && !c.muted(false)
+    let d = Boot {}
+    assert !d.muted(false)
+}

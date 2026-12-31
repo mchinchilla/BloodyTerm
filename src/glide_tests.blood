@@ -1,0 +1,25 @@
+namespace bloodyterm
+
+priv fn pane(id: u64, x: f32, y: f32, w: f32, h: f32) -> PaneRect { PaneRect { pane: id, rect: ui.Rect.new(x, y, w, h) } }
+
+test "la curva empieza en cero, termina en uno y no retrocede" {
+    assert ease(0.0) == 0.0
+    assert ease(1.0) == 1.0
+    assert ease(2.0) == 1.0
+    let last: f32 = 0.0
+    for i in 0..21 { let y = ease(i.to_f32() / 20.0); assert y >= last; last = y }
+}
+
+test "un panel nuevo crece desde el borde y el divisor lo sigue" {
+    let old: [PaneRect; 1] = [pane(1, 0.0, 0.0, 201.0, 100.0)]
+    let tree = Tree.single(1)
+    assert tree.split(1, .Right, 2)
+    let to = tree.placed(ui.Rect.new(0.0, 0.0, 201.0, 100.0))
+    let a = between(old[0..1], to, 0.0)
+    assert a.panes[0].rect.w == 201.0
+    assert a.panes[1].rect.w == 0.0 && a.panes[1].rect.x == 201.0
+    assert a.dividers[0].rect.x == 201.0
+    let b = between(old[0..1], to, 1.0)
+    assert b.panes[1].rect == to.panes[1].rect
+    assert b.dividers[0].rect == to.dividers[0].rect
+}

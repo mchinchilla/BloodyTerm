@@ -1,0 +1,610 @@
+/// Scripts de Python con el objeto `crt` de SecureCRT. Corren en otro proceso y nunca tocan la sesión: piden, y acá se
+/// decide. Uno a la vez, atado al panel donde empezó, aunque después se mire otra pestaña.
+namespace bloodyterm
+
+/// Un pedido del script.
+@derive(std.Json)
+pub struct ScriptAsk {
+    pub op: str,
+    pub data: str = "",
+    pub ms: u64 = 0,
+    pub text: str = "",
+    pub title: str = "",
+    pub value: str = "",
+    pub kind: i64 = 0,
+    pub hidden: bool = false,
+    pub line: u64 = 0,
+    pub kind_of: str = "",
+    /// De qué panel habla; cero es el del script.
+    pub pane: u64 = 0,
+    pub n: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct ScriptReply {
+    pub why: str = "",
+    pub data: str = "",
+    pub n: u64 = 0,
+    pub up: bool = false,
+    pub host: str = "",
+    pub name: str = "",
+    pub port: u64 = 0,
+    pub row: u64 = 0,
+    pub col: u64 = 0,
+    pub width: u64 = 0,
+    pub height: u64 = 0,
+    pub rows: Vec<str> = [],
+    pub text: str = "",
+    pub title: str = "",
+    /// La conexión terminó o no se pudo abrir.
+    pub gone: bool = false,
+    pub logging: bool = false,
+    pub log: str = "",
+    pub all: bool = false,
+}
+
+pub enum ScriptNews { Ask(ScriptAsk), Ended { ok: bool, said: str } }
+
+pub struct ScriptJob { pub program: str, pub path: str }
+
+/// Un archivo de la carpeta de scripts. `id` sale del nombre: así su atajo lo sigue.
+pub struct ScriptFile { pub id: u64, pub name: str, pub path: str }
+
+/// Lo que llegó y el script todavía no pidió. Pasado esto no se sigue: perder una parte sin decirlo sería peor.
+priv const HEARD_MAX: u64 = 67_108_864
+priv const CHUNK_MAX: u64 = 131_072
+priv const CLIP_MAX: u64 = 8_388_608
+pub const SCRIPT_H: f32 = 32.0
+/// Un cuadro que aparece solo no puede contestarse con una tecla que iba a la terminal.
+priv const BOX_NS: u64 = 600_000_000
+
+/// El script que corre, visto desde la ventana.
+pub struct Script {
+    pub on: bool = false,
+    pub name: str = "",
+    pub pane: u64 = 0,
+    pub status: str = "",
+    /// Lo que hay que mandarle al hilo.
+    pub job: Option<ScriptJob> = .None,
+    /// Los paneles que usa. El suyo, `pane`, está siempre.
+    pub ears: Vec<Ear> = [],
+    /// Espera datos de `reading` hasta esta hora.
+    pub until: Option<u64> = .None,
+    pub reading: u64 = 0,
+    /// El último que abrió o eligió: el activo para él mientras estás mirando otra cosa.
+    pub front: u64 = 0,
+    /// Un pedido que espera a que se cierre un cuadro.
+    pub held: Option<ScriptAsk> = .None,
+    /// Hasta cuándo espera como mínimo: que termine de cerrarse lo que había, y que no lo conteste una tecla de la terminal.
+    pub held_ns: u64 = 0,
+    /// El texto del cartel, mientras muestra otra cosa.
+    pub was: str = "",
+    pub asked: Option<ScriptAsk> = .None,
+    pub shown: bool = false,
+    /// Sesiones que creó y todavía no tienen equipo. Se olvidan con él.
+    pub drafts: Vec<Host> = [],
+    /// Lo que conviene saber de lo que guardó. Se repite al terminar: si es corto, el primer cartel ni se ve.
+    pub told: str = "",
+    pub lost: bool = false,
+    /// Si la ventana de comandos mandaba a todas antes de que él lo cambiara.
+    pub cmd_was: Option<bool> = .None,
+    /// Pidió cerrar su propia pestaña: se cierra cuando termina.
+    pub leave: bool = false,
+    pub shown_ns: u64 = 0,
+    pub answers: Vec<ScriptReply> = [],
+    pub failed: str = "",
+    /// Desde cuándo se está deteniendo.
+    pub stop_ns: u64 = 0,
+}
+
+pub fn Script.new() -> Script { Script {} }
+
+/// Un script que empieza en `pane`, con `line` ya en el renglón.
+pub fn Script.start(name: str, pane: u64, line: str) -> Script {
+    let s = Script { on: true, name: name.clone(), pane, reading: pane, front: pane }
+    s.ears.push(Ear.new(pane))
+    s.ears[0].fresh(line)
+    s
+}
+
+pub fn scripts_dir(data: str) -> str { std.path.join(data, "scripts") }
+
+/// Nombre con el que se guarda el atajo de un script.
+pub fn script_action(id: u64) -> str { "Script:$id" }
+
+pub fn script_id(name: str) -> u64 {
+    let h: u64 = 7
+    for i in 0..name.len() { h = (h * 131 + name.byte(i).to_u64() + 1) % 1_000_000_007_000_003 % 100_000_000_000_000 }
+    h
+}
+
+pub fn list_scripts(data: str) -> Vec<ScriptFile> needs { std.sys.Fs } {
+    let out: Vec<ScriptFile> = []
+    let names: Vec<str> = []
+    for e in (try std.sys.Fs.list(scripts_dir(data))).ok() ?? Vec.new<std.sys.DirEntry>() {
+        if !(e.kind is .Dir) && e.name.lower().ends_with(".py") && !e.name.starts_with(".") { names.push(e.name.clone()) }
+    }
+    names.sort()
+    for n in names { if out.len() < 500 { out.push(ScriptFile { id: script_id(n), name: n[0..n.len() - 3].clone(), path: std.path.join(scripts_dir(data), n) }) } }
+    out
+}
+
+/// Vuelve a mirar la carpeta, y si cambió rehace la paleta.
+pub fn App.refresh_scripts(mut a: App) needs { std.sys.Fs } {
+    let now = list_scripts(a.data)
+    let same = now.len() == a.scripts.len()
+    if same { for i in 0..now.len() { if now[i].name != a.scripts[i].name { same = false } } }
+    if same { return }
+    a.scripts = move now
+    a.load_commands()
+}
+
+/// Dónde está Python. El de `/usr/bin` va último: en macOS puede ser solo el aviso para instalarlo.
+priv fn find_python() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let dirs: Vec<str> = []
+    for d in (std.sys.Env.var("PATH") ?? "").split(":") { if d.starts_with("/") && d != "/usr/bin" { dirs.push(d.clone()) } }
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] { dirs.push(d.clone()) }
+    for d in dirs {
+        let p = std.path.join(d, "python3")
+        if (try stat_real(p)).ok() is .Some(st) && st.kind is .File && st.mode.to_u32() & 0x49 != 0 { return .Some(p) }
+    }
+    .None
+}
+
+pub const SAMPLE_ES: str = "# $$language = \"Python3\"\n# $$interface = \"1.0\"\n\n# Un ejemplo. Los scripts de SecureCRT en Python usan este mismo objeto crt.\n# Correlo desde la paleta de comandos, con una sesión abierta.\n\nscreen = crt.Screen\nscreen.Synchronous = True\nscreen.IgnoreEscape = True\n\nscreen.Send(\"echo hola; echo LISTO\\r\")\nscreen.WaitForString(\"LISTO\")          # el comando, tal como se ve al escribirlo\nif screen.WaitForString(\"LISTO\", 10):  # y lo que contesta\n    crt.Dialog.MessageBox(\"El comando terminó.\", \"Ejemplo\")\nelse:\n    crt.Dialog.MessageBox(\"No contestó en 10 segundos.\", \"Ejemplo\")\n"
+pub const SAMPLE_EN: str = "# $$language = \"Python3\"\n# $$interface = \"1.0\"\n\n# An example. SecureCRT scripts in Python use this same crt object.\n# Run it from the command palette, with a session open.\n\nscreen = crt.Screen\nscreen.Synchronous = True\nscreen.IgnoreEscape = True\n\nscreen.Send(\"echo hello; echo READY\\r\")\nscreen.WaitForString(\"READY\")          # the command, as it shows while typed\nif screen.WaitForString(\"READY\", 10):  # and what it answers\n    crt.Dialog.MessageBox(\"The command finished.\", \"Example\")\nelse:\n    crt.Dialog.MessageBox(\"No answer in 10 seconds.\", \"Example\")\n"
+
+pub fn open_scripts(mut a: App) needs { Sys } {
+    let dir = scripts_dir(a.data)
+    if !usable_dir(dir) {
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let _ = try store_private(std.path.join(dir, if a.spanish() { "ejemplo.py" } else { "example.py" }), if a.spanish() { SAMPLE_ES } else { SAMPLE_EN })
+        a.refresh_scripts()
+    }
+    open_folder(mut a, dir)
+}
+
+pub fn run_script(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    if std.os.windows() { toast(mut a, a.t("Scripts do not work on Windows yet")); return }
+    if a.script.on { toast(mut a, a.t1("{} is still running", a.script.name)); return }
+    if a.tape.on { toast(mut a, a.t("A script is being recorded: save it or discard it first")); return }
+    let at: Option<u64> = .None
+    for i in 0..a.scripts.len() { if a.scripts[i].id == id { at = .Some(i) } }
+    let .Some(k) = at else { return }
+    let .Some(p) = a.focus_ix() else { return }
+    // En una sesión que terminó puede empezar: `Connect` la vuelve a abrir. En una que está entrando, no.
+    if !a.panes[p].act.ended && !can_press(mut a) { return }
+    start_script(mut a, mut r, k, p, "")
+}
+
+/// Corre el script `k` en el panel `p`, se esté mirando o no. `line` es lo que ya había en el renglón, si le sirve.
+pub fn start_script(mut a: App, mut r: Rig, k: u64, p: u64, line: str) needs { Sys } {
+    if std.os.windows() || a.script.on || a.tape.on || !(a.panes[p].act.ended || a.can_cast(p)) { return }
+    let .Some(program) = find_python() else { toast(mut a, a.t("Scripts need Python 3, and it is not installed")); return }
+    let (name, path, pane) = (a.scripts[k].name.clone(), a.scripts[k].path.clone(), a.panes[p].id)
+    a.script = Script.start(name, pane, line)
+    a.script.job = .Some(ScriptJob { program, path })
+    relayout(mut a, mut r)
+}
+
+pub fn stop_script(mut a: App) { if a.script.on && a.script.stop_ns == 0 { a.script.stop_ns = a.now; a.dirty = true } }
+
+/// Guarda lo que llegó a un panel que usa el script.
+pub fn Script.hear(mut s: Script, pane: u64, bytes: [u8]) {
+    if !s.on { return }
+    let .Some(e) = s.ear(pane) else { return }
+    if s.ears[e].closed || s.ears[e].lost { return }
+    s.ears[e].heard.push_bytes(bytes)
+    let all: u64 = 0
+    let big = e
+    for k in 0..s.ears.len() { all += s.ears[k].heard.len(); if s.ears[k].heard.len() > s.ears[big].heard.len() { big = k } }
+    // Pierde la que más juntó, no la que justo escribió.
+    if all > HEARD_MAX { s.ears[big].lost = true; s.ears[big].heard.clear(); s.ears[big].old = 0 }
+}
+
+/// Si manda sin haber leído, lo que ya estaba sobra: confundiría el prompt viejo con el que sigue a su comando.
+pub fn Ear.before_send(mut e: Ear) { if e.old > 0 { e.heard.consume(e.old); e.old = 0 } }
+
+/// Contesta una espera de datos si ya hay, si se venció o si la sesión se cerró. Lo que alcanzó a llegar va primero.
+pub fn Script.settle(mut s: Script, now: u64) {
+    let .Some(end) = s.until else { return }
+    let .Some(e) = s.ear(s.reading) else { s.answers.push(ScriptReply { why: "closed" }); s.until = .None; return }
+    if s.ears[e].lost { s.answers.push(ScriptReply { why: "lost" }) }
+    else if s.ears[e].heard.len() > 0 {
+        let n = std.num.min(s.ears[e].heard.len(), CHUNK_MAX)
+        s.answers.push(ScriptReply { data: hex_of(s.ears[e].heard.view_range(0, n)) })
+        s.ears[e].heard.consume(n)
+        s.ears[e].old = 0
+    } else if s.ears[e].closed { s.answers.push(ScriptReply { why: "closed" }) }
+    else if now >= end { s.answers.push(ScriptReply {}) }
+    else { return }
+    s.until = .None
+}
+
+pub fn hex_of(b: [u8]) -> str {
+    let digits = std.bytes.of_str("0123456789abcdef")
+    let out = std.bytes.Bytes.with_capacity(b.len * 2)
+    for x in b { out.push_byte(digits.view_of()[(x / 16).to_u64()]); out.push_byte(digits.view_of()[(x % 16).to_u64()]) }
+    out.into_str_lossy()
+}
+
+/// Los botones de un aviso, como los numera SecureCRT: qué contesta cada uno y su nombre.
+pub fn say_buttons(kind: i64) -> Vec<(u64, str)> {
+    match kind & 15 {
+        1 => [(2, "Cancel"), (1, "OK")],
+        2 => [(3, "Abort"), (4, "Retry"), (5, "Ignore")],
+        3 => [(2, "Cancel"), (7, "No"), (6, "Yes")],
+        4 => [(7, "No"), (6, "Yes")],
+        5 => [(2, "Cancel"), (4, "Retry")],
+        _ => [(1, "OK")],
+    }
+}
+
+/// Cuál se elige con Enter: el primero de SecureCRT, o el que pida el script.
+pub fn say_default(kind: i64) -> u64 {
+    let order: Vec<u64> = match kind & 15 { 1 => [1, 2], 2 => [3, 4, 5], 3 => [6, 7, 2], 4 => [6, 7], 5 => [4, 2], _ => [1] }
+    let at = (kind / 256 & 3).to_u64()
+    let want = if at < order.len() { order[at] } else { order[0] }
+    let list = say_buttons(kind)
+    for i in 0..list.len() { if list[i].0 == want { return i } }
+    0
+}
+
+/// Lo que contesta Esc.
+pub fn say_escape(kind: i64) -> u64 { match kind & 15 { 1 | 3 | 5 => 2, 2 => 3, 4 => 7, _ => 1 } }
+
+/// Reparte un texto en renglones de hasta `width` letras, y no más de `rows`.
+pub fn wrap_rows(text: str, width: u64, rows: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.split("\n") {
+        let line: str = ""
+        let n: u64 = 0
+        for c in l.chars() {
+            if c == 13 { continue }
+            if n == width { out.push(line.clone()); line = ""; n = 0 }
+            if c == 9 { line.push("  ") } else if c >= 32 && c != 127 { line.push(std.text.from_scalar(c)) }
+            n += 1
+            if out.len() > rows { break }
+        }
+        out.push(move line)
+        if out.len() > rows { break }
+    }
+    if out.len() > rows && rows == 1 {
+        // En un solo renglón se ve lo que entra.
+        let one = out[0].clone()
+        one.push("…")
+        return [move one]
+    }
+    if out.len() > rows {
+        while out.len() >= rows { let _ = try out.pop() }
+        out.push("…")
+    }
+    out
+}
+
+pub fn App.script_fresh(a: App) -> bool { a.overlay is .ScriptSay | .ScriptPrompt && elapsed(a.script.shown_ns, a.now) < BOX_NS }
+
+/// Contesta el cuadro abierto y lo cierra.
+pub fn answer_script(mut a: App, mut r: Rig, move back: ScriptReply) needs { Sys } {
+    a.overlay = .None
+    a.query = ""
+    a.script.asked = .None
+    a.script.shown = false
+    if a.script.on { a.script.answers.push(move back) }
+    relayout(mut a, mut r)
+}
+
+/// Lo que contesta cerrar el cuadro sin elegir.
+pub fn App.script_escape(a: App) -> ScriptReply {
+    if a.overlay is .ScriptSay && a.script.asked is .Some(q) { ScriptReply { n: say_escape(q.kind) } } else { ScriptReply {} }
+}
+
+/// Atiende un pedido. Los que tienen que esperar quedan anotados.
+priv fn serve_ask(mut a: App, mut r: Rig, q: ScriptAsk) needs { Sys } {
+    let pane = a.script.pane_of(q.pane)
+    let at = a.pane_ix(pane)
+    let closed = !(a.script.ear(pane) is .Some(e) && !a.script.ears[e].closed)
+    match q.op {
+        "read" => { a.script.reading = pane; a.script.until = .Some(a.now + q.ms * 1_000_000) }
+        "send" | "keys" => {
+            // Lo mismo que un botón: nunca a una sesión que todavía puede estar pidiendo la contraseña.
+            if at is .Some(i) && !closed && !a.can_cast(i) && !a.panes[i].act.ended { a.script.answers.push(ScriptReply { why: "no", text: a.t("the session has not logged in yet") }) }
+            else if at is .Some(i) && !closed && a.can_cast(i) {
+                let out = std.bytes.Bytes.new()
+                if q.op == "send" { out.push_str(q.data) } else {
+                    match read_keys(q.data) {
+                        .Ok(l) => out = key_bytes(a.panes[i].state.term, l.view_of()),
+                        .Err(e) => { a.script.answers.push(if e.missing.is_empty() { ScriptReply { why: "no", text: a.t(e.say) } } else { ScriptReply { why: "missing", text: e.missing.clone() } }); return }
+                    }
+                }
+                if a.script.ear(pane) is .Some(e) { a.script.ears[e].before_send() }
+                a.panes[i].act.on_input()
+                send(mut r, pane, out.view_of())
+                a.script.answers.push(ScriptReply {})
+            } else { a.script.answers.push(ScriptReply { why: "closed" }) }
+        }
+        "info" => {
+            let out = ScriptReply { up: !closed && at is .Some(k) && a.can_cast(k), gone: closed }
+            if at is .Some(i) {
+                let (size, cur) = (a.panes[i].state.term.size(), a.panes[i].state.term.cursor())
+                out.width = size.cols
+                out.height = size.rows
+                out.row = cur.row + 1
+                out.col = cur.col + 1
+                out.name = if a.panes[i].host is .Some(h) && h.id != 0 { conf_path(h) } else { a.pane_name(i) }
+                out.logging = a.panes[i].log.on()
+                if a.script.ear(pane) is .Some(e) { out.log = a.log_file(i, a.script.ears[e]) }
+                if a.vein_of(pane) is .Some(v) { out.n = v + 1; out.title = a.vein_title(a.veins[v]) }
+                if a.panes[i].host is .Some(h) { out.host = h.host.clone(); out.port = if h.port == 0 && h.ssh() { 22 } else { h.port } }
+            }
+            a.script.answers.push(move out)
+        }
+        "screen" => {
+            let rows: Vec<str> = []
+            if at is .Some(i) {
+                let size = a.panes[i].state.term.size()
+                for y in 0..size.rows {
+                    let line = a.panes[i].state.term.row_text(y)
+                    let n = std.text.char_count(line)
+                    while n < size.cols { line.push(" "); n += 1 }
+                    rows.push(move line)
+                }
+            }
+            a.script.answers.push(ScriptReply { rows: move rows })
+        }
+        "draw" => {
+            // Solo en la pantalla: no va a la sesión, y lo que la terminal contestaría tampoco.
+            if at is .Some(i) {
+                let none: Vec<ui.terminal.PaneAction> = []
+                a.panes[i].state.feed(std.bytes.of_str(q.data).view_of(), a.now, mut none)
+                a.dirty = true
+            }
+            a.script.answers.push(if at is .Some(_) { ScriptReply {} } else { ScriptReply { why: "closed" } })
+        }
+        "conf" | "confs" | "confno" | "confsave" => { let back = serve_conf(mut a, r, q); a.script.answers.push(move back) }
+        "cmd" | "cmdset" | "cmdsend" => { let back = serve_cmd(mut a, mut r, q); a.script.answers.push(move back) }
+        "status" => { a.script.status = wrap_rows(q.text, 80, 1)[0].clone(); a.dirty = true; a.script.answers.push(ScriptReply {}) }
+        "log" | "unlog" | "logname" => {
+            if at is .Some(i) && a.script.ear(pane) is .Some(e) { let back = serve_log(mut a, i, e, q); a.script.answers.push(move back) }
+            else { a.script.answers.push(ScriptReply { why: "closed" }) }
+        }
+        "pick" => {
+            if a.script.held_ns == 0 {
+                a.script.held_ns = a.now + BOX_NS
+                a.script.held = .Some(q.clone())
+                // macOS no muestra el título de esa ventana: lo que pide el script queda en su cartel.
+                a.script.was = std.mem.replace(mut a.script.status, wrap_rows(q.text, 80, 1)[0].clone())
+                a.dirty = true
+            } else {
+                a.script.held_ns = 0
+                a.script.answers.push(pick_for_script(a, q))
+                a.script.status = std.mem.take(mut a.script.was)
+                a.dirty = true
+            }
+        }
+        "paste" => {
+            let text = clip_out(r.sh.clipboard_read() ?? "")
+            a.script.answers.push(if text.len() > CLIP_MAX { ScriptReply { why: "no", text: a.t("The clipboard has too much text for a script") } } else { ScriptReply { text } })
+        }
+        "copy" => a.script.answers.push(if r.sh.clipboard_write(clip_in(q.data)) { ScriptReply {} } else { ScriptReply { why: "no", text: a.t("Could not write to the clipboard") } }),
+        "say" | "ask" => a.script.asked = .Some(q.clone()),
+        "fail" => {
+            let what = match q.kind_of {
+                "closed" => a.t("the session was closed"),
+                "lost" => a.t("the session sent more than it could keep up with"),
+                "missing" => a.t1("it uses {}, which BloodyTerm does not have yet", q.text),
+                _ => wrap_rows(q.text, 160, 1)[0].clone(),
+            }
+            a.script.failed = if q.line > 0 { a.t2("line {}: {}", "${q.line}", what) } else { what }
+            a.script.answers.push(ScriptReply {})
+        }
+        _ => { if serve_tab(mut a, mut r, q) is .Some(back) { a.script.answers.push(back) } else { a.script.held = .Some(q.clone()) } }
+    }
+}
+
+/// Lee lo que pide el script y le contesta. Nunca espera.
+pub fn pump_script(mut a: App, mut r: Rig, jobs: std.sync.Channel<ScriptJob>, news: std.sync.Channel<ScriptNews>, answers: std.sync.Channel<str>, pid: std.sync.Atomic<u64>) needs { Sys } {
+    if !a.script.on { return }
+    if std.mem.take(mut a.script.job) is .Some(j) { let _ = jobs.send(move j) }
+    for e in 0..a.script.ears.len() {
+        if !a.script.ears[e].closed && (match a.pane_ix(a.script.ears[e].pane) { .Some(i) => a.panes[i].act.ended, .None => true }) { a.script.ears[e].closed = true }
+    }
+    if a.script.held is .Some(_) && !a.overlay.shown() && a.now >= a.script.held_ns && a.script.stop_ns == 0 && std.mem.take(mut a.script.held) is .Some(q) { serve_ask(mut a, mut r, q) }
+    while news.try_recv() is .Ok(n) {
+        r.last_io = a.now
+        match n {
+            .Ask(q) => serve_ask(mut a, mut r, q),
+            .Ended { ok, said } => { end_script(mut a, mut r, ok, said); return }
+        }
+    }
+    a.script.settle(a.now)
+    if a.script.stop_ns != 0 {
+        let p = pid.load(.SeqCst)
+        // Si a los dos segundos sigue, ya no se le pide.
+        if p != 0 { let _ = try std.sys.Process.kill(p, if elapsed(a.script.stop_ns, a.now) > 2_000_000_000 { 9 } else { 15 }) }
+    } else if a.script.asked is .Some(q) && !a.script.shown && a.overlay is .None {
+        // Con otro cuadro abierto espera.
+        close_find(mut a)
+        a.script.shown = true
+        a.script.shown_ns = a.now
+        a.picked = say_default(q.kind)
+        a.query = if q.op == "ask" { q.value.clone() } else { "" }
+        a.overlay = if q.op == "ask" { .ScriptPrompt } else { .ScriptSay }
+        relayout(mut a, mut r)
+    }
+    for x in std.mem.take(mut a.script.answers) { let _ = answers.send(std.json.encode(x)) }
+}
+
+priv fn end_script(mut a: App, mut r: Rig, ok: bool, said: str) needs { Sys } {
+    if a.overlay is .ScriptSay | .ScriptPrompt { a.overlay = .None; a.query = "" }
+    let name = a.script.name.clone()
+    let told = a.script.told.clone()
+    let good = ok && a.script.stop_ns == 0 && a.script.failed.is_empty()
+    let left = a.cmd_settle(good)
+    if !left.is_empty() { told = if told.is_empty() { left } else { "$told. $left" } }
+    let last: Option<u64> = if good && a.script.leave { a.vein_of(a.script.pane) } else { .None }
+    if a.script.stop_ns != 0 { toast(mut a, a.t1("{} was stopped", name)) }
+    else if !a.script.failed.is_empty() { toast(mut a, "$name: ${a.script.failed}") }
+    else if !ok { toast(mut a, "$name: ${if said.is_empty() { a.t("it ended without saying why") } else { said }}") }
+    else {
+        let end = a.t1("{} finished", name)
+        let more = !told.is_empty()
+        toast(mut a, if more { "$end. $told" } else { end })
+        if more { a.toast_until = a.now + 7_000_000_000 }
+    }
+    a.script = Script.new()
+    // Con un cuadro abierto, cerrar la pestaña que se mira haría que lo que se acepte vaya a otra.
+    if last is .Some(v) && a.veins.len() > 1 && !(a.overlay.shown() && v == a.active) { close_vein(mut a, mut r, a.veins[v].id) }
+    relayout(mut a, mut r)
+}
+
+/// El cartel que avisa que un script está escribiendo. Va encima, sin achicar el panel: cambiarle el tamaño hace que
+/// la shell vuelva a escribir el prompt, y el script lo tomaría como la respuesta a su primer comando.
+pub fn draw_script(a: App, mut v: ui.View<Msg>) {
+    let .Some(r) = a.script_rect() else { return }
+    let f = ui.Font.sized(FONT_UI, UI_MEDIUM)
+    let small = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+    let stop = a.t(if a.tape.on { "Save" } else if a.script.stop_ns != 0 { "Stopping…" } else { "Stop" })
+    let drop: str = if a.tape.on { a.t("Discard") } else { "" }
+    let room = r.w - v.measure_text(stop, small) - 54.0 - (if a.tape.on { v.measure_text(drop, small) + 26.0 } else { 0.0 })
+    let head = clip(mut v, a.script_head(), f, room)
+    let left = room - v.measure_text(head, f) - 10.0
+    v.col("script_at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ink(a.look.selected)), radius: 12.0, overlay: true, clip_children: true })
+        v.row("script", ui.Box { style: st, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, gap: 10.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+            let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
+            v.text("t", head, t)
+            if left > 40.0 && !a.script.status.is_empty() { let n = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR); v.text("n", clip(mut v, a.script.status, small, left), n) }
+            v.space()
+            if a.tape.on { chip(a, mut v, "drop", drop, .Do(.TapeDrop)) }
+            chip(a, mut v, "stop", stop, .Do(if a.tape.on { .Tape } else { .ScriptStop }))
+        }
+    }
+}
+
+priv fn App.script_head(a: App) -> str {
+    if a.tape.on { return a.t1("Recording a script in {}", if a.pane_ix(a.tape.pane) is .Some(i) { a.pane_name(i) } else { a.t("closed session") }) }
+    a.t2("Script {} in {}", a.script.name, if a.pane_ix(a.script.pane) is .Some(i) { a.pane_name(i) } else { a.t("closed session") })
+}
+
+/// Dónde va el cartel. Los clics que caen ahí no son de la terminal de abajo.
+pub fn App.script_rect(a: App) -> Option<ui.Rect> {
+    if !a.script.on && !a.tape.on { return .None }
+    let body = a.body()
+    let n = std.text.char_count(a.script_head()) + std.text.char_count(a.script.status)
+    let w = std.f32.max(120.0, std.f32.min(std.f32.min(520.0, body.w - 24.0), (if a.tape.on { 210.0 } else { 130.0 }) + n.to_f32() * 7.5))
+    let top = if a.find_rect() is .Some(r) { r.y + r.h + 8.0 } else { body.y + 8.0 }
+    .Some(ui.Rect.new(std.f32.max(body.x, body.x + body.w - w - 12.0), top, w, SCRIPT_H))
+}
+
+/// Un aviso o una pregunta del script. Siempre dice de quién es.
+pub fn draw_script_box(a: App, mut v: ui.View<Msg>, seen: f32) {
+    let .Some(q) = a.script.asked else { return }
+    let ask = q.op == "ask"
+    let w = std.f32.min(if ask { 440.0 } else { 520.0 }, a.win_w - 32.0)
+    let f = ui.Font.sized(12.0, MONO)
+    panel(a, mut v, seen, w, a.win_h * (if ask { 0.24 } else { 0.12 })) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            v.text("h", clip(mut v, if q.title.is_empty() { a.script.name.clone() } else { wrap_rows(q.title, 80, 1)[0].clone() }, ui.Font.sized(15.0, UI_MEDIUM), w - 40.0), h)
+            let b = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+            v.text("from", a.t2("From the script {} in {}", a.script.name, if a.pane_ix(a.script.pane) is .Some(i) { a.pane_name(i) } else { a.t("closed session") }), b)
+            let m = txt(mut v, a.look.text, 12.0, MONO)
+            let wide = std.f32.max(10.0, (w - 44.0) / std.f32.max(1.0, v.measure_text("M", f))).to_u64()
+            let tall = std.f32.max(3.0, (a.win_h * 0.88 - 170.0) / 18.0).to_u64()
+            v.col("d", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                let n: u64 = 0
+                for row in wrap_rows(q.text, wide, std.num.min(tall, 24)) {
+                    v.col_ix(n, ui.Box { w: .Fill, h: .Hug, min_h: 15.0 }) { mut v => v.text("t", row, m) }
+                    n += 1
+                }
+            }
+            if ask {
+                let st = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radius: a.look.r_small, clip_children: true })
+                v.row("f", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    draw_input(a, mut v, if q.hidden { dots(a.query) } else { a.query.clone() }, "", 13.0, w - 70.0)
+                }
+            }
+            v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                if ask {
+                    button(a, mut v, "no", a.t("Cancel"), false, .Dismiss)
+                    button(a, mut v, "yes", a.t("OK"), true, .Accept)
+                } else {
+                    let list = say_buttons(q.kind)
+                    for i in 0..list.len() { button(a, mut v, "b$i", a.t(list[i].1), i == a.picked, .ScriptButton(i)) }
+                }
+            }
+        }
+    }
+}
+
+/// El proceso de un script y lo que va diciendo.
+pub struct ScriptProc { child: std.sys.IoChild, rx: std.bytes.Bytes, err: std.bytes.Bytes }
+
+pub fn ScriptProc.start(job: ScriptJob) -> ScriptProc needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(job.program)
+    for x in ["-u", "-c", CRT_PY, job.path.clone()] { std.sys.arg(mut cmd, x) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    ScriptProc { child: move child, rx: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }
+}
+
+/// Lo que imprime el script no va a ningún lado, pero hay que leerlo para que no se trabe. Queda el final, por si falla.
+priv fn ScriptProc.drain(mut p: ScriptProc) {
+    for _ in 0..16 {
+        let got: Result<u64, std.sys.IoError> = try p.child.read_stderr_within(mut p.err, 1)
+        if !(got is .Ok(n) && n > 0) { break }
+        if p.err.len() > 8192 { p.err.consume(p.err.len() - 4096) }
+    }
+}
+
+/// Espera un rato el próximo pedido. `.None` es que todavía no hay.
+pub fn ScriptProc.next(mut p: ScriptProc, wait_ns: u64) -> Option<ScriptNews> {
+    let got: Result<u64, std.sys.IoError> = if p.line() is .Some(_) { .Ok(1) } else { try p.child.read_stdout_within(mut p.rx, wait_ns) }
+    p.drain()
+    let ended = match got { .Ok(n) => n == 0, .Err(e) => !(e.kind is .TimedOut | .WouldBlock) }
+    if p.line() is .Some(n) {
+        let q = try std.json.decode_bytes<ScriptAsk>(p.rx.view_range(0, n))
+        p.rx.consume(n + 1)
+        match move q { .Ok(x) => return .Some(.Ask(x)), .Err(_) => return .Some(.Ended { ok: false, said: "" }) }
+    }
+    if p.rx.len() > 16_777_216 { return .Some(.Ended { ok: false, said: "" }) }
+    if !ended { return .None }
+    let code = (try p.child.wait_within(2_000_000_000)).ok() ?? .None
+    p.drain()
+    let said: str = ""
+    for l in std.mem.replace(mut p.err, std.bytes.Bytes.new()).into_str_lossy().lines() { if !l.trim().is_empty() { said = l.trim().clone() } }
+    .Some(.Ended { ok: code is .Some(.Code { code: c }) && c == 0, said })
+}
+
+priv fn ScriptProc.line(p: ScriptProc) -> Option<u64> { for i in 0..p.rx.len() { if p.rx.byte(i) == 10 { return .Some(i) } }; .None }
+
+pub fn ScriptProc.reply(mut p: ScriptProc, text: str) { let _ = try p.child.write_all(std.bytes.of_str("$text\n").view_of()) }
+
+pub fn ScriptProc.pid(p: ScriptProc) -> u64 { p.child.pid().to_u64() }
+
+pub fn ScriptProc.abort(move p: ScriptProc) needs { std.sys.Process } { let ScriptProc { child, .. } = move p; std.sys.IoChild.abort(move child) }
+
+/// Corre los scripts en otro hilo hasta que se cierre el canal.
+pub fn script_worker(jobs: std.sync.Channel<ScriptJob>, news: std.sync.Channel<ScriptNews>, answers: std.sync.Channel<str>, stop: std.sync.Atomic<bool>, pid: std.sync.Atomic<u64>) needs { std.sys.Process } {
+    while true {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        // Lo que se le contestó al anterior cuando ya se había ido.
+        while answers.try_recv() is .Ok(_) {}
+        let started: Result<ScriptProc, std.sys.IoError> = try ScriptProc.start(job)
+        match move started {
+            .Err(e) => { let _ = news.send(.Ended { ok: false, said: "${job.program}: ${e.kind.message()}" }) }
+            .Ok(x) => {
+                let p = move x
+                pid.store(p.pid(), .SeqCst)
+                let last: Option<ScriptNews> = .None
+                while last is .None && !stop.load(.SeqCst) {
+                    if answers.try_recv() is .Ok(text) { p.reply(text) }
+                    if p.next(5_000_000) is .Some(n) { if n is .Ended { .. } { last = .Some(move n) } else { let _ = news.send(move n) } }
+                }
+                pid.store(0, .SeqCst)
+                ScriptProc.abort(move p)
+                let _ = news.send(last ?? .Ended { ok: false, said: "" })
+            }
+        }
+    }
+}

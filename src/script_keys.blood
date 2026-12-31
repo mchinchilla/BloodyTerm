@@ -1,0 +1,126 @@
+/// `SendKeys`: las teclas escritas como en SecureCRT, que sigue a Windows. `+` es Mayúsculas, `^` Ctrl, `%` Alt, `~` Enter,
+/// los nombres van entre llaves y pueden repetirse: `^{f 50}`.
+namespace bloodyterm
+
+/// Una repetición enorme no puede trabar la ventana.
+priv const KEYS_MAX: u64 = 10_000
+/// Lo que da cada tecla con Mayúsculas en un teclado de Estados Unidos, que es como lo cuenta el manual: `+5` es `%`.
+priv const SHIFTED: str = "1!2@3#4$$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?`~"
+
+pub enum Stroke { Text(str), Key(vt.KeyEvent) }
+
+/// Lee las teclas. Si algo no se entiende no devuelve ninguna: media secuencia puede ser otra orden.
+pub fn read_keys(text: str) -> Result<Vec<Stroke>, ArgError> {
+    let cs: Vec<u32> = []
+    for c in text.chars() { cs.push(c + 0) }
+    let out: Vec<Stroke> = []
+    let held = vt.KeyMods {}
+    let group: Option<vt.KeyMods> = .None
+    let pending = false
+    let i: u64 = 0
+    while i < cs.len() {
+        let c = cs[i]
+        i += 1
+        // + ^ %
+        if c == 43 || c == 94 || c == 37 {
+            if c == 43 { held.shift = true } else if c == 94 { held.ctrl = true } else { held.alt = true }
+            pending = true
+            continue
+        }
+        // ( )
+        if c == 40 {
+            if group is .Some(_) { return .Err(unpaired()) }
+            group = .Some(held)
+            pending = false
+            continue
+        }
+        if c == 41 {
+            if group is .None || pending { return .Err(unpaired()) }
+            group = .None
+            held = vt.KeyMods {}
+            continue
+        }
+        let times: u64 = 1
+        let name: str = ""
+        if c == 126 { name = "ENTER" } else if c == 125 { return .Err(unpaired()) } else if c == 123 {
+            // La llave que cierra puede ser también la tecla: `{}}`.
+            let from = i
+            let j = if i < cs.len() && cs[i] == 125 { i + 1 } else { i }
+            while j < cs.len() && cs[j] != 125 { j += 1 }
+            if j >= cs.len() { return .Err(unpaired()) }
+            let end = j
+            i = j + 1
+            // Después de un espacio, cuántas veces.
+            let k = end
+            while k > from && cs[k - 1] >= 48 && cs[k - 1] <= 57 { k -= 1 }
+            if k < end && k > from + 1 && cs[k - 1] == 32 {
+                let n: u64 = 0
+                for x in k..end { if n <= KEYS_MAX { n = n * 10 + (cs[x] - 48).to_u64() } }
+                times = n
+                end = k - 1
+            }
+            for x in from..end { name.push(std.text.from_scalar(cs[x])) }
+        } else { name = std.text.from_scalar(c) }
+        let one: Stroke = if std.text.char_count(name) == 1 { char_stroke(name, held) } else {
+            let .Some(k) = named_key(name.upper()) else { return .Err(ArgError { missing: "crt.Screen.SendKeys {$name}" }) }
+            .Key(vt.KeyEvent { key: k, mods: held })
+        }
+        if out.len() + times > KEYS_MAX { return .Err(ArgError { say: "SendKeys has too many keys" }) }
+        for _ in 0..times { out.push(one.clone()) }
+        held = group ?? vt.KeyMods {}
+        pending = false
+    }
+    // Un `^` suelto al final no es ninguna tecla.
+    if group is .Some(_) || pending { return .Err(unpaired()) }
+    .Ok(move out)
+}
+
+priv fn unpaired() -> ArgError { ArgError { say: "SendKeys has a modifier, brace or parenthesis without its pair" } }
+
+priv fn char_stroke(name: str, m: vt.KeyMods) -> Stroke {
+    let shown: str = if m.shift { with_shift(name) } else { name.clone() }
+    if !m.ctrl && !m.alt { return .Text(shown) }
+    let c: u32 = 0
+    for x in (if m.ctrl { name.lower() } else { shown }).chars() { c = x + 0 }
+    .Key(vt.KeyEvent { key: .Char(c), mods: m, text: shown })
+}
+
+priv fn with_shift(name: str) -> str {
+    for i in 0..SHIFTED.len() / 2 { if SHIFTED[i * 2..i * 2 + 1] == name { return SHIFTED[i * 2 + 1..i * 2 + 2].clone() } }
+    name.upper()
+}
+
+priv fn named_key(n: str) -> Option<vt.Key> {
+    if n.starts_with("F") && n.len() <= 3 && (try std.num.parse_u64(n[1..n.len()])).ok() is .Some(x) && x >= 1 && x <= 16 { return .Some(.F(x.to_u8())) }
+    match n {
+        "ENTER" => .Some(.Enter), "TAB" => .Some(.Tab), "ESC" => .Some(.Escape),
+        "BACKSPACE" | "BS" | "BKSP" => .Some(.Backspace),
+        "DELETE" | "DEL" => .Some(.Delete), "INSERT" | "INS" => .Some(.Insert),
+        "UP" => .Some(.Up), "DOWN" => .Some(.Down), "LEFT" => .Some(.Left), "RIGHT" => .Some(.Right),
+        "HOME" => .Some(.Home), "END" => .Some(.End), "PGUP" => .Some(.PageUp), "PGDN" => .Some(.PageDown),
+        "NUM_0" => .Some(.Keypad(.Digit0)), "NUM_1" => .Some(.Keypad(.Digit1)), "NUM_2" => .Some(.Keypad(.Digit2)), "NUM_3" => .Some(.Keypad(.Digit3)), "NUM_4" => .Some(.Keypad(.Digit4)),
+        "NUM_5" => .Some(.Keypad(.Digit5)), "NUM_6" => .Some(.Keypad(.Digit6)), "NUM_7" => .Some(.Keypad(.Digit7)), "NUM_8" => .Some(.Keypad(.Digit8)), "NUM_9" => .Some(.Keypad(.Digit9)),
+        "NUM_." => .Some(.Keypad(.Decimal)), "NUM_/" => .Some(.Keypad(.Divide)), "NUM_*" => .Some(.Keypad(.Multiply)), "NUM_-" => .Some(.Keypad(.Subtract)), "NUM_+" => .Some(.Keypad(.Add)),
+        "NUM_ENTER" => .Some(.Keypad(.Enter)), "NUM_HOME" => .Some(.Keypad(.Home)), "NUM_END" => .Some(.Keypad(.End)), "NUM_PGUP" => .Some(.Keypad(.PageUp)), "NUM_PGDN" => .Some(.Keypad(.PageDown)),
+        "NUM_UP" => .Some(.Keypad(.Up)), "NUM_DOWN" => .Some(.Keypad(.Down)), "NUM_LEFT" => .Some(.Keypad(.Left)), "NUM_RIGHT" => .Some(.Keypad(.Right)),
+        _ => .None,
+    }
+}
+
+/// Los bytes de esas teclas para lo que corre ahora: una flecha no es igual en la shell que en un programa a pantalla completa.
+pub fn key_bytes(term: vt.Terminal, list: [Stroke]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for s in list {
+        match s {
+            .Text(t) => out.push_str(t),
+            .Key(k) => out.push_bytes(term.encode_key(k, .Both).view_of()),
+        }
+    }
+    out
+}
+
+/// Lo que se copia desde un script: sin los `\r` que Windows pone en cada renglón.
+pub fn clip_in(text: str) -> str { std.text.replace(text, "\r\n", "\n") }
+
+/// Lo que recibe un script: siempre con `\r\n`, que es por donde lo cortan los de SecureCRT.
+pub fn clip_out(text: str) -> str { std.text.replace(std.text.replace(text, "\r\n", "\n"), "\n", "\r\n") }

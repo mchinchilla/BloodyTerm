@@ -1,0 +1,291 @@
+/// Registro de una sesión: pasa a texto lo que manda el programa y lo guarda en un archivo.
+/// Solo mira la salida, nunca las teclas: una contraseña que no se ve en pantalla tampoco llega acá.
+namespace bloodyterm
+
+@derive(Copy, Eq)
+priv enum LogSt { Ground, Esc, One, Csi, Text, TextEsc }
+
+priv const LINE_MAX: u64 = 65536
+
+/// Arma cada renglón como lo haría la terminal: con retrocesos, borrados y vueltas al principio.
+pub struct LogText {
+    st: LogSt = .Ground,
+    par: str = "",
+    /// Una letra por columna; cero es la segunda mitad de una letra ancha.
+    cells: Vec<u32> = [],
+    /// Tildes sueltas y otros signos sin ancho, con la columna de su letra.
+    marks: Vec<(u64, u32)> = [],
+    col: u64 = 0,
+    /// Dónde empieza el renglón de pantalla en curso si la línea no entró en uno.
+    base: u64 = 0,
+    utf: Vec<u8> = [],
+    need: u64 = 0,
+    /// Un programa de pantalla completa: lo que dibuja no es texto corrido y no se guarda.
+    alt: bool = false,
+    /// Lo que se escribe en lugar de esa pantalla.
+    pub note: str = "[full screen program]",
+    /// Va delante de cada renglón: la hora, si la sesión la pide.
+    pub pre: str = "",
+}
+
+priv fn LogText.clear(mut t: LogText) { t.cells = []; t.marks = []; t.col = 0; t.base = 0 }
+
+priv fn LogText.blank(t: LogText) -> bool {
+    for c in t.cells { if c != 32 && c != 0 { return false } }
+    true
+}
+
+priv fn push_char(mut out: std.bytes.Bytes, c: u32) { if c < 128 { out.push_byte(c.to_u8()) } else { out.push_str(std.text.from_scalar(c)) } }
+
+priv fn LogText.emit(mut t: LogText, mut out: std.bytes.Bytes) {
+    let n = t.cells.len()
+    while n > 0 && (t.cells[n - 1] == 32 || t.cells[n - 1] == 0) { n -= 1 }
+    if !t.pre.is_empty() { out.push_str(t.pre) }
+    for i in 0..n {
+        if t.cells[i] != 0 { push_char(mut out, t.cells[i]) }
+        if t.marks.len() > 0 { for (at, c) in t.marks { if at == i { push_char(mut out, c) } } }
+    }
+    out.push_byte(10)
+    t.clear()
+}
+
+/// Cierra el renglón a medias, si tiene algo.
+pub fn LogText.finish(mut t: LogText, mut out: std.bytes.Bytes) {
+    if !t.blank() { t.emit(mut out) } else { t.clear() }
+    t.st = .Ground
+    t.need = 0
+    t.alt = false
+}
+
+/// Se empieza a grabar con un programa de pantalla completa ya abierto.
+pub fn LogText.inside(mut t: LogText, mut out: std.bytes.Bytes) {
+    out.push_str("${t.note}\n")
+    t.alt = true
+}
+
+priv fn LogText.put(mut t: LogText, c: u32, cols: u64, mut out: std.bytes.Bytes) {
+    let w: u64 = if std.text.Char.check(c) is .Some(x) { std.text.char_width(x) } else { 1 }
+    if w == 0 { if t.col > 0 { t.marks.push((t.col - 1, c)) }; return }
+    if t.cells.len() >= LINE_MAX { t.emit(mut out) }
+    if t.col + w > t.base + cols { t.base = t.col }
+    while t.cells.len() < t.col { t.cells.push(32) }
+    if t.marks.len() > 0 {
+        let keep: Vec<(u64, u32)> = []
+        for (at, m) in t.marks { if at != t.col { keep.push((at, m)) } }
+        t.marks = move keep
+    }
+    for k in 0..w {
+        let x: u32 = if k == 0 { c } else { 0 }
+        if t.col < t.cells.len() { t.cells[t.col] = x } else { t.cells.push(x) }
+        t.col += 1
+    }
+}
+
+priv fn LogText.cut(mut t: LogText, n: u64) { while t.cells.len() > n { let _ = try t.cells.pop() } }
+
+priv fn first_num(par: str, or: u64) -> u64 {
+    let n: u64 = 0
+    let any = false
+    for i in 0..par.len() {
+        let b = par.byte(i)
+        if b < '0' || b > '9' { break }
+        n = std.num.min(n * 10 + (b - '0').to_u64(), 100_000)
+        any = true
+    }
+    if any { n } else { or }
+}
+
+priv fn LogText.csi(mut t: LogText, end: u8, cols: u64, mut out: std.bytes.Bytes) {
+    if end == 'h' || end == 'l' {
+        if !t.par.starts_with("?") { return }
+        let modes: str = t.par[1..t.par.len()].clone()
+        for m in modes.split(";") {
+            if m != "1049" && m != "1047" && m != "47" { continue }
+            if end == 'h' && !t.alt {
+                if !t.blank() { t.emit(mut out) }
+                out.push_str("${t.note}\n")
+            }
+            t.clear()
+            t.alt = end == 'h'
+        }
+        return
+    }
+    if t.alt || t.par.starts_with("?") || t.par.starts_with(">") || t.par.starts_with("<") || t.par.starts_with("=") { return }
+    let n = std.num.max(1, first_num(t.par, 1))
+    let last = t.base + cols - 1
+    if end == 'C' { t.col = std.num.max(t.col, std.num.min(last, t.col + n)) }
+    else if end == 'D' { t.col = if t.col > t.base + n { t.col - n } else { t.base } }
+    else if end == 'G' { t.col = std.num.min(last, t.base + n - 1) }
+    else if end == 'A' {
+        // Al corregir una orden larga la shell sube a los renglones de arriba de la misma línea.
+        let up = std.num.min(t.base, n * cols)
+        t.base -= up
+        t.col -= up
+    } else if end == 'B' { if t.cells.len() > t.base + cols { t.base += cols; t.col += cols } }
+    else if end == 'K' {
+        let how = first_num(t.par, 0)
+        if how == 0 { t.cut(t.col) } else if how == 2 { t.cut(t.base) } else {
+            for i in t.base..std.num.min(t.cells.len(), t.col + 1) { t.cells[i] = 32 }
+        }
+    } else if end == 'J' {
+        if first_num(t.par, 0) == 0 { t.cut(t.col) } else if !t.blank() { t.emit(mut out) }
+    } else if end == 'H' || end == 'f' || end == 'd' {
+        if !t.blank() { t.emit(mut out) } else { t.clear() }
+    } else if end == 'P' {
+        let keep: Vec<u32> = []
+        for i in 0..t.cells.len() { if i < t.col || i >= t.col + n { keep.push(t.cells[i]) } }
+        t.cells = move keep
+    } else if end == '@' {
+        let room = std.num.min(n, cols)
+        let keep: Vec<u32> = []
+        for i in 0..t.cells.len() {
+            if i == t.col { for _ in 0..room { keep.push(32) } }
+            keep.push(t.cells[i])
+        }
+        t.cells = move keep
+    } else if end == 'X' {
+        for i in t.col..std.num.min(t.cells.len(), t.col + n) { t.cells[i] = 32 }
+    }
+}
+
+priv fn LogText.ground(mut t: LogText, c: u8, cols: u64, mut out: std.bytes.Bytes) {
+    if t.need > 0 {
+        if c >= 0x80 && c < 0xC0 {
+            t.utf.push(c)
+            t.need -= 1
+            if t.need == 0 {
+                let s = std.text.from_utf8_lossy(t.utf.view_of())
+                for x in s.chars() { t.put(x, cols, mut out) }
+            }
+            return
+        }
+        t.need = 0
+        t.put(0xFFFD, cols, mut out)
+    }
+    if c >= 0xC2 && c < 0xF5 {
+        t.utf = [c]
+        t.need = if c < 0xE0 { 1 } else if c < 0xF0 { 2 } else { 3 }
+    } else if c >= 0x80 { t.put(0xFFFD, cols, mut out) }
+    else if c >= 32 && c != 127 { t.put(c.to_u32(), cols, mut out) }
+    else if c == 10 { t.emit(mut out) }
+    else if c == 13 { t.col = t.base }
+    else if c == 8 { if t.col > t.base { t.col -= 1 } }
+    else if c == 9 { t.col = std.num.max(t.col, std.num.min(t.base + cols - 1, t.base + ((t.col - t.base) / 8 + 1) * 8)) }
+}
+
+/// Pasa a texto lo que llegó y agrega en `out` los renglones que quedaron completos.
+pub fn LogText.feed(mut t: LogText, data: [u8], width: u64, mut out: std.bytes.Bytes) {
+    let cols = std.num.max(1, width)
+    for c in data {
+        match t.st {
+            .Ground => { if c == 27 { t.st = .Esc } else if !t.alt { t.ground(c, cols, mut out) } }
+            .Esc => {
+                if c == '[' { t.st = .Csi; t.par = "" }
+                else if c == ']' || c == 'P' || c == '_' || c == '^' || c == 'X' { t.st = .Text }
+                else if c >= 0x20 && c < 0x30 { t.st = .One }
+                else if c != 27 { t.st = .Ground }
+            }
+            .One => { if c >= 0x30 { t.st = .Ground } }
+            .Csi => {
+                if c == 27 { t.st = .Esc }
+                else if c >= 0x40 && c < 0x7F { t.csi(c, cols, mut out); t.st = .Ground }
+                else if c >= 0x20 && c < 0x40 { if t.par.len() < 64 { t.par.push(std.text.from_scalar(c.to_u32())) } }
+                else if c == 24 || c == 26 { t.st = .Ground }
+            }
+            .Text => { if c == 7 || c == 24 || c == 26 { t.st = .Ground } else if c == 27 { t.st = .TextEsc } }
+            .TextEsc => {
+                if c == '\\' { t.st = .Ground } else if c == '[' { t.st = .Csi; t.par = "" } else if c == 27 {} else { t.st = .Text }
+            }
+        }
+    }
+}
+
+/// El registro de un panel. Sin `path` no está grabando.
+pub struct Log {
+    pub path: str = "",
+    pub text: LogText = LogText {},
+    /// Renglones que todavía no se escribieron.
+    pub out: std.bytes.Bytes = std.bytes.Bytes.new(),
+    pub at_ns: u64 = 0,
+    /// Todo como llega, con sus colores y movimientos.
+    pub raw: bool = false,
+    /// Sin renglones nuestros: el archivo lo eligió un script y puede leerlo otro programa.
+    pub quiet: bool = false,
+    /// Lo que va delante de cada renglón, con los reemplazos de SecureCRT.
+    pub line: str = "",
+    /// Un archivo por día: el nombre pedido, el camino que dio al empezar y de qué día es el de ahora.
+    pub daily: bool = false,
+    pub want: str = "",
+    pub from: str = "",
+    pub day: u64 = 0,
+}
+
+/// Suma lo que mandó el programa.
+pub fn Log.hear(mut l: Log, data: [u8], cols: u64) { if l.raw { l.out.push_bytes(data) } else { l.text.feed(data, cols, mut l.out) } }
+
+pub fn Log.on(l: Log) -> bool { !l.path.is_empty() }
+
+/// Un nombre que sirve de archivo en cualquier sistema.
+pub fn file_title(title: str) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for c in title.chars() {
+        if n == 60 { break }
+        let bad = c < 32 || c == 127 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+        if out.is_empty() && (c == '.' || c == '-' || c == ' ') { continue }
+        out.push(if bad { "_" } else { std.text.from_scalar(c) })
+        n += 1
+    }
+    let s: str = out.trim().clone()
+    if s.is_empty() { "session" } else { s }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Fecha y hora local, para el nombre del archivo o para adentro. Si no se sabe la zona, en UTC.
+pub fn stamp(sep: str) -> str needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    let d = (try std.time.local(t)).ok() ?? std.time.utc(t)
+    "${d.date.year}-${two(d.date.month.to_u64())}-${two(d.date.day.to_u64())} ${two(d.time.hour.to_u64())}$sep${two(d.time.minute.to_u64())}$sep${two(d.time.second.to_u64())}"
+}
+
+/// Crea un archivo nuevo que solo puede leer el usuario. Nunca pisa uno que ya esté.
+pub fn new_log(dir: str, title: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    if !usable_dir(dir) {
+        if (try std.sys.Fs.create_dir_mode(dir, 0x1C0)).ok() is .None { let _ = try std.sys.Fs.make_dir_all(dir) }
+        if !usable_dir(dir) { return .None }
+    }
+    let base = "${file_title(title)} ${stamp(".")}"
+    for i in 1..100 {
+        let path = std.path.join(dir, if i == 1 { "$base.log" } else { "$base ($i).log" })
+        if (try std.sys.Fs.exists(path)).ok() ?? true { continue }
+        let made: bool = try {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0x180)?
+            std.sys.Fs.close(move fd)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if made { return .Some(path) }
+    }
+    .None
+}
+
+/// Agrega al archivo lo pendiente. Falso si no se pudo.
+pub fn Log.flush(mut l: Log, now: u64) -> bool needs { std.sys.Fs } {
+    l.at_ns = now
+    if !l.on() || l.out.len() == 0 { return true }
+    let ok: bool = try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(l.path), .Append, 0x180)?
+        let r = (try std.sys.Fs.write_all(fd, l.out.view_of())).ok() is .Some(_)
+        std.sys.Fs.close(move fd)?
+        r
+    } catch { std.sys.IoError { .. } => false }
+    l.out.clear()
+    ok
+}
+
+/// Una línea nuestra, con la hora: inicio, corte, reconexión.
+pub fn Log.say(mut l: Log, what: str) needs { std.sys.Clock } {
+    if !l.on() || l.quiet || l.raw { return }
+    l.text.finish(mut l.out)
+    l.out.push_str("[${stamp(":")}] $what\n")
+}

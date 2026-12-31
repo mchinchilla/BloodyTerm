@@ -1,0 +1,181 @@
+/// El protocolo Telnet, sin tocar la red: qué se muestra, qué se contesta y qué se manda por cada tecla.
+namespace bloodyterm
+
+priv const IAC: u8 = 255
+priv const DONT: u8 = 254
+priv const DO: u8 = 253
+priv const WONT: u8 = 252
+priv const WILL: u8 = 251
+priv const SB: u8 = 250
+priv const BRK: u8 = 243
+priv const SE: u8 = 240
+priv const BINARY: u8 = 0
+priv const ECHO: u8 = 1
+priv const SGA: u8 = 3
+priv const TTYPE: u8 = 24
+priv const NAWS: u8 = 31
+priv const TYPED_MAX: u64 = 4096
+
+@derive(Copy, Eq, Show)
+priv enum Step { Data, Command, Option(u8), Sub, SubCommand }
+
+pub struct Telnet {
+    pub rows: u16 = 24,
+    pub cols: u16 = 80,
+    priv step: Step = .Data,
+    /// El último byte fue un retorno: el nulo que lo sigue no es un dato.
+    priv cr: bool = false,
+    /// Opciones encendidas de cada lado, y las que pedimos y todavía no contestaron.
+    priv mine: Vec<u8> = [],
+    priv theirs: Vec<u8> = [],
+    priv asked: Vec<u8> = [],
+    priv wanted: Vec<u8> = [],
+    priv sub: Vec<u8> = [],
+    /// Renglón a medio escribir, mientras el servidor no se haga cargo de las teclas.
+    priv line: Vec<u8> = [],
+}
+
+priv fn in_list(list: Vec<u8>, x: u8) -> bool { for y in list { if y == x { return true } }; false }
+
+priv fn without(list: Vec<u8>, x: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in list { if y != x { out.push(y) } }
+    out
+}
+
+priv fn put(mut out: Vec<u8>, bytes: [u8]) { for b in bytes { out.push(b) } }
+
+/// El servidor se hace cargo de cada tecla. Si no, se manda de a un renglón, como hace `telnet`.
+priv fn Telnet.by_key(t: Telnet) -> bool { in_list(t.theirs, ECHO) || in_list(t.theirs, SGA) }
+
+priv fn Telnet.echoes(t: Telnet) -> bool { !in_list(t.theirs, ECHO) }
+
+/// Un servidor telnet de verdad suele esperar que empiece el cliente. En otros puertos no se manda nada sin que lo pidan.
+pub fn Telnet.begin(mut t: Telnet, mut send: Vec<u8>) {
+    for o in [NAWS, TTYPE] { t.asked.push(o); put(mut send, [IAC, WILL, o]) }
+    t.wanted.push(SGA)
+    put(mut send, [IAC, DO, SGA])
+}
+
+priv fn Telnet.size(t: Telnet, mut send: Vec<u8>) {
+    put(mut send, [IAC, SB, NAWS])
+    for n in [t.cols, t.rows] {
+        for b in [(n / 256).to_u8(), (n % 256).to_u8()] { send.push(b); if b == IAC { send.push(b) } }
+    }
+    put(mut send, [IAC, SE])
+}
+
+pub fn Telnet.resize(mut t: Telnet, rows: u16, cols: u16, mut send: Vec<u8>) {
+    if t.rows == rows && t.cols == cols { return }
+    t.rows = rows
+    t.cols = cols
+    if in_list(t.mine, NAWS) { t.size(mut send) }
+}
+
+/// Contesta solo cuando algo cambia: así dos programas no se quedan contestándose para siempre.
+priv fn Telnet.option(mut t: Telnet, verb: u8, o: u8, mut send: Vec<u8>) {
+    if verb == WILL {
+        if in_list(t.theirs, o) { return }
+        let ours = in_list(t.wanted, o)
+        t.wanted = without(t.wanted, o)
+        if o == ECHO || o == SGA || o == BINARY {
+            t.theirs.push(o)
+            if !ours { put(mut send, [IAC, DO, o]) }
+        } else { put(mut send, [IAC, DONT, o]) }
+    } else if verb == WONT {
+        t.wanted = without(t.wanted, o)
+        if in_list(t.theirs, o) { t.theirs = without(t.theirs, o); put(mut send, [IAC, DONT, o]) }
+    } else if verb == DO {
+        if in_list(t.mine, o) { return }
+        let ours = in_list(t.asked, o)
+        t.asked = without(t.asked, o)
+        if o == TTYPE || o == NAWS || o == SGA || o == BINARY {
+            t.mine.push(o)
+            if !ours { put(mut send, [IAC, WILL, o]) }
+            if o == NAWS { t.size(mut send) }
+        } else { put(mut send, [IAC, WONT, o]) }
+    } else {
+        t.asked = without(t.asked, o)
+        if in_list(t.mine, o) { t.mine = without(t.mine, o); put(mut send, [IAC, WONT, o]) }
+    }
+}
+
+/// Lo que llega del servidor: lo que hay que mostrar va a `show` y lo que hay que contestar a `send`.
+pub fn Telnet.receive(mut t: Telnet, bytes: [u8], mut show: Vec<u8>, mut send: Vec<u8>) {
+    for b in bytes {
+        match t.step {
+            .Data => {
+                if b == IAC { t.step = .Command; continue }
+                let after = t.cr
+                t.cr = b == 13
+                if after && b == 0 { continue }
+                show.push(b)
+            }
+            .Command => {
+                t.step = .Data
+                if b == IAC { t.cr = false; show.push(b) }
+                else if b >= WILL { t.step = .Option(b) }
+                else if b == SB { t.sub = []; t.step = .Sub }
+            }
+            .Option(verb) => { t.step = .Data; t.option(verb, b, mut send) }
+            .Sub => { if b == IAC { t.step = .SubCommand } else if t.sub.len() < 512 { t.sub.push(b) } }
+            .SubCommand => {
+                if b == IAC { if t.sub.len() < 512 { t.sub.push(b) }; t.step = .Sub; continue }
+                t.step = .Data
+                if b == SE && t.sub.len() >= 2 && t.sub[0] == TTYPE && t.sub[1] == 1 && in_list(t.mine, TTYPE) {
+                    put(mut send, [IAC, SB, TTYPE, 0])
+                    put(mut send, std.bytes.of_str("XTERM-256COLOR").view_of())
+                    put(mut send, [IAC, SE])
+                }
+            }
+        }
+    }
+    // El servidor tomó las teclas con un renglón a medias: ya se vio acá, así que le toca a él.
+    if t.by_key() && !t.line.is_empty() {
+        let rest = move t.line
+        t.line = []
+        for b in rest { t.key(b, mut send) }
+    }
+}
+
+priv fn Telnet.key(t: Telnet, b: u8, mut send: Vec<u8>) {
+    send.push(b)
+    if b == IAC { send.push(b) }
+    // Un retorno solo se manda seguido de un nulo, salvo en modo binario.
+    if b == 13 && !in_list(t.mine, BINARY) { send.push(0) }
+}
+
+/// Lo que se tecleó. Si el servidor no lo repite en pantalla se muestra acá.
+pub fn Telnet.typed(mut t: Telnet, bytes: [u8], mut show: Vec<u8>, mut send: Vec<u8>) {
+    let skip: u8 = 0
+    for b in bytes {
+        if t.by_key() {
+            t.key(b, mut send)
+            if t.echoes() { if b == 13 { put(mut show, [13, 10]) } else if b >= 32 && b != 127 { show.push(b) } }
+            continue
+        }
+        // Las flechas y demás teclas especiales no sirven para corregir un renglón.
+        if skip == 1 { skip = if b == '[' || b == 'O' { 2 } else { 0 }; continue }
+        if skip == 2 { if b >= 64 { skip = 0 }; continue }
+        if b == 27 { skip = 1; continue }
+        if b == 13 {
+            for x in t.line { send.push(x); if x == IAC { send.push(x) } }
+            put(mut send, [13, 10])
+            put(mut show, [13, 10])
+            t.line = []
+        } else if b == 127 || b == 8 {
+            let gone = false
+            while let_go(mut t.line) is .Some(x) { if x < 128 || x >= 192 { gone = true; break } }
+            if gone { put(mut show, [8, 32, 8]) }
+        } else if b == 3 || b == 4 {
+            // Ctrl+C y Ctrl+D van solos y descartan lo escrito.
+            t.line = []
+            send.push(b)
+            put(mut show, [13, 10])
+        } else if (b >= 32 || b == 9) && t.line.len() < TYPED_MAX { t.line.push(b); show.push(b) }
+    }
+}
+
+priv fn let_go(mut list: Vec<u8>) -> Option<u8> { (try list.pop()).ok() }
+
+pub fn telnet_break(mut send: Vec<u8>) { put(mut send, [IAC, BRK]) }

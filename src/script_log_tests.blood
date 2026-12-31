@@ -1,0 +1,84 @@
+namespace bloodyterm
+
+priv fn named(raw: str) -> str {
+    let env: Vec<(str, str)> = [("CASA", "/c"), ("Y", "mal"), ("TMPDIR", "/tmp/x/")]
+    log_name(raw, LogNames { session: "Web/1", host: "10.0.0.1", now: std.time.utc(std.time.Timestamp { ns: 1_234_567_890_042_000_000 }), env })
+}
+
+test "el nombre del registro se arma como en SecureCRT" {
+    assert named("%Y-%M-%D--%h-%m-%s.%t-%S(%H).txt") == "2009-02-13--23-31-30.042-Web_1(10.0.0.1).txt"
+    assert named("%Y%M%D%h%m%s") == "20090213233130" && named("%CASA%/%S.log") == "/c/Web_1.log" && named("%TEMP%/a") == "/tmp/x//a"
+    assert named("100%% %z %NADA% %") == "100% %z %NADA% %"
+}
+
+test "el archivo del registro cae donde se pidió" {
+    assert log_place("a.log", "/r", "/h") == .Some("/r/a.log") && log_place("~/x/a.log", "/r", "/h") == .Some("/h/x/a.log") && log_place("/z/a.log", "/r", "/h") == .Some("/z/a.log")
+    assert log_place("/t\\a.log", "/r", "/h") == .Some("/t/a.log")
+    for bad in ["", " ", "C:\\TEMP\\a.log", "\\\\srv\\a.log", "/tmp/", "a\nb"] { assert log_place(bad, "/r", "/h") is .None }
+}
+
+test "el filtro de archivos se entiende como en SecureCRT" {
+    assert filter_exts("INI Files (*.ini)|*.ini||") == ["ini"] && filter_exts("a|*.dat|b|*.XML;*.dat||") == ["dat", "xml"]
+    assert filter_exts("CSV (*.csv)|*.txt;*.csv|All files (*.*)|*.*").is_empty() && filter_exts("").is_empty() && filter_exts("x|report*||").is_empty()
+}
+
+@target(os: "macos")
+test "registrar pisa o agrega, y en crudo guarda todo" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let path = std.path.join(d, "nueva/a.log")
+        assert open_log(path, false)
+        assert std.sys.Fs.stat(path)?.mode.to_u32() & 0x1FF == 0x180
+        let l = Log { path: path.clone(), quiet: true }
+        l.say("no va")
+        l.hear(std.bytes.of_str("\x1b[31muno\x1b[0m\r\n").view_of(), 80)
+        assert l.flush(1) && std.sys.Fs.read_text(path)? == "uno\n"
+        // Agrega, y en crudo.
+        assert open_log(path, true)
+        let c = Log { path: path.clone(), raw: true }
+        c.say("no va")
+        c.hear(std.bytes.of_str("\x1b[31mdos\r\n").view_of(), 80)
+        assert c.flush(1) && std.sys.Fs.read_text(path)? == "uno\n\x1b[31mdos\r\n"
+        assert open_log(path, false) && std.sys.Fs.read_text(path)?.is_empty()
+        // Una carpeta no es un archivo.
+        assert !open_log(d, true)
+    }
+}
+
+@target(os: "macos")
+test "un script registra, agrega un comentario y elige un archivo" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = std.path.join(tmp.path().clone(), "g.py")
+        // Las mismas llamadas que AddCommentToLog.py e ImportKeywordHighlightINI.py.
+        std.sys.write_text(path, r##"tab = crt.GetScriptTab()
+assert tab.Session.LogFileName == "/x/a.log" and tab.Session.Logging == True
+tab.Session.Log(False)
+tab.Session.Log(True, True)
+tab.Session.Log(True, False, True)
+crt.Session.LogFileName = "b.log"
+crt.Session.LogUsingSessionOptions()
+p = crt.Dialog.FileOpenDialog(title="Select", filter="INI Files (*.ini)|*.ini||")
+assert p == ''
+crt.Dialog.FileOpenDialog("a", "b", "c", "d")
+"##)?
+        let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+        let did: Vec<str> = []
+        let since = std.sys.Clock.now()
+        while elapsed(since, std.sys.Clock.now()) < 20_000_000_000 {
+            let .Some(n) = p.next(50_000_000) else { continue }
+            match n {
+                .Ended { ok, .. } => { did.push(if ok { "fin" } else { "mal" }); break }
+                .Ask(q) => {
+                    if q.op != "info" { did.push("${q.op} ${q.n} ${q.text}/${q.title}/${q.value}/${q.data}") }
+                    p.reply(std.json.encode(ScriptReply { logging: true, log: "/x/a.log" }))
+                }
+            }
+        }
+        ScriptProc.abort(move p)
+        assert did == ["unlog 0 ///", "log 1 ///", "log 2 ///", "logname 0 ///b.log", "log 5 ///", "pick 0 Select///INI Files (*.ini)|*.ini||", "pick 0 a/b/c/d", "fin"]
+    }
+}

@@ -1,0 +1,188 @@
+/// Permisos de carpetas con todo lo que tienen adentro. Los enlaces no se tocan nunca, ni ellos ni lo que apuntan.
+/// Al bajar se da lo que haga falta para poder entrar; lo que se saca, de adentro hacia afuera.
+namespace bloodyterm
+
+@derive(Copy, Eq, Show)
+pub enum Scope { All, Folders, Files }
+
+/// Ejecutar, o entrar en una carpeta: para el dueño, el grupo y los demás.
+pub const X_BITS: u32 = 0x49
+/// Lo que el dueño necesita para mirar adentro de una carpeta.
+priv const OPEN_BITS: u32 = 0x140
+pub const MODES_CUT: str = "It stopped halfway: part of it already has the new permissions"
+
+/// Con qué permisos queda algo, o nada si no le toca. Con `All`, a un archivo solo se le da ejecutar si ya lo tenía
+/// alguien: si no, 755 volvería programas a todos los textos.
+pub fn mode_in_tree(cur: u32, dir: bool, put: u32, drop: u32, scope: Scope) -> Option<u32> {
+    if scope is .Files && dir || scope is .Folders && !dir { return .None }
+    let give = if scope is .All && !dir && cur & X_BITS == 0 { put & (RWX - X_BITS) } else { put }
+    .Some(new_mode(cur, give, drop))
+}
+
+priv fn grant_of(put: u32, scope: Scope) -> u32 { if scope is .Files { 0 } else { put & OPEN_BITS } }
+
+/// Lo mismo que `change_modes` con carpetas enteras.
+pub fn Sftp.change_tree(mut s: Sftp, paths: Vec<str>, put: u32, drop: u32, scope: Scope, say: (move News) -> (), go: () -> bool) needs { std.sys.Clock } fails { Fault } {
+    for root in paths {
+        let name = base_name(root)
+        say(.Moving { done: 0, total: 0, left: 0, name: name.clone() })
+        let r: Result<(), Fault> = try s.change_root(root, put, drop, scope, say, go)
+        match r {
+            .Ok(_) => {}
+            .Err(.Lost(t)) => fail Fault.Lost(t),
+            .Err(.Cancelled) => { say(.Skipped { what: name, why: MODES_CUT, n: 1 }); fail .Cancelled }
+            .Err(f) => say(.Skipped { what: name, why: f.text(), n: 1 }),
+        }
+    }
+}
+
+priv fn Sftp.change_root(mut s: Sftp, root: str, put: u32, drop: u32, scope: Scope, say: (move News) -> (), go: () -> bool) needs { std.sys.Clock } fails { Fault } {
+    let name = base_name(root)
+    let ftp = s.over_ftp()
+    let .Some(a) = s.lstat(root)? else { fail Fault.Local("No such file") }
+    if a.is_link() { fail Fault.Local("Links are left as they are") }
+    let top = Found { rel: "", dir: a.is_dir(), link: false, size: 0, mode: a.mode }
+    if a.is_dir() {
+        let grant = grant_of(put, scope)
+        let whole: u32 = if grant != 0 && put | drop == RWX { put } else { 0 }
+        if opening_mode(known_mode(a.mode, ftp), grant, whole) is .Some(m) { s.set_mode(root, m)?; top.mode = a.mode & 0xF000 | m }
+        let (list, hidden) = s.walk(root, go, [], grant, whole)?
+        if hidden > 0 { say(.Skipped { what: name.clone(), why: "It has names that cannot be handled", n: hidden }) }
+        for f in list { if !f.bad.is_empty() { say(.Skipped { what: f.rel.clone(), why: f.bad.clone(), n: 1 }) } }
+        // Lo de una misma carpeta está junto, y lo de adentro va después que su carpeta: se recorre al revés.
+        let total = list.len() + 1
+        let end = list.len()
+        while end > 0 {
+            if !go() { fail .Cancelled }
+            let dir = remote_parent_rel(list[end - 1].rel)
+            let start = end - 1
+            while start > 0 && end - start < 500 && remote_parent_rel(list[start - 1].rel) == dir { start -= 1 }
+            say(.Moving { done: list.len() - end, total, left: end + 1, name: if dir.is_empty() { name.clone() } else { base_name(dir) } })
+            s.change_some(root, list.slice(start, end), far_path(root, dir), put, drop, scope, say)?
+            end = start
+        }
+    }
+    if known_mode(top.mode, ftp) is .None && put | drop != RWX { fail Fault.Local("The server does not say what permissions it has") }
+    let cur = known_mode(top.mode, ftp) ?? 0
+    let .Some(want) = mode_in_tree(cur, top.dir, put, drop, scope) else { return }
+    if want == cur && known_mode(top.mode, ftp) is .Some(_) { return }
+    s.set_mode(root, want)?
+    if s.lstat(root)? is .Some(b) && known_mode(b.mode, ftp) is .Some(now) && now != want { fail Fault.Local("The server left it with other permissions") }
+}
+
+priv fn far_path(root: str, rel: str) -> str { if rel.is_empty() { root.clone() } else { remote_join(root, rel) } }
+priv fn near_path(root: str, rel: str) -> str { if rel.is_empty() { root.clone() } else { std.path.join(root, rel) } }
+
+pub fn remote_parent_rel(rel: str) -> str {
+    let end = rel.len()
+    while end > 0 && rel.byte(end - 1) != '/' { end -= 1 }
+    if end == 0 { "" } else { rel[0..end - 1].clone() }
+}
+
+/// Cambia cosas de una misma carpeta, `dir`, y después la vuelve a mirar para ver si quedaron así.
+priv fn Sftp.change_some(mut s: Sftp, root: str, some: Vec<Found>, dir: str, put: u32, drop: u32, scope: Scope, say: (move News) -> ()) needs { std.sys.Clock } fails { Fault } {
+    let ftp = s.over_ftp()
+    let todo: Vec<(str, u32)> = []
+    for f in some {
+        if f.link { continue }
+        let old = known_mode(f.mode, ftp)
+        let .Some(want) = mode_in_tree(old ?? 0, f.dir, put, drop, scope) else { continue }
+        if old is .None && put | drop != RWX { say(.Skipped { what: f.rel.clone(), why: "The server does not say what permissions it has", n: 1 }); continue }
+        if old is .Some(o) && o == want { continue }
+        todo.push((f.rel.clone(), want))
+    }
+    if todo.is_empty() { return }
+    let wants: std.Map<str, u32> = std.Map.new<str, u32>()
+    let at: u64 = 0
+    while at < todo.len() {
+        let part = todo.slice(at, std.num.min(todo.len(), at + 32))
+        at += 32
+        let full: Vec<(str, u32)> = []
+        for (rel, m) in part { full.push((remote_join(root, rel), m)) }
+        let said = s.set_modes(full)?
+        for i in 0..part.len() {
+            if said[i].is_empty() { wants.insert(base_name(part[i].0), part[i].1) }
+            // No todos los servidores muestran al listar qué es un enlace: se supo recién ahora, y no se tocó.
+            else if said[i] != "Links are left as they are" { say(.Skipped { what: part[i].0.clone(), why: said[i].clone(), n: 1 }) }
+        }
+    }
+    if wants.is_empty() { return }
+    let r: Result<(Vec<Entry>, u64), Fault> = try s.list(dir)
+    match move r {
+        .Err(.Lost(t)) => fail Fault.Lost(t),
+        .Err(f) => say(.Skipped { what: base_name(dir), why: f.text(), n: 1 }),
+        .Ok((list, _)) => for e in list {
+            if wants.lookup_str(e.name) is .Some(w) && known_mode(e.mode, ftp) is .Some(now) && now != w { say(.Skipped { what: e.name.clone(), why: "The server left it with other permissions", n: 1 }) }
+        },
+    }
+}
+
+/// Carpetas enteras de este equipo.
+pub fn change_tree_here(paths: Vec<str>, put: u32, drop: u32, scope: Scope, say: (move News) -> (), go: () -> bool) needs { std.sys.Fs, std.sys.Process } {
+    let grant = grant_of(put, scope)
+    for root in paths {
+        let name = base_name(root)
+        say(.Moving { done: 0, total: 0, left: 0, name: name.clone() })
+        let .Some(st) = (try std.sys.Fs.lstat(root)).ok() else { say(.Skipped { what: name, why: "No such file", n: 1 }); continue }
+        if st.kind is .Symlink { say(.Skipped { what: name, why: "Links are left as they are", n: 1 }); continue }
+        let list: Vec<Found> = [Found { rel: "", dir: st.kind is .Dir, link: false, size: 0, mode: st.mode.to_u32() }]
+        let i: u64 = 0
+        let stopped = false
+        while i < list.len() {
+            let k = i
+            i += 1
+            if !list[k].dir || list[k].link { continue }
+            if !go() { stopped = true; break }
+            let rel: str = list[k].rel.clone()
+            let path = near_path(root, rel)
+            if list[k].mode & grant != grant && set_here((list[k].mode | grant) & ALL_BITS, [path.clone()]) { list[k].mode |= grant }
+            let r: Result<Vec<Entry>, std.sys.IoError> = try list_local(path)
+            match move r {
+                .Ok(more) => { if (try add_found(mut list, rel, more.view_of())).err() is .Some(f) { say(.Skipped { what: name.clone(), why: f.text(), n: 1 }); stopped = true; break } }
+                .Err(e) => say(.Skipped { what: if rel.is_empty() { name.clone() } else { rel }, why: e.kind.message(), n: 1 }),
+            }
+        }
+        // Primero los archivos y después las carpetas, de adentro hacia afuera. Los que quedan igual van en una sola orden.
+        let groups: Vec<(u32, bool, Vec<str>)> = []
+        for want_dir in [false, true] {
+            let last: std.Map<u64, u64> = std.Map.new<u64, u64>()
+            for j in 0..list.len() {
+                let f = list[list.len() - 1 - j]
+                if stopped || f.link || f.dir != want_dir { continue }
+                let cur = f.mode & ALL_BITS
+                let .Some(want) = mode_in_tree(cur, f.dir, put, drop, scope) else { continue }
+                if want == cur { continue }
+                let g = groups.len()
+                // El orden entre carpetas importa: solo se juntan las seguidas.
+                if want_dir { if g > 0 && groups[g - 1].1 && groups[g - 1].0 == want && groups[g - 1].2.len() < 100 { g -= 1 } }
+                else if last.lookup(want.to_u64()) is .Some(x) && groups[x].2.len() < 100 { g = x }
+                if g == groups.len() { groups.push((want, want_dir, [])); last.insert(want.to_u64(), g) }
+                groups[g].2.push(near_path(root, f.rel))
+            }
+        }
+        let total: u64 = 0
+        for g in groups { total += g.2.len() }
+        let done: u64 = 0
+        for (mode, dirs, some) in groups {
+            if !go() { stopped = true; break }
+            say(.Moving { done, total, left: total - done, name: base_name(some[0]) })
+            done += some.len()
+            if set_here(mode, some) { continue }
+            // Con varios el error no dice cuáles: se prueban de a uno, en el mismo orden.
+            for x in some { if !set_here(mode, [x.clone()]) && !(dirs && is_mode(x, mode)) { say(.Skipped { what: base_name(x), why: "Could not change its permissions", n: 1 }) } }
+        }
+        if stopped { say(.Skipped { what: name, why: MODES_CUT, n: 1 }); return }
+    }
+}
+
+priv fn is_mode(path: str, mode: u32) -> bool needs { std.sys.Fs } { (try std.sys.Fs.lstat(path)).ok() is .Some(st) && st.mode.to_u32() & ALL_BITS == mode }
+
+/// Pone los mismos permisos a varios de este equipo. Antes mira que ninguno se haya vuelto un enlace.
+priv fn set_here(mode: u32, paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, octal_of(mode))
+    let n: u64 = 0
+    for x in paths { if (try std.sys.Fs.lstat(x)).ok() is .Some(st) && !(st.kind is .Symlink) { std.sys.arg(mut cmd, x); n += 1 } }
+    if n > 0 && (try std.sys.Process.run(cmd)).ok() is .None { return false }
+    n == paths.len()
+}

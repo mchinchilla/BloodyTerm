@@ -1,0 +1,230 @@
+namespace bloodyterm
+
+/// Atiende a un script como lo haría la ventana, con las sesiones en memoria. Devuelve lo que mostró.
+priv fn play_conf(dir: str, mut hosts: Vec<Host>, code: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "conf.py")
+    std.sys.write_text(path, code)?
+    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let said: Vec<str> = []
+    let drafts: Vec<Host> = []
+    let def = Host { id: 0, name: "Default", host: "" }
+    let since = std.sys.Clock.now()
+    while elapsed(since, std.sys.Clock.now()) < 20_000_000_000 {
+        let .Some(n) = p.next(50_000_000) else { continue }
+        match n {
+            .Ended { ok, .. } => { said.push(if ok { "fin" } else { "mal" }); break }
+            .Ask(q) => {
+                let back = ScriptReply {}
+                match q.op {
+                    "say" => said.push(q.text.clone()),
+                    "fail" => said.push("falla ${q.line} ${q.text}"),
+                    "confno" => { back.why = "no"; back.text = q.value.clone() }
+                    "confs" => { back.text = std.path.join(dir, "securecrt"); for h in hosts { back.rows.push(conf_path(h)); back.rows.push(std.json.encode(h)) }; back.rows.push("Default"); back.rows.push(std.json.encode(def)) }
+                    "conf" => {
+                        back.title = "/s"
+                        match conf_find(hosts.view_of(), drafts.view_of(), def, q.value) {
+                            .Ok(h) => { back.data = std.json.encode(h); back.text = conf_path(h); back.up = true }
+                            .Err(e) => { back.why = "no"; back.text = e.clone() }
+                        }
+                    }
+                    "confsave" => {
+                        let patch = (try std.json.decode<ConfPatch>(q.data)).ok() ?? ConfPatch { kind: "roto" }
+                        match conf_save(hosts.view_of(), drafts.view_of(), def, q.value, q.text, patch) {
+                            .Ok(.Default(h)) => { def = h.clone(); back.text = "Default" }
+                            .Ok(.Draft(h)) => { drafts.push(h.clone()); back.text = conf_path(h) }
+                            .Ok(.Session(h)) => {
+                                drafts = []
+                                back.text = conf_path(h)
+                                let at: Option<u64> = .None
+                                for i in 0..hosts.len() { if h.id != 0 && hosts[i].id == h.id { at = .Some(i) } }
+                                if at is .Some(i) { hosts[i] = h.clone() } else { let x = h.clone(); x.id = hosts.len() + 1; hosts.push(move x) }
+                            }
+                            .Err(e) => { back.why = "no"; back.text = e.clone() }
+                        }
+                    }
+                    _ => said.push("? ${q.op}"),
+                }
+                p.reply(std.json.encode(back))
+            }
+        }
+    }
+    ScriptProc.abort(move p)
+    said
+}
+
+priv fn conf_hosts() -> Vec<Host> {
+    [Host { id: 1, name: "uno", folder: "Casa", host: "web1", user: "ana", secret: true, key: "~/k", jump: "salto", tunnels: "D1080", script: "x.py" },
+     Host { id: 2, name: "sw", host: "router", kind: "telnet" }]
+}
+
+@target(os: "macos")
+test "un script lee y cambia una sesión sin tocar lo demás" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let hosts = conf_hosts()
+        let said = play_conf(tmp.path(), mut hosts, r##"say = crt.Dialog.MessageBox
+c = crt.OpenSessionConfiguration("casa\\uno")
+c.Save()
+g = c.GetOption
+say("%s %s %s %s %s %s" % (g("Protocol Name"), g("Hostname"), g("Username"), g("[SSH2] Port"), g("Session Password Saved"), g("Script Filename V2")))
+c.SetOption("[SSH2] Port", 22)
+c.SetOption("Description", ["uno", "dos ñ"])
+c.SetOption("Scrollback", 9000)
+c.Save()
+c = crt.OpenSessionConfiguration("Casa/uno")
+say(repr((c.GetOption("Description"), c.GetOption("Scrollback"), c.GetOption("Session Password Saved"))))
+for k, v in (("Password", "x"), ("Session Password Saved", False)):
+    try: c.SetOption(k, v); say("mal")
+    except Exception as e: say(str(e))
+try: c.GetOption("Nada Que Ver"); say("mal")
+except Exception as e: say(str(e))
+try: crt.OpenSessionConfiguration("uno"); say("mal")
+except Exception as e: say(str(e))
+"##)?
+        assert said == ["SSH2 web1 ana 22 True /s/x.py", "(['uno', 'dos ñ'], 9000, True)", "pass", "pass", "crt.Session.Config \"Nada Que Ver\"", "There is no saved session with that name", "fin"]
+        let want = conf_hosts()
+        assert hosts[0].port == 0 && hosts[0].secret && hosts[0].jump == "salto" && hosts[0].tunnels == "D1080" && hosts[0].script == "x.py" && hosts[0].crt.contains("dos ñ")
+        assert hosts[1] == want[1] && hosts.len() == 2
+    }
+}
+
+@target(os: "macos")
+test "cambiar la dirección o el protocolo desde un script suelta la contraseña" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        for (k, v) in [("Hostname", "'otro'"), ("Username", "'eva'"), ("[SSH2] Port", "2200"), ("Protocol Name", "'Telnet'")] {
+            let hosts = conf_hosts()
+            assert play_conf(tmp.path(), mut hosts, "c = crt.OpenSessionConfiguration('Casa/uno')\nc.SetOption('$k', $v)\nc.Save()\n")? == ["fin"]
+            assert !hosts[0].secret && hosts[0].id == 1 && hosts.len() == 2
+        }
+        // Lo que no se puede usar no cambia nada.
+        for (k, v) in [("Protocol Name", "'SSH1'"), ("[SSH2] Port", "99999"), ("[SSH2] Port", "'x'"), ("Hostname", "'-oProxyCommand=x'"), ("Hostname", "''")] {
+            let hosts = conf_hosts()
+            let said = play_conf(tmp.path(), mut hosts, "c = crt.OpenSessionConfiguration('Casa/uno')\nc.SetOption('$k', $v)\nc.Save()\n")?
+            assert said.len() == 2 && said[0].starts_with("falla 3") && hosts == conf_hosts()
+        }
+        // Copiarla con otro nombre conserva la contraseña, que es de la misma dirección.
+        let hosts = conf_hosts()
+        assert play_conf(tmp.path(), mut hosts, "c = crt.OpenSessionConfiguration('Casa/uno')\nc.Save('Casa/Nueva/dos')\nc.SetOption('Hostname', 'web3')\nc.Save('/tres')\n")? == ["fin"]
+        assert hosts.len() == 4 && hosts[2].folder == "Casa/Nueva" && hosts[2].name == "dos" && hosts[2].secret && hosts[3].name == "tres" && hosts[3].folder.is_empty() && !hosts[3].secret && hosts[0] == conf_hosts()[0]
+    }
+}
+
+@target(os: "macos")
+test "crear sesiones como los importadores de SecureCRT" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let hosts = conf_hosts()
+        let said = play_conf(tmp.path(), mut hosts, r##"import os
+say = crt.Dialog.MessageBox
+def path(v):
+    c = crt.OpenSessionConfiguration("Default"); old = c.GetOption("Upload Directory V2")
+    c.SetOption("Upload Directory V2", v); c.Save()
+    c = crt.OpenSessionConfiguration("Default"); got = c.GetOption("Upload Directory V2")
+    c.SetOption("Upload Directory V2", old); c.Save()
+    return got
+root = path("${VDS_CONFIG_PATH}")
+say(root[len(os.path.dirname(crt.ScriptFullName)):] + " " + path("${VDS_CONFIG_PATH}")[-9:])
+found = []
+for d, _, files in os.walk(root): found += [os.path.relpath(os.path.join(d, f), root) for f in files]
+say(" ".join(sorted(found)))
+d = crt.OpenSessionConfiguration("Default")
+d.SetOption("Protocol Name", "SSH2"); d.Save("Rack/a")
+c = crt.OpenSessionConfiguration("Rack/a"); c.SetOption("Hostname", "10.0.0.1"); c.SetOption("[SSH2] Port", 2222); c.Save()
+os.makedirs(root + "/Sessions/Rack", exist_ok=True)
+with open(root + "/Sessions/Rack/b.ini", "w") as f: f.write('S:"Hostname"=\nD:"Port"=00000017\nS:"Protocol Name"=Telnet\n')
+c = crt.OpenSessionConfiguration("Rack/b")
+say(c.GetOption("Protocol Name")); c.SetOption("Hostname", "10.0.0.2"); c.SetOption("Port", 2323); c.Save()
+say(open(root + "/Sessions/Rack/b.ini").read().split("\n")[1])
+d = crt.OpenSessionConfiguration("Default"); d.SetOption("Protocol Name", "Serial"); d.SetOption("Com Port", "/dev/cu.usb")
+d.SetOption("Baud Rate", 115200.0); d.SetOption("Data Bits", "7"); d.SetOption("Parity", "2"); d.SetOption("CTS Flow", 1); d.SetOption("RTS Flow Control", 2); d.Save("cable")
+c = crt.OpenSessionConfiguration("cable"); say("%s %s %s" % (c.GetOption("Baud Rate"), c.GetOption("Parity"), c.GetOption("CTS Flow")))
+try: crt.OpenSessionConfiguration("Default").Save("../fuera")
+except Exception as e: say(str(e))
+"##)?
+        assert said == ["/securecrt securecrt", "Sessions/Casa/uno.ini Sessions/Default.ini Sessions/sw.ini", "Telnet", "S:\"Hostname\"=10.0.0.2", "115200 2 1", "That session name is not valid", "fin"]
+        assert hosts.len() == 5 && hosts[2].address() == "10.0.0.1:2222" && hosts[2].folder == "Rack" && hosts[3].kind == "telnet" && hosts[3].address() == "10.0.0.2:2323"
+        assert hosts[4].address() == "/dev/cu.usb 115200" && hosts[4].frame == "7E1" && hosts[4].flow == "rtscts"
+        for h in hosts { assert h.problem().is_empty() }
+        assert hosts[0] == conf_hosts()[0]
+    }
+}
+
+@target(os: "macos")
+test "un script recorre y cambia también las sesiones sin nombre" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let hosts: Vec<Host> = [Host { id: 1, name: "", host: "web9", user: "ana", port: 2200, secret: true }, Host { id: 2, name: "", folder: "Rack", host: "sw", kind: "telnet" }, Host { id: 3, name: "", host: "/dev/cu.usb", kind: "serial" }]
+        let said = play_conf(tmp.path(), mut hosts, r##"import os
+say = crt.Dialog.MessageBox
+c = crt.OpenSessionConfiguration("Default"); c.SetOption("Upload Directory V2", "${VDS_CONFIG_PATH}"); c.Save()
+root = crt.OpenSessionConfiguration("Default").GetOption("Upload Directory V2") + "/Sessions"
+found = sorted(os.path.relpath(os.path.join(d, f), root)[:-4] for d, _, fs in os.walk(root) for f in fs)
+for p in found:
+    if p == "Default": continue
+    c = crt.OpenSessionConfiguration(p)
+    if c.GetOption("Protocol Name") == "Serial": c.SetOption("Com Port", "/dev/cu.dos")
+    else: c.SetOption("Hostname", "nuevo")
+    if p.startswith("ana"): c.SetOption("Identity Filename V2", "${VDS_USER_DATA_PATH}\\claves\\id")
+    c.Save()
+    say(p + " > " + (c.GetOption("Com Port") if c.GetOption("Protocol Name") == "Serial" else c.GetOption("Hostname")))
+"##)?
+        assert said == ["Rack/sw > nuevo", "ana@web9:2200 > nuevo", "dev/cu.usb 9600 > /dev/cu.dos", "fin"]
+        assert hosts.len() == 3 && hosts[0].name.is_empty() && hosts[0].address() == "ana@nuevo:2200" && !hosts[0].secret && hosts[0].key.ends_with("/Documents/claves/id")
+        assert hosts[1].address() == "nuevo" && hosts[1].folder == "Rack" && hosts[2].host == "/dev/cu.dos"
+    }
+}
+
+@target(os: "macos")
+test "un script elige los renglones y el registro de una sesión" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let hosts = conf_hosts()
+        // Lo que se guardó cuando todavía no tenía efecto.
+        hosts[1].crt = "{\"Scrollback\": 7000, \"Emulation\": \"VT100\"}"
+        let said = play_conf(tmp.path(), mut hosts, r##"say = crt.Dialog.MessageBox
+c = crt.OpenSessionConfiguration("Casa/uno"); g = c.GetOption
+old = g("Scrollback")
+say(repr((old, g("Start Log Upon Connect"), g("Log Filename V2"), g("Raw Log"))))
+c.SetOption("Scrollback", 128000); c.SetOption("Start Log Upon Connect", 1); c.SetOption("Log Filename V2", "%F/%S.log"); c.SetOption("Raw Log", True); c.SetOption("Custom Log Message Each Line", "[%h:%m] "); c.SetOption("New Log File At Midnight", 1)
+c.Save()
+c = crt.OpenSessionConfiguration("Casa/uno"); g = c.GetOption
+say(repr((g("Scrollback"), g("Start Log Upon Connect"), g("Log Filename V2"), g("Raw Log"))))
+c.Save("Casa/dos")
+c = crt.OpenSessionConfiguration("Casa/dos"); c.SetOption("Scrollback", old); c.SetOption("Start Log Upon Connect", 0); c.Save()
+c = crt.OpenSessionConfiguration("sw"); say(repr((c.GetOption("Scrollback"), c.GetOption("Emulation")))); c.SetOption("Description", ["x"]); c.Save()
+c = crt.OpenSessionConfiguration("Casa/uno"); c.SetOption("Scrollback", 9000000); c.Save()
+c.SetOption("Scrollback", 0)
+c.Save()
+"##)?
+        assert said[0] == "(500, False, '', False)" && said[1] == "(128000, True, '%F/%S.log', True)" && said[2] == "(7000, 'VT100')" && said[3].starts_with("falla 14")
+        assert hosts[0].lines == KEEP_MAX && hosts[0].log_on && hosts[0].log_raw && hosts[0].log_line == "[%h:%m] " && hosts[0].log_daily && hosts[0].log_name == "%F/%S.log" && hosts[0].secret && hosts[0].crt.is_empty()
+        assert hosts[2].lines == 0 && !hosts[2].log_on && hosts[2].log_name == "%F/%S.log"
+        assert hosts[1].lines == 7000 && !hosts[1].crt.contains("Scrollback") && hosts[1].crt.contains("VT100")
+    }
+}
+
+@target(os: "macos")
+test "probar y devolver el historial de Default lo deja sin elegir" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let hosts = conf_hosts()
+        // Lo que hace el importador de VanDyke mientras trabaja.
+        let said = play_conf(tmp.path(), mut hosts, r##"d = crt.OpenSessionConfiguration("Default")
+was = d.GetOption("Scrollback")
+d.SetOption("Scrollback", 128000); d.Save()
+n = crt.OpenSessionConfiguration("Default"); n.Save("Casa/nueva")
+d.SetOption("Scrollback", was); d.Save()
+n = crt.OpenSessionConfiguration("Default"); n.SetOption("Hostname", "h"); n.SetOption("Start Log Upon Connect", False); n.Save("Casa/otra")
+crt.Dialog.MessageBox(str(n.GetOption("Scrollback")))
+"##)?
+        assert said == ["500", "fin"]
+        assert hosts.len() == 3 && hosts[2].name == "otra" && hosts[2].lines == 0 && !hosts[2].log_on && hosts[2].crt.is_empty()
+    }
+}

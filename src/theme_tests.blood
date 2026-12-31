@@ -1,0 +1,30 @@
+namespace bloodyterm
+
+test "lee y escribe colores" {
+    assert parse_hex("#C9474C") == .Some(0xC9474C)
+    assert parse_hex("c9474c") == .Some(0xC9474C)
+    assert parse_hex(" #fff ") == .Some(0xFFFFFF)
+    assert parse_hex("") is .None
+    assert parse_hex("#12345") is .None
+    assert parse_hex("rojo12") is .None
+    assert hex(0x0C0B0B) == "#0C0B0B"
+}
+
+test "mezcla y tema con cambios a mano" {
+    assert mix(0x000000, 0xFFFFFF, 0.0) == 0x000000
+    assert mix(0x000000, 0xFFFFFF, 1.0) == 0xFFFFFF
+    let custom: Vec<str> = ["#101010", "", "nada"]
+    let p = preset_for("Nord", custom.view_of())
+    assert p.bg == 0x101010 && p.fg == 0xD8DEE9 && p.accent == 0x88C0D0
+    assert preset_for("no existe", custom.view_of()).name == "Vein"
+}
+
+test "en todos los temas el texto se lee sobre el fondo" {
+    for p in presets() {
+        assert (luma(p.fg) - luma(p.bg)).abs() > 0.38
+        assert p.light == (luma(p.bg) > 0.5)
+        let l = look_for(p, 100)
+        assert (luma(l.muted) - luma(l.surface)).abs() > 0.22
+        assert (luma(l.on_button) - luma(l.button)).abs() > 0.3
+    }
+}

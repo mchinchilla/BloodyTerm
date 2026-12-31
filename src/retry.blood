@@ -1,0 +1,108 @@
+/// Reconexión automática: cuándo una sesión SSH se cortó sola, cuándo volver a probar y cuándo dejar de hacerlo.
+namespace bloodyterm
+
+/// Con esperas de hasta 30 segundos son unos trece minutos.
+pub const MAX_TRIES: u64 = 30
+priv const SEC: u64 = 1_000_000_000
+priv const TAIL: u64 = 4000
+
+pub struct Retry {
+    /// La sesión llegó a abrirse. Sin esto nunca se reintenta sola.
+    pub up: bool = false,
+    pub up_ns: u64 = 0,
+    /// Última vez que se le preguntó a ssh si ya había entrado.
+    pub asked_ns: u64 = 0,
+    pub tries: u64 = 0,
+    /// Cuándo toca el próximo intento; cero si no hay ninguno pendiente.
+    pub at_ns: u64 = 0,
+    /// Pase de un solo uso de la contraseña guardada: si ya no está, la contraseña se mandó.
+    pub pass: str = "",
+    /// Lo último que dijo el intento en curso.
+    pub tail: Vec<u8> = [],
+    /// Cuándo avisó `sftp` que perdió la conexión. No termina: se queda en su prompt contestando con lo que recuerda.
+    pub gone_ns: u64 = 0,
+}
+
+/// Segundos de espera antes del intento `n`, contando desde cero.
+pub fn wait_for(n: u64) -> u64 {
+    let s: u64 = 1
+    for _ in 0..std.num.min(n, 5) { s *= 2 }
+    std.num.min(s, 30)
+}
+
+priv fn has(hay: [u8], text: str) -> bool {
+    if hay.len < text.len() { return false }
+    for i in 0..hay.len - text.len() + 1 {
+        let same = true
+        for j in 0..text.len() { if hay[i + j] != text.byte(j) { same = false; break } }
+        if same { return true }
+    }
+    false
+}
+
+/// Errores de red de ssh, los únicos que el tiempo puede arreglar. Un rechazo de clave, de contraseña
+/// o de la huella del equipo no está acá a propósito: insistir podría bloquear la cuenta.
+pub fn network_trouble(said: [u8]) -> bool {
+    for t in ["ssh: connect to host ", "ssh: Could not resolve hostname ", "kex_exchange_identification: ", "Connection timed out during banner exchange"] {
+        if has(said, t) { return true }
+    }
+    false
+}
+
+/// Guarda lo que dice un intento, hasta un límite.
+pub fn Retry.hear(mut r: Retry, bytes: [u8]) {
+    if r.up { return }
+    for b in bytes { if r.tail.len() >= TAIL { return }; r.tail.push(b) }
+}
+
+/// Empieza un intento: olvida lo que pasó en el anterior, menos cuántos van.
+pub fn Retry.begin(mut r: Retry, pass: str) {
+    r.up = false
+    r.at_ns = 0
+    r.asked_ns = 0
+    r.tail = []
+    r.gone_ns = 0
+    r.pass = pass.clone()
+}
+
+pub fn Retry.stop(mut r: Retry) { r.at_ns = 0; r.tries = 0 }
+
+/// Terminó ssh con `code`. Verdadero si hay que volver a probar, y entonces deja puesto cuándo.
+/// `alive` es que la conexión compartida sigue en pie, o sea que solo terminó la shell. `sent` es que se mandó la contraseña.
+pub fn Retry.ended(mut r: Retry, code: u32, alive: bool, sent: bool, now: u64, salt: u64) -> bool {
+    let again = if code != 255 { false }
+        else if r.up { !alive }
+        else { r.tries > 0 && !sent && network_trouble(r.tail.view_of()) }
+    // Una sesión que duró cuenta de nuevo desde cero; una que se cae apenas entra, no.
+    if r.up && now > r.up_ns + 30 * SEC { r.tries = 0 }
+    if !again || r.tries >= MAX_TRIES { r.stop(); return false }
+    r.at_ns = now + wait_for(r.tries) * SEC + salt % 700 * 1_000_000
+    r.tries += 1
+    true
+}
+
+/// Lo mismo para telnet y serie. El puente dice con el código si se cortó; un puerto que falta o un equipo que
+/// no contesta solo se vuelve a probar si la sesión ya había estado abierta.
+pub fn Retry.line_ended(mut r: Retry, code: u32, now: u64, salt: u64) -> bool {
+    let again = code == LINE_LOST.to_u32() && r.up || code == LINE_REFUSED.to_u32() && r.tries > 0
+    if r.up && now > r.up_ns + 30 * SEC { r.tries = 0 }
+    if !again || r.tries >= MAX_TRIES { r.stop(); return false }
+    r.at_ns = now + wait_for(r.tries) * SEC + salt % 700 * 1_000_000
+    r.tries += 1
+    true
+}
+
+/// Si el puente ya avisó que la conexión está abierta.
+pub fn Retry.line_up(r: Retry) -> bool { has(r.tail.view_of(), LINE_UP) }
+
+/// Tal cual lo escribe `sftp`. Un nombre de archivo no puede parecerse: a esos les cambia los `\r`.
+pub fn sftp_gone(data: [u8]) -> bool { has(data, "\rConnection closed.") }
+
+/// `sftp` entró: no pide nada antes de mostrar su prompt.
+pub fn Retry.sftp_up(r: Retry) -> bool { has(r.tail.view_of(), "sftp> ") }
+
+/// Devuelve la terminal a su estado normal después de un corte: si no, un `vim` o un `tmux` que quedó
+/// a medias deja el ratón, el pegado o la pantalla alterna encendidos.
+pub fn calm(alt: bool) -> str {
+    "${if alt { "\x1b[?1049l" } else { "" }}\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[<9u\x1b7\x1b[r\x1b8\x1b[?25h\x1b[0m"
+}

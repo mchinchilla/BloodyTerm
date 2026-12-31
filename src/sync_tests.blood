@@ -1,0 +1,146 @@
+namespace bloodyterm
+
+priv fn file(rel: str, size: u64, mtime: u64) -> Found { Found { rel: rel.clone(), dir: false, link: false, size, mtime } }
+priv fn folder(rel: str) -> Found { Found { rel: rel.clone(), dir: true, link: false, size: 0 } }
+priv fn plan(src: Vec<Found>, dst: Vec<Found>) -> Plan { plan_sync("/n", "/f", true, src, dst, false) }
+
+test "copia lo nuevo y lo distinto, y señala lo que sobra" {
+    let p = plan([folder("d"), file("igual", 5, 100), file("cambio", 5, 100), file("viejo", 5, 100), folder("d/e"), file("d/n", 7, 100)],
+        [folder("d"), file("igual", 5, 102), file("cambio", 6, 100), file("viejo", 5, 900), folder("sobra"), file("sobra/x", 1, 1), folder("sobra/y"), file("suelto", 1, 1)])
+    assert p.dirs == ["d/e"] && p.odd.is_empty()
+    assert p.copies.len() == 3 && p.replaces() == 2 && p.newer == 1 && p.bytes() == 17
+    // De una carpeta que sobra va solo ella, pero se cuentan sus cosas.
+    assert p.wipe == ["sobra", "suelto"] && p.wiped == 4 && p.can_wipe()
+    assert plan_rows(p, false)[0] == "~ cambio" && plan_rows(p, true)[0] == "- sobra"
+}
+
+test "lo que no se pudo mirar no se borra ni se toca" {
+    let shut = folder("cerrada")
+    shut.bad = "Permission denied"
+    let link = folder("enlace")
+    link.link = true
+    let p = plan([move shut, move link, folder("tipo"), file("tipo2", 1, 1)],
+        [folder("cerrada"), file("cerrada/a", 1, 1), folder("cerrada/b"), file("cerrada/b/c", 1, 1), folder("enlace"), file("enlace/q", 1, 1), file("tipo", 1, 1), folder("tipo2"), file("tipo2/z", 1, 1)])
+    assert p.wipe.is_empty() && p.wiped == 0 && p.copies.is_empty() && p.dirs.is_empty() && p.odd.len() == 4
+    // Tampoco si la que no se deja mirar es la del destino.
+    let far = folder("k")
+    far.bad = "Permission denied"
+    let q = plan([folder("k"), file("k/a", 1, 1)], [move far])
+    assert q.copies.is_empty() && q.odd.len() == 1
+}
+
+test "mayúsculas y tildes que chocarían en un disco se dejan como están" {
+    let p = plan([file("Nota.txt", 1, 1), file("a\u{F1}o", 1, 1), folder("Sub"), file("Sub/x", 1, 1)], [file("nota.txt", 2, 1), file("an\u{303}o", 2, 1), folder("sub"), file("sub/y", 1, 1)])
+    assert p.copies.is_empty() && p.wipe.is_empty() && p.odd.len() == 3
+    let q = plan([file("a", 1, 1), file("A", 1, 1)], [])
+    assert q.copies.len() + q.odd.len() == 2 && q.odd.len() == 2
+    // Con y sin tilde son dos palabras distintas.
+    assert plan([file("ano", 1, 1)], [file("a\u{F1}o", 1, 1)]).copies.len() == 1
+}
+
+test "cuándo no se ofrece borrar" {
+    assert !plan([], [file("a", 1, 1)]).can_wipe()
+    assert !plan_sync("/n", "/f", false, [file("b", 1, 1)], [file("a", 1, 1)], true).can_wipe()
+    assert holds_home("/", "/home/ana") && holds_home("/home", "/home/ana") && holds_home("/home/ana/", "/home/ana") && !holds_home("/home/ana/web", "/home/ana") && !holds_home("/home/an", "/home/ana")
+}
+
+test "los restos de una copia cortada no cuentan" {
+    let p = plan([file("f.9-9.bloodyterm-part", 1, 1), file("f", 1, 1)], [file("g.bloodyterm-part", 1, 1), file("f", 1, 1)])
+    assert p.idle() && p.wipe.is_empty() && p.odd.is_empty()
+}
+
+test "solo vale el plan de lo último que se pidió" {
+    let f = Files { ready: true }
+    f.near.dir = "/n"
+    f.far.dir = "/f"
+    f.ask_plan(true, "/home/ana", "")
+    f.drop_plan()
+    assert f.queue.is_empty()
+    f.ask_plan(false, "/home/ana", "")
+    let _ = f.on_news(.Planned(Plan { near: "/n", far: "/f", up: true }))
+    assert f.plan is .None
+    let _ = f.on_news(.Planned(Plan { near: "/n", far: "/f", up: false, copies: [SyncCopy { rel: "a" }], wipe: ["b"], locked: "x" }))
+    f.wipe = true
+    f.queue = []
+    f.accept_plan()
+    // Marcado o no, lo que no se puede borrar no se borra.
+    assert f.queue.len() == 1 && f.queue[0] is .Sync { wipe: false, .. } && f.plan is .None
+}
+
+@target(os: "macos")
+test "sincronizar deja las dos carpetas iguales y repetirlo no hace nada" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let s = dial()?
+        defer Sftp.abort(move s)
+        for up in [true, false] {
+            let (src, dst): (str, str) = if up { ("$d/n1", "$d/f1") } else { ("$d/f2", "$d/n2") }
+            shell("mkdir -p '$src/a/b' '$src/vacia' '$dst/a' '$dst/sobra/x' && cd '$src' && echo 1 > uno && echo dos > a/dos && echo 3 > a/b/tres && touch -t 202001010000 uno a/dos && echo viejo > '$dst/uno' && cp -p a/dos '$dst/a/dos' && echo s > '$dst/sobra/x/s'")?
+            let (near, far): (str, str) = if up { (src.clone(), dst.clone()) } else { (dst.clone(), src.clone()) }
+            let p = s.compare(near, far, up, "/Users/nadie", { => true })?
+            assert p.copies.len() == 2 && p.replaces() == 1 && p.newer == 1 && p.dirs.len() == 2 && p.wipe == ["sobra"] && p.wiped == 3
+            // Al bajar, borrar usa la Papelera de verdad: acá se prueba solo del lado del servidor.
+            s.apply_plan(p, up, false, { move _n => }, { => true })?
+            if !up { shell("[ -f '$dst/sobra/x/s' ] && rm -r '$dst/sobra'")? }
+            shell("diff -r '$src' '$dst'")?
+            let q = s.compare(near, far, up, "/Users/nadie", { => true })?
+            assert q.idle() && q.wipe.is_empty() && q.odd.is_empty()
+        }
+    }
+}
+
+@target(os: "macos")
+test "si una copia falla o algo volvió al origen no se borra" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("mkdir -p '$d/n' '$d/f' && cd '$d' && echo 1 > n/a && echo 2 > n/b && echo x > f/x && echo y > f/y")?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let p = s.compare("$d/n", "$d/f", true, "/", { => true })?
+        shell("rm '$d/n/b'")?
+        s.apply_plan(p, true, false, { move n => let _ = news.send(move n) }, { => true })?
+        let (_, skipped) = told(news)
+        assert skipped.len() == 2
+        shell("cd '$d/f' && [ -f a ] && [ -f x ] && [ -f y ] && echo 2 > '$d/n/b' && echo volvio > '$d/n/x'")?
+        s.apply_plan(p, true, true, { move n => let _ = news.send(move n) }, { => true })?
+        shell("cd '$d/f' && [ -f b ] && [ -f x ] && [ ! -e y ]")?
+        // Y lo que se copió antes de cortarse no se repite ni se pregunta.
+        assert told(news).0 == 0
+    }
+}
+
+@target(os: "macos")
+test "la carpeta personal del servidor no se ofrece para borrar" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("mkdir -p '$d/n' '$d/f' && echo 1 > '$d/n/a' && echo 1 > '$d/f/z'")?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        // Al bajar manda la personal de este equipo.
+        assert !s.compare("$d/f", "$d/n", false, "$d/f", { => true })?.can_wipe()
+        assert s.compare("$d/f", "$d/n", false, "$d/n", { => true })?.can_wipe()
+    }
+}
+
+@target(os: "macos")
+test "lo oculto que está en el servidor no se borra acá" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("mkdir -p '$d/n/.git' '$d/f/.git' && cd '$d' && echo 1 > n/.env && echo 2 > n/.git/x && echo 3 > n/a && cp -p n/.env n/a f/ && cp -p n/.git/x f/.git/")?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        let p = s.compare("$d/n", "$d/f", false, "/Users/nadie", { => true })?
+        s.apply_plan(p, true, false, { move _n => }, { => true })?
+        shell("cd '$d/n' && [ -f .env ] && [ -f .git/x ] && [ -f a ]")?
+    }
+}

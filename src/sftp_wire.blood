@@ -1,0 +1,211 @@
+/// SFTP versión 3 (draft-ietf-secsh-filexfer-02): armar pedidos y entender respuestas. Sin E/S.
+/// Lo que llega viene de otro equipo, así que cada lectura comprueba los límites.
+namespace bloodyterm
+
+pub const FXP_INIT: u8 = 1
+pub const FXP_VERSION: u8 = 2
+pub const FXP_OPEN: u8 = 3
+pub const FXP_CLOSE: u8 = 4
+pub const FXP_READ: u8 = 5
+pub const FXP_WRITE: u8 = 6
+pub const FXP_LSTAT: u8 = 7
+pub const FXP_SETSTAT: u8 = 9
+pub const FXP_FSETSTAT: u8 = 10
+pub const FXP_OPENDIR: u8 = 11
+pub const FXP_READDIR: u8 = 12
+pub const FXP_REMOVE: u8 = 13
+pub const FXP_MKDIR: u8 = 14
+pub const FXP_RMDIR: u8 = 15
+pub const FXP_REALPATH: u8 = 16
+pub const FXP_STAT: u8 = 17
+pub const FXP_RENAME: u8 = 18
+pub const FXP_STATUS: u8 = 101
+pub const FXP_HANDLE: u8 = 102
+pub const FXP_DATA: u8 = 103
+pub const FXP_NAME: u8 = 104
+pub const FXP_ATTRS: u8 = 105
+pub const FXP_EXTENDED: u8 = 200
+
+pub const FX_OK: u32 = 0
+pub const FX_EOF: u32 = 1
+pub const FX_NO_SUCH_FILE: u32 = 2
+
+pub const OPEN_READ: u32 = 1
+/// Escribir y crear sin vaciar, para seguir una copia cortada.
+pub const OPEN_RESUME: u32 = 0x0A
+/// Escribir y crear, solo si no existe.
+pub const OPEN_NEW: u32 = 0x2A
+
+/// Ningún servidor serio manda más; un largo mayor es basura o un ataque.
+pub const MAX_PACKET: u64 = 1_048_576
+pub const POSIX_RENAME: str = "posix-rename@openssh.com"
+/// Solo la dice nuestro ayudante de FTP: al seguir una subida no se puede corregir lo que el servidor ya tiene.
+pub const APPENDS: str = "append-only@bloodyterm"
+
+/// El otro lado mandó algo que no es SFTP.
+@derive(Copy, Eq, Show)
+pub struct BadPacket { pub at: u64 }
+
+@derive(Copy, Eq, Show)
+pub struct Attrs { pub size: u64 = 0, pub mode: u32 = 0, pub mtime: u64 = 0 }
+
+@derive(Eq, Show)
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool = false, pub size: u64 = 0, pub mtime: u64 = 0, pub mode: u32 = 0 }
+
+pub enum Reply {
+    Status { code: u32, text: str },
+    Handle(Vec<u8>),
+    Data(Vec<u8>),
+    /// `hidden` cuenta los nombres que no se pueden mostrar ni pedir sin riesgo.
+    Names { list: Vec<Entry>, hidden: u64 },
+    Meta(Attrs),
+}
+
+/// Lector con posición sobre un paquete.
+pub struct Reader { data: Vec<u8>, at: u64 = 0 }
+
+pub fn Reader.of(move data: Vec<u8>) -> Reader { Reader { data: move data } }
+
+priv fn Reader.left(r: Reader) -> u64 { r.data.len() - r.at }
+
+pub fn Reader.byte(mut r: Reader) -> u8 fails { BadPacket } {
+    if r.left() < 1 { fail BadPacket { at: r.at } }
+    r.at += 1
+    r.data[r.at - 1]
+}
+
+pub fn Reader.word(mut r: Reader) -> u32 fails { BadPacket } {
+    if r.left() < 4 { fail BadPacket { at: r.at } }
+    let v: u32 = 0
+    for i in 0..4 { v = v * 256 + r.data[r.at + i].to_u32() }
+    r.at += 4
+    v
+}
+
+pub fn Reader.long(mut r: Reader) -> u64 fails { BadPacket } {
+    let hi = r.word()?.to_u64()
+    let lo = r.word()?.to_u64()
+    hi * 0x1_0000_0000 + lo
+}
+
+pub fn Reader.chunk(mut r: Reader) -> Vec<u8> fails { BadPacket } {
+    let n = r.word()?.to_u64()
+    if n > r.left() { fail BadPacket { at: r.at } }
+    let out = r.data.slice(r.at, r.at + n)
+    r.at += n
+    out
+}
+
+pub fn Reader.attrs(mut r: Reader) -> Attrs fails { BadPacket } {
+    let flags = r.word()?
+    let a = Attrs {}
+    if flags & 1 != 0 { a.size = r.long()? }
+    if flags & 2 != 0 { let _ = r.long()? }
+    if flags & 4 != 0 { a.mode = r.word()? }
+    if flags & 8 != 0 { let _ = r.word()?; a.mtime = r.word()?.to_u64() }
+    if flags & 0x8000_0000 != 0 {
+        let n = r.word()?
+        for _ in 0..n { let _ = r.chunk()?; let _ = r.chunk()? }
+    }
+    a
+}
+
+pub fn Attrs.is_dir(a: Attrs) -> bool { a.mode & 0xF000 == 0x4000 }
+pub fn Attrs.is_link(a: Attrs) -> bool { a.mode & 0xF000 == 0xA000 }
+
+/// Un nombre de archivo suelto. Un servidor malicioso podría mandar `../../.zshrc` para escribir fuera de la carpeta.
+pub fn plain_name(s: str) -> bool {
+    if s.is_empty() || s == "." || s == ".." { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '/' || b < 32 || b == 127 { return false }
+        if std.os.windows() && (b == '\\' || b == ':') { return false }
+    }
+    true
+}
+
+/// Entiende una respuesta y devuelve a qué pedido contesta. `paths` acepta nombres con barras, para `REALPATH`.
+pub fn parse_reply(move packet: Vec<u8>, paths: bool = false) -> (u32, Reply) fails { BadPacket } {
+    let r = Reader.of(move packet)
+    let kind = r.byte()?
+    let id = r.word()?
+    if kind == FXP_STATUS {
+        let code = r.word()?
+        // Algunos servidores viejos no mandan el texto.
+        let text = if r.left() == 0 { "" } else { std.sys.decode_utf8_lossy(r.chunk()?) }
+        return (id, .Status { code, text })
+    }
+    if kind == FXP_HANDLE { return (id, .Handle(r.chunk()?)) }
+    if kind == FXP_DATA { return (id, .Data(r.chunk()?)) }
+    if kind == FXP_ATTRS { return (id, .Meta(r.attrs()?)) }
+    if kind != FXP_NAME { fail BadPacket { at: 0 } }
+    let n = r.word()?
+    let list: Vec<Entry> = []
+    let hidden: u64 = 0
+    for _ in 0..n {
+        let raw = r.chunk()?
+        let _ = r.chunk()?
+        let a = r.attrs()?
+        let .Some(name) = (try std.text.from_utf8(raw)).ok() else { hidden += 1; continue }
+        if name == "." || name == ".." { if !paths { continue } }
+        if !paths && !plain_name(name) { hidden += 1; continue }
+        list.push(Entry { name, dir: a.is_dir(), link: a.is_link(), size: a.size, mtime: a.mtime, mode: a.mode })
+    }
+    (id, .Names { list: move list, hidden })
+}
+
+/// Respuesta a `INIT`: si el servidor sabe reemplazar un archivo al renombrar.
+/// Si sabe renombrar pisando, y si solo agrega al final.
+pub fn parse_version(move packet: Vec<u8>) -> (bool, bool) fails { BadPacket } {
+    let r = Reader.of(move packet)
+    if r.byte()? != FXP_VERSION { fail BadPacket { at: 0 } }
+    if r.word()? < 3 { fail BadPacket { at: 1 } }
+    let (posix, appends) = (false, false)
+    while r.left() > 0 {
+        let name = std.sys.decode_utf8_lossy(r.chunk()?)
+        let _ = r.chunk()?
+        if name == POSIX_RENAME { posix = true }
+        if name == APPENDS { appends = true }
+    }
+    (posix, appends)
+}
+
+/// Un pedido a medio armar. `finish` le pone el largo adelante.
+pub struct Ask { body: std.bytes.Bytes }
+
+pub fn Ask.new(kind: u8, id: u32) -> Ask {
+    let b = std.bytes.Bytes.with_capacity(64)
+    b.push_u32_be(0)
+    b.push_byte(kind)
+    b.push_u32_be(id)
+    Ask { body: move b }
+}
+
+pub fn Ask.word(mut a: Ask, v: u32) { a.body.push_u32_be(v) }
+pub fn Ask.long(mut a: Ask, v: u64) { a.body.push_u64_be(v) }
+pub fn Ask.chunk(mut a: Ask, v: [u8]) { a.body.push_u32_be(v.len().to_u32()); a.body.push_bytes(v) }
+pub fn Ask.text(mut a: Ask, s: str) { a.body.push_u32_be(s.len().to_u32()); a.body.push_str(s) }
+
+pub fn Ask.finish(move a: Ask) -> std.bytes.Bytes {
+    let Ask { body } = move a
+    body.put_u32_be(0, (body.len() - 4).to_u32())
+    body
+}
+
+/// Une una carpeta remota y un nombre. Las rutas remotas siempre usan `/`.
+pub fn remote_join(dir: str, name: str) -> str { if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" } }
+
+pub fn remote_parent(dir: str) -> str {
+    let end = dir.len()
+    while end > 1 && dir.byte(end - 1) == '/' { end -= 1 }
+    while end > 0 && dir.byte(end - 1) != '/' { end -= 1 }
+    while end > 1 && dir.byte(end - 1) == '/' { end -= 1 }
+    if end == 0 { "/" } else { dir[0..end].clone() }
+}
+
+/// Carpetas primero y después por nombre, sin distinguir mayúsculas.
+pub fn sort_entries(mut list: Vec<Entry>) {
+    list.sort_by() { x, y =>
+        if x.dir != y.dir { if x.dir { std.Ordering.Less } else { std.Ordering.Greater } } else { std.Ord.cmp(fold(x.name), fold(y.name)) }
+    }
+}

@@ -1,0 +1,271 @@
+/// Sincronizar dos carpetas: comparar, armar el plan y nada más. El plan se muestra antes de tocar un archivo.
+/// Ante la duda no se copia ni se borra: lo que no se pudo mirar bien se informa y se deja como está.
+namespace bloodyterm
+
+@derive(Eq, Show)
+pub struct SyncCopy {
+    pub rel: str,
+    pub size: u64 = 0,
+    pub mtime: u64 = 0,
+    /// Ya hay uno distinto en el destino.
+    pub replace: bool = false,
+}
+
+@derive(Eq, Show)
+pub struct Plan {
+    pub near: str,
+    pub far: str,
+    /// De este equipo al servidor.
+    pub up: bool,
+    pub dirs: Vec<str> = [],
+    pub copies: Vec<SyncCopy> = [],
+    /// Reemplazos en los que el destino es más nuevo que el origen.
+    pub newer: u64 = 0,
+    /// Lo que sobra en el destino. De una carpeta va solo ella, y `wiped` cuenta también lo de adentro.
+    pub wipe: Vec<str> = [],
+    pub wiped: u64 = 0,
+    /// Por qué no se ofrece borrar.
+    pub locked: str = "",
+    /// Lo excluido, tal como se escribió, y cuántas cosas dejó afuera. De una carpeta se cuenta solo ella.
+    pub skip: str = "",
+    pub skipped: u64 = 0,
+    /// Lo que queda afuera y por qué.
+    pub odd: Vec<(str, str)> = [],
+}
+
+/// Restos de una copia cortada: no son archivos de nadie.
+pub fn is_part(rel: str) -> bool { rel.ends_with(".bloodyterm-part") }
+
+/// Mismo tamaño y misma fecha. Los dos segundos son por los discos que no guardan más precisión.
+pub fn same_file(size: u64, mtime: u64, size2: u64, mtime2: u64) -> bool {
+    size == size2 && mtime != 0 && mtime2 != 0 && std.num.max(mtime, mtime2) - std.num.min(mtime, mtime2) <= 2
+}
+
+/// Dos nombres con la misma clave pueden ser el mismo archivo en un disco que no distingue mayúsculas ni cómo va la tilde.
+pub fn name_key(s: str) -> str {
+    let list: Vec<std.text.Char> = []
+    for c in s.lower().chars() {
+        let n = list.len()
+        if n > 0 {
+            // macOS a veces guarda la tilde suelta, detrás de su letra.
+            if std.text.compose(list[n - 1], c) is .Some(one) { list[n - 1] = one; continue }
+        }
+        list.push(c)
+    }
+    let out: str = ""
+    for c in list { out.push(std.text.from_scalar(c)) }
+    out
+}
+
+priv fn parent_key(key: str) -> str {
+    let end = key.len()
+    while end > 0 && key.byte(end - 1) != '/' { end -= 1 }
+    if end == 0 { "" } else { key[0..end - 1].clone() }
+}
+
+/// Lugar de cada clave, y las que aparecen más de una vez.
+priv fn index(list: Vec<Found>) -> (std.Map<str, u64>, std.Map<str, bool>) {
+    let at: std.Map<str, u64> = std.Map.new<str, u64>()
+    let twice: std.Map<str, bool> = std.Map.new<str, bool>()
+    for i in 0..list.len() {
+        if is_part(list[i].rel) { continue }
+        let k = name_key(list[i].rel)
+        if at.contains_str(k) { twice.insert(k, true) } else { at.insert(k, i) }
+    }
+    (move at, move twice)
+}
+
+/// Anota lo excluido de un lado en `shut`, con falso, y las carpetas que lo tienen adentro en `holds`. Devuelve cuánto es nuevo.
+priv fn leave_out(list: Vec<Found>, rules: Vec<SkipRule>, mut shut: std.Map<str, bool>, mut holds: std.Map<str, bool>) -> u64 {
+    let n: u64 = 0
+    if rules.is_empty() { return 0 }
+    for f in list {
+        // Sin poder mirar adentro no se sabe si hay algo excluido.
+        let blind = !f.bad.is_empty()
+        if !blind && !skips(rules, f) { continue }
+        let key = name_key(f.rel)
+        let up = parent_key(key)
+        if blind { holds.insert(key, true) } else if !shut.contains_str(key) { shut.insert(key, false); n += 1 }
+        while !up.is_empty() && !holds.contains_str(up) {
+            let next = parent_key(up)
+            holds.insert(up, true)
+            up = move next
+        }
+    }
+    n
+}
+
+/// Qué hay que hacer para que `dst` quede como `src`. `hidden` es que el origen tiene nombres que no se pudieron ver.
+/// Lo de `rules` no se toca de ningún lado. En las dos listas los padres van antes que sus hijos.
+pub fn plan_sync(near: str, far: str, up: bool, src: Vec<Found>, dst: Vec<Found>, hidden: bool, rules: Vec<SkipRule> = []) -> Plan {
+    let p = Plan { near: near.clone(), far: far.clone(), up }
+    let (from, from_twice) = index(src)
+    let (there, there_twice) = index(dst)
+    // Claves de lo que no se toca, con todo lo que tenga adentro. Con falso son las excluidas.
+    let shut: std.Map<str, bool> = std.Map.new<str, bool>()
+    // Carpetas que tienen adentro algo excluido: si sobran no se pueden borrar enteras.
+    let holds: std.Map<str, bool> = std.Map.new<str, bool>()
+    // Primero los dos lados: lo que de uno es una carpeta excluida del otro puede ser un archivo.
+    p.skipped = leave_out(src, rules, mut shut, mut holds) + leave_out(dst, rules, mut shut, mut holds)
+    let seen: u64 = 0
+    for f in src {
+        if is_part(f.rel) { continue }
+        let key = name_key(f.rel)
+        if shut.lookup_str(key) is .Some(false) { continue }
+        if shut.contains_str(parent_key(key)) { shut.insert(key, true); continue }
+        seen += 1
+        let why: str = ""
+        if from_twice.contains_str(key) || there_twice.contains_str(key) { why = "Two names differ only in case or accents" }
+        else if f.dir && f.link { why = "Links to folders are not followed" }
+        else if there.lookup_str(key) is .Some(j) {
+            let d = dst[j]
+            if d.rel != f.rel { why = "Two names differ only in case or accents" }
+            else if d.dir && !f.dir { why = "There is a folder with that name" }
+            else if !d.dir && f.dir { why = "There is a file with that name" }
+            else if d.dir && d.link { why = "Links to folders are not followed" }
+            else if f.dir { why = if f.bad.is_empty() { d.bad.clone() } else { f.bad.clone() } }
+            else if !same_file(f.size, f.mtime, d.size, d.mtime) {
+                if d.mtime > f.mtime + 2 { p.newer += 1 }
+                p.copies.push(SyncCopy { rel: f.rel.clone(), size: f.size, mtime: f.mtime, replace: true })
+            }
+        } else if f.dir { p.dirs.push(f.rel.clone()); why = f.bad.clone() }
+        else { p.copies.push(SyncCopy { rel: f.rel.clone(), size: f.size, mtime: f.mtime }) }
+        if !why.is_empty() { p.odd.push((f.rel.clone(), why)); shut.insert(key, true) }
+    }
+    let gone: std.Map<str, bool> = std.Map.new<str, bool>()
+    for d in dst {
+        if is_part(d.rel) { continue }
+        let key = name_key(d.rel)
+        let up_key = parent_key(key)
+        if shut.contains_str(key) { continue }
+        if shut.contains_str(up_key) { shut.insert(key, true); continue }
+        if gone.contains_str(up_key) { gone.insert(key, true); p.wiped += 1; continue }
+        if from.contains_str(key) || holds.contains_str(key) { continue }
+        gone.insert(key, true)
+        p.wipe.push(d.rel.clone())
+        p.wiped += 1
+    }
+    if !p.wipe.is_empty() {
+        // Un disco sin montar o un nombre que no se ve parecen algo borrado.
+        if seen == 0 { p.locked = "The source is empty, so nothing will be deleted" }
+        else if hidden { p.locked = "The source has names that cannot be read, so nothing will be deleted" }
+    }
+    p
+}
+
+/// Verdadero si `root` es la carpeta personal o alguna que la contiene.
+pub fn holds_home(root: str, home: str) -> bool {
+    if root == "/" || root.is_empty() { return true }
+    let r: str = if root.ends_with("/") { root[0..root.len() - 1].clone() } else { root.clone() }
+    let h: str = if home.len() > 1 && home.ends_with("/") { home[0..home.len() - 1].clone() } else { home.clone() }
+    h == r || h.starts_with("$r/")
+}
+
+pub fn Plan.bytes(p: Plan) -> u64 {
+    let n: u64 = 0
+    for c in p.copies { n += c.size }
+    n
+}
+
+pub fn Plan.replaces(p: Plan) -> u64 {
+    let n: u64 = 0
+    for c in p.copies { if c.replace { n += 1 } }
+    n
+}
+
+pub fn Plan.can_wipe(p: Plan) -> bool { !p.wipe.is_empty() && p.locked.is_empty() }
+
+pub fn Plan.idle(p: Plan) -> bool { p.copies.is_empty() && p.dirs.is_empty() }
+
+/// Mira los dos lados y arma el plan. No cambia nada.
+pub fn Sftp.compare(mut s: Sftp, near: str, far: str, up: bool, home: str, go: () -> bool, skip: str = "") -> Plan needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    let rules = skip_rules(skip) catch { e => fail Fault.Local(e.why) }
+    let mine = walk_local(near, go, rules)?
+    let (seen, hidden) = s.walk(far, go, rules)?
+    // Hay servidores FTP que no dan la fecha al listar: se pregunta por los archivos que están de los dos lados.
+    let theirs = move seen
+    let ours: std.Map<str, bool> = std.Map.new<str, bool>()
+    for f in mine { if !f.dir { ours.insert(f.rel.clone(), true) } }
+    for i in 0..theirs.len() {
+        if theirs[i].dir || theirs[i].mtime != 0 || !ours.contains_str(theirs[i].rel) { continue }
+        if !go() { fail .Cancelled }
+        let r: Result<Option<Attrs>, Fault> = try s.stat(remote_join(far, theirs[i].rel))
+        match r { .Ok(.Some(a)) => { theirs[i].mtime = a.mtime }, .Err(.Lost(t)) => fail Fault.Lost(t.clone()), _ => {} }
+    }
+    let p = if up { plan_sync(near, far, up, mine, theirs, false, rules) } else { plan_sync(near, far, up, theirs, mine, hidden > 0, rules) }
+    p.skip = skip.clone()
+    if hidden > 0 { p.odd.push((base_name(far), "It has names that are not safe to copy")) }
+    let (root, base): (str, str) = if up { (s.resolve(far)?, s.resolve(".")?) } else { ((try std.sys.Fs.resolve(near)).ok() ?? near.clone(), (try std.sys.Fs.resolve(home)).ok() ?? home.clone()) }
+    if !p.wipe.is_empty() && holds_home(root, base) { p.locked = "The destination is a home folder, so nothing will be deleted" }
+    p
+}
+
+/// Hace lo del plan. Primero copia; borra solo si se pidió y si todo lo demás salió bien.
+/// Con `again` sigue uno que se cortó, y lo que ya llegó no se repite.
+pub fn Sftp.apply_plan(mut s: Sftp, p: Plan, wipe: bool, again: bool, say: (move News) -> (), go: () -> bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Fault } {
+    let (from, to): (str, str) = if p.up { (p.near.clone(), p.far.clone()) } else { (p.far.clone(), p.near.clone()) }
+    let dead: Vec<str> = []
+    let clean = true
+    for d in p.dirs {
+        if !go() { fail .Cancelled }
+        if under_any(d, dead.view_of()) { continue }
+        let made: Result<(), Fault> = try s.make_place(if p.up { remote_join(to, d) } else { std.path.join(to, d) }, p.up)
+        if made.err() is .Some(f) {
+            if f is .Lost(_) { fail f }
+            clean = false
+            say(.Skipped { what: d.clone(), why: f.text(), n: 1 })
+            dead.push(d.clone())
+        }
+    }
+    let (base, total, left): (u64, u64, u64) = (0, p.bytes(), p.copies.len())
+    for c in p.copies {
+        if !go() { fail .Cancelled }
+        if !under_any(c.rel, dead.view_of()) {
+            let (src, dst): (str, str) = if p.up { (std.path.join(from, c.rel), remote_join(to, c.rel)) } else { (remote_join(from, c.rel), std.path.join(to, c.rel)) }
+            if !(again && s.same_there(dst, p.up, c.size, c.mtime)?) {
+                let r: Result<u64, Fault> = try s.copy_one(src, dst, p.up, c.replace, base, total, left, say, go)
+                match r {
+                    .Ok(_) => {}
+                    // Apareció después de comparar: decide quien está mirando.
+                    .Err(.Exists) => { clean = false; say(.Clash(if p.up { Job.Put { from: src, to: dst, replace: false } } else { Job.Get { from: src, to: dst, replace: false } })) }
+                    .Err(.Lost(t)) => fail Fault.Lost(t),
+                    .Err(.Cancelled) => fail .Cancelled,
+                    .Err(x) => { clean = false; say(.Skipped { what: c.rel.clone(), why: x.text(), n: 1 }) }
+                }
+            }
+        }
+        base += c.size
+        left -= 1
+    }
+    if !wipe || !p.can_wipe() { return }
+    if !clean { say(.Skipped { what: base_name(to), why: "Nothing was deleted because some copies failed", n: 1 }); return }
+    let paths: Vec<str> = []
+    for rel in p.wipe {
+        if !go() { fail .Cancelled }
+        // Entre comparar y aceptar puede haber pasado un rato.
+        let back = if p.up { (try std.sys.Fs.lstat(std.path.join(from, rel))).ok() is .Some(_) } else {
+            // Hay servidores FTP que no listan lo oculto: si no se puede asegurar que falta, no se borra.
+            let there: Result<Option<Attrs>, Fault> = try s.lstat(remote_join(from, rel))
+            match there { .Ok(x) => x is .Some(_), .Err(.Lost(t)) => fail Fault.Lost(t.clone()), .Err(_) => true }
+        }
+        if back { say(.Skipped { what: rel.clone(), why: "It is in the source again, so it was not deleted", n: 1 }); continue }
+        paths.push(if p.up { remote_join(to, rel) } else { std.path.join(to, rel) })
+    }
+    if p.up { s.erase(paths.view_of(), say, go)?; return }
+    let i: u64 = 0
+    while i < paths.len() {
+        if !go() { fail .Cancelled }
+        let some = paths.slice(i, std.num.min(paths.len(), i + 100))
+        if !trash(some) { say(.Skipped { what: base_name(some[0]), why: "Could not move it to the Trash", n: some.len() }) }
+        i += 100
+    }
+}
+
+/// Mueve a la papelera; si no se puede, no borra nada de otra forma.
+pub fn trash(paths: Vec<str>) -> bool needs { std.sys.Process } {
+    let mac = std.os.target() is .MacOs
+    let cmd = std.sys.command(if mac { "/usr/bin/trash" } else { "gio" })
+    if !mac { std.sys.arg(mut cmd, "trash"); std.sys.arg(mut cmd, "--") }
+    for x in paths { std.sys.arg(mut cmd, x) }
+    (try std.sys.Process.run(cmd)).ok() is .Some(_)
+}

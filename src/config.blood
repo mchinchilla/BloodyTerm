@@ -1,0 +1,135 @@
+/// Aplica la configuración a la ventana y a los paneles, y la guarda.
+namespace bloodyterm
+
+/// Letras de ancho fijo conocidas; se ofrecen las que estén instaladas.
+priv const MONO_NAMES: [str; 27] = [
+    "Cascadia Code", "Cascadia Mono", "CaskaydiaCove Nerd Font", "Consolas", "Courier New", "DejaVu Sans Mono", "Fira Code", "FiraCode Nerd Font", "Geist Mono",
+    "Hack", "IBM Plex Mono", "Inconsolata", "Iosevka", "JetBrains Mono", "JetBrainsMono Nerd Font", "Liberation Mono", "Lucida Console", "Menlo", "MesloLGS NF",
+    "Monaco", "Monaspace Neon", "Noto Sans Mono", "Roboto Mono", "SF Mono", "Source Code Pro", "Ubuntu Mono", "Victor Mono",
+]
+priv const UI_NAMES: [str; 14] = [
+    "Arial", "Calibri", "Cantarell", "DejaVu Sans", "Helvetica Neue", "IBM Plex Sans", "Inter", "Noto Sans", "Roboto", "SF Pro Text", "Segoe UI", "Tahoma", "Ubuntu", "Verdana",
+]
+
+pub fn prefs_path(data: str) -> str { std.path.join(data, "settings.json") }
+
+/// Carga `spec` en un lugar de prueba, para saber si existe.
+priv fn has_font(mut sh: ui.Window, spec: str) -> bool needs { ui.WindowHost } { sh.font(PROBE, spec, 0) }
+
+/// Busca las letras instaladas la primera vez que se abre la configuración.
+pub fn find_fonts(mut a: App, mut r: Rig) needs { ui.WindowHost } {
+    if a.fonts.len() + a.ui_fonts.len() > 0 { return }
+    for n in MONO_NAMES { if has_font(mut r.sh, n) { a.fonts.push(n.clone()) } }
+    for n in UI_NAMES { if has_font(mut r.sh, n) { a.ui_fonts.push(n.clone()) } }
+}
+
+/// Deja la ventana como dice la configuración. Sirve al abrir y con cada cambio.
+pub fn apply_prefs(mut a: App, mut r: Rig) needs { Sys } {
+    a.prefs.tidy()
+    let was = r.applied.clone()
+    let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
+    a.look = look_for(p, a.prefs.roundness)
+    let _ = r.sh.set_theme(if luma(p.bg) > 0.5 { .Light } else { .Dark })
+    if a.prefs.zoom != was.zoom && r.sh.set_ui_scale(a.prefs.zoom * 10) {
+        // La biblioteca agranda la ventana con la escala: se la deja del tamaño que tenía.
+        let k = was.zoom.to_f32() / a.prefs.zoom.to_f32()
+        r.sh.set_logical_size(std.f32.round(a.win_w * k).to_u32(), std.f32.round(a.win_h * k).to_u32())
+    }
+    if a.prefs.font != was.font || a.prefs.ui_font != was.ui_font || a.prefs.ligatures != was.ligatures { a.faces = bind_faces(mut r.sh, r.fonts, a.prefs) }
+    a.font = a.prefs.font_size.to_f32()
+    a.metrics = measure(r.sh, a.faces, a.font, a.prefs)
+    a.load_commands()
+    let cursor = a.prefs.cursor != was.cursor
+    for i in 0..a.panes.len() { style_pane(mut a, i, cursor) }
+    r.applied = a.prefs.clone()
+    relayout(mut a, mut r)
+}
+
+/// Letra, colores y cursor de un panel. La forma del cursor solo se manda al abrir y cuando cambia: un programa puede tener la suya.
+pub fn style_pane(mut a: App, i: u64, cursor: bool) {
+    let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
+    let kind: ui.terminal.ThemeKind = if luma(p.bg) > 0.5 { .Light } else { .Dark }
+    a.panes[i].state.set_custom_theme(terminal_theme(p), kind)
+    a.panes[i].state.set_metrics(a.metrics, a.font)
+    a.panes[i].state.mono_face = a.faces.mono
+    a.panes[i].state.bold_face = a.faces.bold
+    a.panes[i].state.italic_face = a.faces.italic
+    a.panes[i].state.bold_italic_face = a.faces.bold_italic
+    a.panes[i].state.cursor_blink_enabled = a.prefs.cursor_blink
+    a.panes[i].state.copy_on_select = a.prefs.copy_on_select
+    if cursor {
+        let none: Vec<ui.terminal.PaneAction> = []
+        let shape: str = if a.prefs.cursor == "bar" { "5" } else if a.prefs.cursor == "underline" { "3" } else { "1" }
+        a.panes[i].state.feed(std.bytes.of_str("\x1b[$shape q").view_of(), a.now, mut none)
+    }
+    a.panes[i].state.dirty = true
+}
+
+/// Aplica y guarda. Si no se puede escribir avisa, pero el cambio queda para esta ventana.
+pub fn save_prefs(mut a: App, mut r: Rig) needs { Sys } {
+    apply_prefs(mut a, mut r)
+    if (try store(prefs_path(r.data), std.json.encode_pretty(a.prefs))).ok() is .None { toast(mut a, a.t("Could not save the settings")) }
+}
+
+/// Un clic en más, en menos, en un interruptor o en las flechas de la letra.
+pub fn step_opt(mut a: App, mut r: Rig, o: Opt, by: i64) needs { Sys } {
+    a.field = .None
+    if o.range() is .Some(_) { a.prefs.step(o, by > 0) } else if a.prefs.flag(o) is .Some(_) { a.prefs.flip(o) } else {
+        let list = a.options(o)
+        let n = list.len()
+        let at: u64 = 0
+        for i in 0..n { if list[i].0 == a.prefs.choice(o) { at = i } }
+        a.prefs.choose(o, list[if by > 0 { (at + 1) % n } else { (at + n - 1) % n }].0)
+    }
+    save_prefs(mut a, mut r)
+}
+
+pub fn edit_field(mut a: App, f: Field) {
+    a.capture = .None
+    a.field = .Some(f)
+    a.query = match f {
+        .Color(i) => if i < a.prefs.colors.len() { a.prefs.colors[i].clone() } else { "" },
+        .Choice(o) => a.prefs.choice(o),
+    }
+    a.dirty = true
+}
+
+/// Guarda lo escrito. Si no sirve avisa y deja el campo abierto.
+pub fn commit_field(mut a: App, mut r: Rig) needs { Sys } {
+    let .Some(f) = a.field else { return }
+    let text: str = a.query.trim().clone()
+    match f {
+        .Color(i) => {
+            if text.is_empty() { a.prefs.set_color(i, "") } else {
+                let .Some(c) = parse_hex(text) else { toast(mut a, a.t("Write a color like #C9474C")); return }
+                a.prefs.set_color(i, hex(c))
+            }
+        }
+        .Choice(.LogFolder) => {
+            if !text.is_empty() && !usable_dir(text) { toast(mut a, a.t("That folder does not exist")); return }
+            a.prefs.choose(.LogFolder, text)
+        }
+        .Choice(.StartFolder) => {
+            if !text.is_empty() && !usable_dir(text) { toast(mut a, a.t("That folder does not exist")); return }
+            a.prefs.choose(.StartFolder, text)
+        }
+        .Choice(o) => {
+            let own = if o is .Font { FONT_BUNDLED } else { UI_BUNDLED }
+            if text.is_empty() || text == own { a.prefs.choose(o, own) } else {
+                if !has_font(mut r.sh, text) { toast(mut a, a.t("That font is not installed")); return }
+                a.prefs.choose(o, text)
+            }
+        }
+    }
+    a.field = .None
+    a.query = ""
+    save_prefs(mut a, mut r)
+}
+
+/// Carpeta de una vena nueva y su shell, cuando la configuración las fija.
+pub fn App.start_shell(a: App) -> Option<Shell> {
+    for s in a.shells { if s.shell.tag() == a.prefs.shell { return .Some(s.shell) } }
+    .None
+}
+
+pub fn App.start_folder(a: App) -> str { if a.prefs.start_folder.is_empty() { a.home.clone() } else { a.prefs.start_folder.clone() } }

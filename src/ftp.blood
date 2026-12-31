@@ -1,0 +1,609 @@
+/// FTP y FTPS. BloodyTerm se lanza a sí mismo como ayudante: hacia la ventana habla SFTP, igual que `ssh -s equipo sftp`,
+/// y hacia el servidor habla FTP con libcurl. Así copiar carpetas, seguir copias y sincronizar no saben cuál es cuál.
+namespace bloodyterm
+
+pub extern service Curl {
+    fn set(what: i32, value: [u8]) -> i32 = "bt_ftp_set"
+    fn begin(op: i32, url: [u8], orders: [u8], from: u64, to: u64) -> i32 = "bt_ftp_begin"
+    fn take(mut buf: [u8]) -> i64 = "bt_ftp_take"
+    fn feed(data: [u8]) -> i32 = "bt_ftp_feed"
+    fn finish() -> i32 = "bt_ftp_finish"
+    fn abort() = "bt_ftp_abort"
+    fn text(what: i32, mut buf: [u8]) -> u64 = "bt_ftp_text"
+}
+
+/// Avisos que la ventana reconoce. Los dos del certificado llevan detrás la huella.
+pub const FTP_DOWN: str = "The connection to the server was lost"
+pub const FTP_CLOSED: str = "Nothing answers at that address and port"
+/// Sin red tampoco se encuentran los nombres.
+pub const FTP_LOST_NAME: str = "That host was not found."
+pub const FTP_CERT: str = "ftp-cert "
+pub const FTP_CHANGED: str = "ftp-changed "
+pub const FTP_NO_PASSWORD: str = "Save the password in the session to sign in"
+
+priv const NO_PIN: str = "sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+priv enum FtpBad {
+    /// La conexión no sirve más: el ayudante termina y dice por qué.
+    Gone(str),
+    /// El servidor no quiso; lo demás sigue.
+    No { code: u32, text: str },
+}
+
+priv struct Ftp {
+    tls: str,
+    host: str,
+    port: u64,
+    knows: FtpKnows = FtpKnows {},
+    home: str = "/",
+    /// Si `LIST -a` muestra lo oculto; sin probar todavía, `.None`.
+    dash: Option<bool> = .None,
+    /// La última carpeta vista, hasta que algo cambie.
+    seen: Option<str> = .None,
+    items: Vec<FtpItem> = [],
+    /// La lista de siempre de una carpeta, mientras se cambian permisos en ella: si no, se pediría una vez por archivo.
+    plain: Option<str> = .None,
+    plain_items: std.Map<str, FtpItem>,
+    hidden: u64 = 0,
+}
+
+/// Lo que muestra LIST de `path`: es lo único que distingue un enlace y siempre dice los permisos.
+priv fn Ftp.shown(mut f: Ftp, path: str) -> Option<FtpItem> needs { Curl } fails { FtpBad } {
+    let (list, _) = f.plain_list(remote_parent(path))?
+    let name = base_name(path)
+    for i in list { if i.name == name { return .Some(i.clone()) } }
+    .None
+}
+
+/// El archivo abierto. El cliente abre de a uno.
+priv struct FtpFile {
+    path: str,
+    write: bool,
+    at: u64 = 0,
+    live: bool = false,
+    ended: bool = false,
+    peeked: bool = false,
+    /// Lo que el servidor ya tenía al seguir una subida: eso no se manda de nuevo.
+    skip: u64 = 0,
+    mode: u32 = 0,
+    mtime: u64 = 0,
+}
+
+/// Si donde va un archivo a medias alguien dejó un enlace, se quita: escribir por él pisaría otro archivo.
+priv fn FtpFile.clean(o: FtpFile) -> str { if is_part(o.path) { "*DELE ${o.path}" } else { "" } }
+
+priv fn no(text: str) -> FtpBad { .No { code: 4, text: text.clone() } }
+
+priv fn curl_text(what: i32) -> str needs { Curl } {
+    let buf = std.buf.filled<u8>(65536, 0u8)
+    let n = Curl.text(what, mut std.buf.slice_u8_mut(mut buf, 0, 65536))
+    std.sys.decode_utf8_lossy(std.buf.slice_u8(buf, 0, n).to_vec())
+}
+
+/// Qué significa un código de curl junto con lo último que dijo el servidor.
+pub fn ftp_reason(rc: i32, code: u64, words: str) -> (bool, str) {
+    let low = words.lower()
+    if rc == 6 { return (true, FTP_LOST_NAME) }
+    if rc == 60 { return (true, FTP_CERT) }
+    if rc == 90 { return (true, FTP_CHANGED) }
+    if rc == 64 { return (true, "This server does not offer encryption") }
+    if rc == 35 { return (true, "Could not agree on encryption with the server") }
+    if rc == 67 { return (true, if low.contains("encrypt") || low.contains("tls") || low.contains("ssl") { "This server only accepts encrypted connections" } else { "The server rejected the user or password" }) }
+    if rc == 7 { return (true, FTP_CLOSED) }
+    if rc == 8 || rc == 28 || rc == 52 || rc == 55 || rc == 56 || code == 421 || code == 426 || code < 200 { return (true, FTP_DOWN) }
+    // El servidor cortó los datos sin quejarse.
+    if rc == 18 && code < 400 { return (true, FTP_DOWN) }
+    (false, if words.is_empty() { "The server refused" } else { words.clone() })
+}
+
+priv fn check(rc: i32) needs { Curl } fails { FtpBad } {
+    if rc == 0 { return }
+    let (code, words) = last_words(curl_text(0))
+    let (gone, why) = ftp_reason(rc, code, words)
+    if gone { fail .Gone(if rc == 90 { "$why${curl_text(1)}" } else { why }) }
+    fail .No { code: 4, text: why }
+}
+
+priv fn Ftp.begin(f: Ftp, op: i32, path: str, dir: bool, orders: str, from: u64 = 0, to: u64 = 0) needs { Curl } fails { FtpBad } {
+    if !ftp_path_ok(path) { fail no("That name is not valid") }
+    let url = ftp_url(f.tls, f.host, f.port, path, dir)
+    if Curl.begin(op, std.bytes.of_str(url).view_of(), std.bytes.of_str(orders).view_of(), from, to) != 0 { fail .Gone(FTP_DOWN) }
+}
+
+/// Manda órdenes, una por renglón, y devuelve todo lo que se habló.
+priv fn Ftp.orders(f: Ftp, lines: str) -> str needs { Curl } fails { FtpBad } {
+    f.begin(0, "/", true, lines)?
+    check(Curl.finish())?
+    curl_text(0)
+}
+
+/// Con un camino en la orden: nunca con un salto de renglón adentro.
+priv fn Ftp.order(f: Ftp, verb: str, path: str) -> str needs { Curl } fails { FtpBad } {
+    if !ftp_path_ok(path) { fail no("That name is not valid") }
+    f.orders("$verb $path")?
+}
+
+/// Entra y averigua qué sabe hacer. Con un certificado que nadie firma averigua su huella sin mandar la contraseña.
+priv fn Ftp.connect(mut f: Ftp, pinned: bool) needs { Curl } fails { FtpBad } {
+    f.begin(0, "/", true, "*FEAT")?
+    let rc = Curl.finish()
+    if rc == 35 && f.tls != "none" {
+        // Hay servidores que solo aceptan TLS 1.3.
+        let _ = Curl.set(4, std.bytes.of_str("${f.tls}13").view_of())
+        f.begin(0, "/", true, "*FEAT")?
+        rc = Curl.finish()
+    }
+    if rc == 60 && !pinned {
+        let _ = Curl.set(3, std.bytes.of_str(NO_PIN).view_of())
+        f.begin(0, "/", true, "")?
+        let _ = Curl.finish()
+        fail .Gone("$FTP_CERT${curl_text(1)}")
+    }
+    check(rc)?
+    f.knows = parse_feat(replies_to(curl_text(0), "FEAT"))
+    let home = curl_text(2)
+    if ftp_path_ok(home) { f.home = home }
+}
+
+/// Baja el texto entero de una lista.
+priv fn Ftp.fetch(f: Ftp, dir: str, order: str) -> Vec<u8> needs { Curl } fails { FtpBad } {
+    f.begin(1, dir, true, order)?
+    let out: Vec<u8> = []
+    let buf = std.buf.filled<u8>(65536, 0u8)
+    while true {
+        let n = Curl.take(mut std.buf.slice_u8_mut(mut buf, 0, 65536))
+        if n <= 0 { break }
+        if out.len() > 268_435_456 { Curl.abort(); fail no("The folder has too many files") }
+        for b in std.buf.slice_u8(buf, 0, n.to_u64()) { out.push(b) }
+    }
+    check(Curl.finish())?
+    out
+}
+
+/// Renglones de una lista. Los que no son texto cuentan como ocultos.
+priv fn list_lines(raw: Vec<u8>) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let (bad, a): (u64, u64) = (0, 0)
+    for i in 0..raw.len() + 1 {
+        if i < raw.len() && raw[i] != 10 { continue }
+        let end = if i > a && raw[i - 1] == 13 { i - 1 } else { i }
+        if end > a { if (try std.text.from_utf8(raw.slice(a, end))).ok() is .Some(l) { out.push(l) } else { bad += 1 } }
+        a = i + 1
+    }
+    (move out, bad)
+}
+
+/// Lo que da LIST y cuántos renglones no se entendieron.
+priv fn Ftp.plain_list(mut f: Ftp, dir: str) -> (Vec<FtpItem>, u64) needs { Curl } fails { FtpBad } {
+    for all in [true, false] {
+        if all && f.dash is .Some(false) { continue }
+        let got: Result<Vec<u8>, FtpBad> = try f.fetch(dir, if all { "LIST -a" } else { "LIST" })
+        let raw: Vec<u8> = match move got {
+            .Ok(r) => r,
+            .Err(e) => { if all && e is .No { .. } { f.dash = .Some(false); continue }; fail e }
+        }
+        let (lines, bad) = list_lines(raw)
+        let out: Vec<FtpItem> = []
+        let dots = false
+        for l in lines {
+            if l.lower().starts_with("total ") { continue }
+            let .Some(i) = parse_list(l) else { bad += 1; continue }
+            if i.name == "." { dots = true }
+            if i.name != "." && i.name != ".." { out.push(i) }
+        }
+        if all && !dots { f.dash = .Some(false); continue }
+        if all { f.dash = .Some(true) }
+        return (move out, bad)
+    }
+    fail no("The server refused")
+}
+
+/// Mira una carpeta. MLSD da tamaños y fechas exactos, pero hay servidores que ahí muestran un enlace como si fuera la
+/// carpeta a la que apunta. Borrar por dentro de un enlace no tiene vuelta atrás, así que eso se confirma con LIST.
+priv fn Ftp.see(mut f: Ftp, dir: str) needs { Curl } fails { FtpBad } {
+    if f.seen is .Some(d) && d == dir { return }
+    f.seen = .None
+    if f.knows.mlst {
+        let got: Result<Vec<u8>, FtpBad> = try f.fetch(dir, "MLSD")
+        match move got {
+            .Ok(raw) => {
+                let (lines, bad) = list_lines(raw)
+                let out: Vec<FtpItem> = []
+                let folders = false
+                for l in lines {
+                    if parse_facts(l) is .Some(i) { if i.name != "." && i.name != ".." { if i.kind() == IS_DIR { folders = true }; out.push(i.clone()) } }
+                    else if !l.lower().contains("type=cdir") && !l.lower().contains("type=pdir") { bad += 1 }
+                }
+                if folders {
+                    let (shown, _) = f.plain_list(dir)?
+                    let real: std.Map<str, bool> = std.Map.new<str, bool>()
+                    for i in shown { if i.kind() == IS_DIR { real.insert(i.name.clone(), true) } }
+                    for k in 0..out.len() { if out[k].kind() == IS_DIR && !real.contains_str(out[k].name) { out[k].mode = out[k].mode & 0xFFF | IS_LINK } }
+                }
+                f.items = move out
+                f.hidden = bad
+                f.seen = .Some(dir.clone())
+                return
+            }
+            .Err(e) => {
+                let (code, _) = last_words(curl_text(0))
+                if e is .Gone(_) || code != 500 && code != 502 { fail e }
+                f.knows.mlst = false
+            }
+        }
+    }
+    let (list, bad) = f.plain_list(dir)?
+    f.items = move list
+    f.hidden = bad
+    f.seen = .Some(dir.clone())
+}
+
+priv fn Ftp.in_parent(mut f: Ftp, path: str) -> Option<FtpItem> needs { Curl } fails { FtpBad } {
+    f.see(remote_parent(path))?
+    let name = base_name(path)
+    for i in f.items { if i.name == name { return .Some(i.clone()) } }
+    .None
+}
+
+/// Si se puede entrar a `path` como carpeta.
+priv fn Ftp.enters(f: Ftp, path: str) -> bool needs { Curl } fails { FtpBad } {
+    f.begin(4, path, true, "")?
+    let r: Result<(), FtpBad> = try check(Curl.finish())
+    match move r { .Ok(_) => true, .Err(.No { .. }) => false, .Err(e) => fail e }
+}
+
+/// Lo que es `path`, siguiendo los enlaces. `.None` si no está.
+priv fn Ftp.stat(mut f: Ftp, path: str) -> Option<FtpItem> needs { Curl } fails { FtpBad } {
+    if path == "/" { return .Some(FtpItem { name: "/", mode: IS_DIR }) }
+    if f.knows.mlst {
+        let lines = replies_to(f.order("*MLST", path)?, "MLST")
+        let code = reply_code(lines)
+        if code == 550 { return .None }
+        for l in lines {
+            let t: str = l.trim().clone()
+            if !t.contains("=") || !t.contains(";") { continue }
+            if t.lower().contains("type=cdir") || t.lower().contains("type=pdir") { return .Some(FtpItem { name: path.clone(), mode: IS_DIR }) }
+            let .Some(i) = parse_facts(t) else { continue }
+            if i.kind() != IS_FILE && i.kind() != IS_DIR { continue }
+            let out = i.clone()
+            // Al reemplazar se conservan los permisos: sin saberlos, algo privado quedaría a la vista.
+            if i.kind() == IS_FILE && i.mode & 0x1FF == 0 && f.shown(path)? is .Some(l) && l.kind() == IS_FILE { out.mode |= l.mode & 0x1FF }
+            return .Some(move out)
+        }
+    }
+    let talk = f.orders("TYPE I\n*SIZE $path\n*MDTM $path")?
+    let size = replies_to(talk, "SIZE")
+    let code = reply_code(size)
+    if code == 213 {
+        let when = replies_to(talk, "MDTM")
+        let l = size[size.len() - 1]
+        let n = (try std.num.parse_u64(l[3..l.len()].trim())).ok() ?? 0
+        let mtime: u64 = if reply_code(when) == 213 { let w = when[when.len() - 1]; ftp_time(w[3..w.len()]) } else { 0 }
+        // Al reemplazar se conservan los permisos, y esos solo los dice la lista.
+        let perms: u32 = if f.in_parent(path)? is .Some(i) && i.kind() == IS_FILE { i.mode & 0x1FF } else { 0 }
+        return .Some(FtpItem { name: path.clone(), mode: IS_FILE | perms, size: n, mtime })
+    }
+    if f.enters(path)? { return .Some(FtpItem { name: path.clone(), mode: IS_DIR }) }
+    if code == 550 { return .None }
+    f.in_parent(path)?
+}
+
+/// Lo que es `path` sin seguir enlaces. Si está pero no se puede saber qué es, falla: es lo que se mira antes de borrar.
+priv fn Ftp.lstat(mut f: Ftp, path: str) -> Option<FtpItem> needs { Curl } fails { FtpBad } {
+    if path == "/" { return .Some(FtpItem { name: "/", mode: IS_DIR }) }
+    // De esto depende qué se borra y por dónde se escribe: una lista de hace un rato no sirve.
+    f.seen = .None
+    if f.in_parent(path)? is .Some(i) {
+        let out = i.clone()
+        // MLSD puede mostrar un enlace como el archivo al que apunta, y escribir ahí pisaría otro.
+        if f.knows.mlst && i.kind() == IS_FILE && f.shown(path)? is .Some(l) && l.kind() != IS_FILE { out.mode = out.mode & 0xFFF | l.kind() }
+        // Si la lista moderna no trae los permisos, quizá los traiga la de siempre.
+        else if f.knows.mlst && i.mode & RWX == 0 && f.shown(path)? is .Some(l) && l.kind() == i.kind() { out.mode |= l.mode & ALL_BITS }
+        return .Some(move out)
+    }
+    if f.stat(path)? is .None { return .None }
+    fail no("The server does not say what kind of file it is")
+}
+
+priv fn Ftp.rename(mut f: Ftp, from: str, to: str, replace: bool) needs { Curl } fails { FtpBad } {
+    if !ftp_path_ok(from) || !ftp_path_ok(to) { fail no("That name is not valid") }
+    // En FTP renombrar suele pisar lo que haya.
+    if !replace && (f.in_parent(to)? is .Some(_) || f.stat(to)? is .Some(_)) { fail no("That name is already taken") }
+    f.seen = .None
+    let r: Result<str, FtpBad> = try f.orders("RNFR $from\nRNTO $to")
+    match move r {
+        .Ok(_) => {}
+        .Err(.Gone(t)) => fail FtpBad.Gone(t),
+        .Err(e) => {
+            if !replace || f.stat(to)? is .None { fail e }
+            // Hay servidores que no pisan: primero hay que sacar el viejo.
+            let _ = f.orders("DELE $to\nRNFR $from\nRNTO $to")?
+        }
+    }
+}
+
+// Del lado de la ventana: un servidor SFTP con lo justo
+
+priv fn read_exact(want: u64) -> Option<Vec<u8>> needs { std.os.Libc } {
+    let out: Vec<u8> = Vec.with_capacity<u8>(want)
+    let buf = std.buf.filled<u8>(65536, 0u8)
+    while out.len() < want {
+        let k = std.num.min(65536, want - out.len())
+        match (try std.os.Libc.read(0, mut std.buf.slice_u8_mut(mut buf, 0, k))) {
+            .Ok(n) => { if n <= 0 { return .None }; for b in std.buf.slice_u8(buf, 0, n.to_u64()) { out.push(b) } }
+            .Err(e) => { if e.code != 4 { return .None } }
+        }
+    }
+    .Some(move out)
+}
+
+priv fn answer(move a: Ask) needs { std.os.Libc } {
+    let b = Ask.finish(move a)
+    let _ = try std.os.write_raw_all(1, b.view_of())
+}
+
+priv fn status(id: u32, code: u32, text: str) needs { std.os.Libc } {
+    let a = Ask.new(FXP_STATUS, id)
+    a.word(code)
+    a.text(text)
+    a.text("")
+    answer(move a)
+}
+
+priv fn put_attrs(mut a: Ask, i: FtpItem) {
+    let dated = i.mtime > 0 && i.mtime < 0xFFFF_FFFF
+    a.word(if dated { 13 } else { 5 })
+    a.long(i.size)
+    a.word(i.mode)
+    if dated { a.word(i.mtime.to_u32()); a.word(i.mtime.to_u32()) }
+}
+
+/// El programa cuando hace de ayudante: `--ftp cifrado equipo puerto usuario huella`. `key` es dónde está la contraseña.
+pub fn ftp_main(args: [str], key: str) -> u8 needs { Curl, std.os.Libc, std.sys.Process, std.sys.Env } {
+    if args.len() != 6 { return 2 }
+    let f = Ftp { tls: args[1].clone(), host: args[2].clone(), port: (try std.num.parse_u64(args[3])).ok() ?? 21, plain_items: std.Map.new<str, FtpItem>() }
+    let (user, pin): (str, str) = (args[4].clone(), args[5].clone())
+    let pass: str = ""
+    if !user.is_empty() {
+        let .Some(p) = read_secret(key) else { return bye(FTP_NO_PASSWORD) }
+        pass = move p
+    }
+    for (k, v) in [(1i32, user), (2, pass), (3, pin.clone()), (4, f.tls.clone())] {
+        if Curl.set(k, std.bytes.of_str(v).view_of()) != 0 { return bye("The server rejected the user or password") }
+    }
+    let r: Result<(), FtpBad> = try ftp_serve(mut f, !pin.is_empty())
+    match move r { .Err(.Gone(t)) | .Err(.No { text: t, .. }) => bye(t), .Ok(_) => 0 }
+}
+
+priv fn bye(why: str) -> u8 needs { std.os.Libc } {
+    let _ = try std.os.write_raw_all(2, std.bytes.of_str("$why\n").view_of())
+    1
+}
+
+priv fn ftp_serve(mut f: Ftp, pinned: bool) needs { Curl, std.os.Libc } fails { FtpBad } {
+    let file: Option<FtpFile> = .None
+    let queue: Vec<FtpItem> = []
+    while true {
+        let .Some(head) = read_exact(4) else { return }
+        let n: u64 = 0
+        for b in head { n = n * 256 + b.to_u64() }
+        if n == 0 || n > MAX_PACKET { return }
+        let .Some(body) = read_exact(n) else { return }
+        let r = Reader.of(move body)
+        let id: u32 = 0
+        let done: Result<(), FtpBad> = try ftp_step(mut f, mut file, mut queue, mut r, mut id, pinned)
+        match move done {
+            .Ok(_) => {}
+            .Err(.Gone(t)) => fail FtpBad.Gone(t),
+            .Err(.No { code, text }) => status(id, code, text),
+        }
+    }
+}
+
+priv fn garbled(e: BadPacket) -> FtpBad { .Gone("The server does not speak SFTP") }
+
+priv fn word(mut r: Reader) -> u32 fails { FtpBad } { r.word() catch { e => fail garbled(e) } }
+
+priv fn text(mut r: Reader) -> str fails { FtpBad } {
+    let raw = r.chunk() catch { e => fail garbled(e) }
+    std.text.from_utf8(raw) catch { std.Malformed { .. } => fail no("That name is not valid") }
+}
+
+/// Un camino del pedido. Se revisa acá, una sola vez, porque después va adentro de órdenes separadas por renglones.
+priv fn path_of(mut r: Reader) -> str fails { FtpBad } {
+    let p = text(mut r)?
+    if !ftp_path_ok(p) { fail no("That name is not valid") }
+    p
+}
+
+/// Atiende un pedido.
+priv fn ftp_step(mut f: Ftp, mut file: Option<FtpFile>, mut queue: Vec<FtpItem>, mut r: Reader, mut id: u32, pinned: bool) needs { Curl, std.os.Libc } fails { FtpBad } {
+    let kind = r.byte() catch { e => fail garbled(e) }
+    id = word(mut r)?
+    if kind != FXP_SETSTAT { f.plain = .None }
+    if kind == FXP_INIT {
+        // Sin haber entrado no hay nada que seguir atendiendo.
+        let in_: Result<(), FtpBad> = try f.connect(pinned)
+        match move in_ { .Ok(_) => {}, .Err(.Gone(t)) | .Err(.No { text: t, .. }) => fail FtpBad.Gone(t) }
+        // Mismo orden que un pedido: tipo, versión y lo que sabe hacer de más.
+        let a = Ask.new(FXP_VERSION, 3)
+        a.text(POSIX_RENAME)
+        a.text("1")
+        a.text(APPENDS)
+        a.text("1")
+        answer(move a)
+        return
+    }
+    if kind == FXP_REALPATH {
+        let p = text(mut r)?
+        let a = Ask.new(FXP_NAME, id)
+        a.word(1)
+        a.text(if p == "." || p.is_empty() { f.home } else if p.starts_with("/") { p } else { remote_join(f.home, p) })
+        a.text("")
+        a.word(0)
+        answer(move a)
+    } else if kind == FXP_STAT || kind == FXP_LSTAT {
+        let p = path_of(mut r)?
+        let .Some(i) = (if kind == FXP_STAT { f.stat(p)? } else { f.lstat(p)? }) else { fail .No { code: FX_NO_SUCH_FILE, text: "No such file" } }
+        let a = Ask.new(FXP_ATTRS, id)
+        put_attrs(mut a, i)
+        answer(move a)
+    } else if kind == FXP_OPENDIR {
+        let p = path_of(mut r)?
+        f.seen = .None
+        f.see(p)?
+        queue = f.items.clone()
+        // Un nombre que el cliente va a rechazar: así cuenta lo que no se pudo leer.
+        for _ in 0..f.hidden { queue.push(FtpItem { name: "\x01", mode: 0 }) }
+        reply_handle(id, 'd')
+    } else if kind == FXP_READDIR {
+        if queue.is_empty() { status(id, FX_EOF, ""); return }
+        let k = std.num.min(200, queue.len())
+        let a = Ask.new(FXP_NAME, id)
+        a.word(k.to_u32())
+        for i in 0..k { a.text(queue[i].name); a.text(""); put_attrs(mut a, queue[i]) }
+        queue = queue.slice(k, queue.len())
+        answer(move a)
+    } else if kind == FXP_MKDIR { f.seen = .None; let _ = f.order("MKD", path_of(mut r)?)?; status(id, FX_OK, "") }
+    else if kind == FXP_REMOVE || kind == FXP_RMDIR {
+        let p = path_of(mut r)?
+        f.seen = .None
+        let _ = f.order(if kind == FXP_REMOVE { "DELE" } else { "RMD" }, p)?
+        status(id, FX_OK, "")
+    } else if kind == FXP_SETSTAT {
+        let p = path_of(mut r)?
+        if word(mut r)? != 4 { fail no("The server refused") }
+        let mode = word(mut r)?
+        f.seen = .None
+        // La lista moderna no siempre dice los permisos especiales: sin mirar la otra se perderían sin aviso.
+        // Y puede mostrar un enlace como el archivo al que apunta: cambiarlo a él tocaría otro.
+        if f.knows.mlst {
+            let dir = remote_parent(p)
+            if !(f.plain is .Some(d) && d == dir) {
+                f.plain = .None
+                let (list, _) = f.plain_list(dir)?
+                f.plain_items = std.Map.new<str, FtpItem>()
+                for i in list { f.plain_items.insert(i.name.clone(), i.clone()) }
+                f.plain = .Some(dir)
+            }
+            if f.plain_items.lookup_str(base_name(p)) is .Some(l) {
+                if l.kind() == IS_LINK { fail no("Links are left as they are") }
+                if mode <= RWX { mode |= l.mode & (ALL_BITS - RWX) }
+            }
+        }
+        // Sin `*`: si el servidor no sabe o no quiere, hay que decirlo.
+        let _ = f.order("SITE CHMOD ${octal_of(mode)}", p)?
+        status(id, FX_OK, "")
+    } else if kind == FXP_RENAME || kind == FXP_EXTENDED {
+        if kind == FXP_EXTENDED && text(mut r)? != POSIX_RENAME { fail no("The server refused") }
+        let from = path_of(mut r)?
+        f.rename(from, path_of(mut r)?, kind == FXP_EXTENDED)?
+        status(id, FX_OK, "")
+    } else if kind == FXP_OPEN {
+        let path = path_of(mut r)?
+        file = .Some(FtpFile { path, write: word(mut r)? != OPEN_READ })
+        reply_handle(id, 'f')
+    } else if kind == FXP_READ || kind == FXP_WRITE || kind == FXP_FSETSTAT || kind == FXP_CLOSE {
+        let h = r.chunk() catch { e => fail garbled(e) }
+        if h.len() == 1 && h[0] == 'd' { queue = []; status(id, FX_OK, ""); return }
+        let .Some(o) = std.mem.take(mut file) else { fail no("The server refused") }
+        let done: Result<(), FtpBad> = try f.on_file(mut o, kind, id, mut r)
+        if kind != FXP_CLOSE { file = .Some(move o) }
+        match move done { .Ok(_) => {}, .Err(e) => fail e }
+    } else { fail no("The server refused") }
+}
+
+priv fn reply_handle(id: u32, h: u8) needs { std.os.Libc } {
+    let a = Ask.new(FXP_HANDLE, id)
+    let one: [u8; 1] = [h]
+    a.chunk(one[0..1])
+    answer(move a)
+}
+
+priv fn Ftp.on_file(mut f: Ftp, mut o: FtpFile, kind: u8, id: u32, mut r: Reader) needs { Curl, std.os.Libc } fails { FtpBad } {
+    if kind == FXP_FSETSTAT {
+        // Se hacen al cerrar, cuando el archivo ya está entero.
+        if word(mut r)? == 4 { o.mode = word(mut r)? } else { let _ = word(mut r)?; o.mtime = word(mut r)?.to_u64() }
+        status(id, FX_OK, "")
+    } else if kind == FXP_READ {
+        let off = r.long() catch { e => fail garbled(e) }
+        let want = std.num.min(word(mut r)?.to_u64(), 262_144)
+        let data = f.read_at(mut o, off, want)?
+        if data.is_empty() { status(id, FX_EOF, ""); return }
+        let a = Ask.new(FXP_DATA, id)
+        a.chunk(data.view_of())
+        answer(move a)
+    } else if kind == FXP_WRITE {
+        let off = r.long() catch { e => fail garbled(e) }
+        let data = r.chunk() catch { e => fail garbled(e) }
+        f.write_at(mut o, off, data.view_of())?
+        status(id, FX_OK, "")
+    } else {
+        f.close_file(mut o)?
+        status(id, FX_OK, "")
+    }
+}
+
+/// FTP baja de corrido, y así llegan los pedidos. Un primer tramo suelto en el medio es para comprobar lo ya copiado.
+priv fn Ftp.read_at(mut f: Ftp, mut o: FtpFile, off: u64, want: u64) -> Vec<u8> needs { Curl } fails { FtpBad } {
+    if o.ended && off >= o.at { return [] }
+    let peek = off > 0 && !o.live && !o.peeked && !o.ended && !is_part(o.path)
+    if !o.live || off != o.at {
+        f.begin(2, o.path, false, "", off, if peek { off + want } else { 0 })?
+        o.live = true
+        o.ended = false
+        o.at = off
+    }
+    let buf = std.buf.filled<u8>(want, 0u8)
+    let n = std.num.max(0i64, Curl.take(mut std.buf.slice_u8_mut(mut buf, 0, want))).to_u64()
+    o.at += n
+    if peek { let _ = Curl.finish(); o.live = false; o.peeked = true }
+    else if n < want {
+        o.live = false
+        // Un corte no es un final: si no se distinguen, un archivo a medias parecería entero.
+        check(Curl.finish())?
+        o.ended = true
+    }
+    std.buf.slice_u8(buf, 0, n).to_vec()
+}
+
+priv fn Ftp.write_at(mut f: Ftp, mut o: FtpFile, off: u64, data: [u8]) needs { Curl } fails { FtpBad } {
+    if !o.live {
+        f.seen = .None
+        // FTP solo sabe agregar al final: lo que el servidor ya tiene de más se saltea.
+        if off > 0 { o.skip = if f.stat(o.path)? is .Some(i) { i.size } else { 0 } }
+        if o.skip < off { fail no("The server did not continue the copy correctly") }
+        f.begin(3, o.path, false, if o.skip == 0 { o.clean() } else { "" }, o.skip)?
+        o.live = true
+        o.at = off
+    }
+    if off != o.at { fail no("The server did not continue the copy correctly") }
+    let from = if o.skip > off { std.num.min(o.skip - off, data.len) } else { 0 }
+    if from < data.len && Curl.feed(data[from..data.len]) != 0 {
+        o.live = false
+        o.ended = true
+        check(Curl.finish())?
+        fail no("The server refused")
+    }
+    o.at += data.len
+}
+
+priv fn Ftp.close_file(mut f: Ftp, mut o: FtpFile) needs { Curl } fails { FtpBad } {
+    if !o.write { if o.live { Curl.abort() }; return }
+    if o.ended { return }
+    if !o.live { f.begin(3, o.path, false, o.clean())? }
+    let rc = Curl.finish()
+    f.seen = .None
+    check(rc)?
+    let more: str = ""
+    if o.mode & 0x1FF != 0 { let m = o.mode; more.push("*SITE CHMOD ${m / 64 % 8}${m / 8 % 8}${m % 8} ${o.path}\n") }
+    // Para poner la fecha está MFMT; varios servidores usan MDTM para lo mismo.
+    if o.mtime > 0 && (f.knows.mfmt || f.knows.mdtm) { more.push("*${if f.knows.mfmt { "MFMT" } else { "MDTM" }} ${ftp_stamp(o.mtime)} ${o.path}\n") }
+    if !more.is_empty() { let _ = f.orders(more)? }
+}
+
+/// Con qué se lanza el ayudante para `h`, y sus variables.
+pub fn ftp_launch(h: Host) -> (str, Vec<str>) needs { std.sys.Process } {
+    let me = (try std.sys.Process.self_path()).ok() ?? "bloodyterm"
+    (move me, ["--ftp", h.ftp_tls(), h.host.clone(), "${h.ftp_port()}", h.user.clone(), h.cert.clone()])
+}

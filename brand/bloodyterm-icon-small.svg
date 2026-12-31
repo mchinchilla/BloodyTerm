@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a1114"/><stop offset=".55" stop-color="#140b0d"/><stop offset="1" stop-color="#080506"/></linearGradient>
+<linearGradient id="blood" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="620"><stop offset="0" stop-color="#e3101c"/><stop offset=".45" stop-color="#b3040f"/><stop offset="1" stop-color="#78020b"/></linearGradient>
+<linearGradient id="cur" gradientUnits="userSpaceOnUse" x1="0" y1="722" x2="0" y2="952"><stop offset="0" stop-color="#e3101c"/><stop offset="1" stop-color="#8a030d"/></linearGradient>
+<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".30"/><stop offset=".4" stop-color="#ffffff" stop-opacity=".08"/><stop offset="1" stop-color="#ffffff" stop-opacity=".05"/></linearGradient>
+<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+<g clip-path="url(#tile)">
+<path d="M90 90 L934 90 L934 270 C906.7 254.0 843.0 260.0 843.0 330.0 C843.0 429.1 855.2 453.4 855.2 528.2 C855.2 577.9 821.5 614.9 775 614.9 C728.5 614.9 694.8 577.9 694.8 528.2 C694.8 453.4 707.0 429.1 707.0 330.0 C671.0 254.0 587.0 260.0 587.0 297.0 C587.0 310.9 596.4 310.9 596.4 324.8 C596.4 362.8 570.6 391.1 535 391.1 C499.4 391.1 473.6 362.8 473.6 324.8 C473.6 310.9 483.0 310.9 483.0 297.0 C440.4 254.0 341.0 260.0 341.0 319.5 C341.0 346.9 351.1 346.9 351.1 374.4 C351.1 415.4 323.3 445.8 285 445.8 C246.7 445.8 218.9 415.4 218.9 374.4 C218.9 346.9 229.0 346.9 229.0 319.5 C229.0 260.0 131.7 254.0 90 270 Z" transform="translate(0 14)" fill="#000000" fill-opacity=".45"/>
+<path d="M90 90 L934 90 L934 270 C906.7 254.0 843.0 260.0 843.0 330.0 C843.0 429.1 855.2 453.4 855.2 528.2 C855.2 577.9 821.5 614.9 775 614.9 C728.5 614.9 694.8 577.9 694.8 528.2 C694.8 453.4 707.0 429.1 707.0 330.0 C671.0 254.0 587.0 260.0 587.0 297.0 C587.0 310.9 596.4 310.9 596.4 324.8 C596.4 362.8 570.6 391.1 535 391.1 C499.4 391.1 473.6 362.8 473.6 324.8 C473.6 310.9 483.0 310.9 483.0 297.0 C440.4 254.0 341.0 260.0 341.0 319.5 C341.0 346.9 351.1 346.9 351.1 374.4 C351.1 415.4 323.3 445.8 285 445.8 C246.7 445.8 218.9 415.4 218.9 374.4 C218.9 346.9 229.0 346.9 229.0 319.5 C229.0 260.0 131.7 254.0 90 270 Z" fill="url(#blood)"/>
+
+</g>
+<path d="M282 545 L448 665 L282 785" fill="none" stroke="#f4ece6" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="520" y="722" width="250" height="100" rx="16" fill="url(#cur)"/>
+<path d="M520 732 L770 732 L770 808 C758.6 792.0 732.0 798.0 732.0 835.9 C732.0 850.8 739.6 850.8 739.6 865.8 C739.6 896.5 718.7 919.3 690 919.3 C661.3 919.3 640.4 896.5 640.4 865.8 C640.4 850.8 648.0 850.8 648.0 835.9 C648.0 798.0 558.4 792.0 520 808 Z" fill="url(#cur)"/>
+
+<rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#edge)" stroke-width="6"/>
+</svg>

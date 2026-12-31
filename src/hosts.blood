@@ -1,0 +1,330 @@
+/// Sesiones guardadas y cómo se convierten en argumentos de `ssh`. Las contraseñas
+/// no van en este archivo sino en el almacén del sistema: ver `secrets.blood`.
+namespace bloodyterm
+
+@derive(std.Json, Eq, Show)
+pub struct Host {
+    pub id: u64,
+    pub name: str,
+    pub folder: str = "",
+    pub host: str,
+    /// Vacío deja que decida `~/.ssh/config`.
+    pub user: str = "",
+    /// Cero deja que decida `~/.ssh/config`.
+    pub port: u64 = 0,
+    pub key: str = "",
+    /// Saltos intermedios, como en `ssh -J`.
+    pub jump: str = "",
+    /// Túneles separados por comas: `L8080:localhost:80, R9000:localhost:9000, D1080`.
+    pub tunnels: str = "",
+    /// Hay una contraseña para esta dirección en el almacén del sistema. Acá nunca se escribe cuál es.
+    pub secret: bool = false,
+    /// "ssh", "telnet", "serial" o "ftp".
+    pub kind: str = "ssh",
+    /// De un puerto serie, que va en `host`: velocidad (cero es 9600), formato como "8N1", y "rtscts", "xonxoff" o nada.
+    pub speed: u64 = 0,
+    pub frame: str = "",
+    pub flow: str = "",
+    /// De FTP: "" cifra con TLS después de saludar, "implicit" desde el principio y "none" no cifra.
+    pub tls: str = "",
+    /// Huella del certificado que se aceptó a mano; vacío confía en las autoridades del sistema.
+    pub cert: str = "",
+    /// Archivo de la carpeta de scripts que corre al conectar. Solo se busca ahí: nunca es un camino.
+    pub script: str = "",
+    /// Renglones que recuerda; cero es lo que dice la configuración general.
+    pub lines: u64 = 0,
+    /// Grabar desde que se conecta, en qué archivo (vacío es uno nuevo cada vez) y si va tal como llega.
+    pub log_on: bool = false,
+    pub log_name: str = "",
+    pub log_raw: bool = false,
+    /// Lo que va delante de cada renglón (vacío es nada) y si empieza otro archivo a medianoche.
+    pub log_line: str = "",
+    pub log_daily: bool = false,
+    /// Opciones de SecureCRT que puso un script y acá solo se guardan, como texto JSON.
+    pub crt: str = "",
+}
+
+/// Cuántos renglones puede recordar una sesión.
+pub const KEEP_MIN: u64 = 100
+pub const KEEP_MAX: u64 = 200000
+
+/// Los renglones que recuerda una sesión nueva de `h`.
+pub fn lines_for(h: Option<Host>, general: u64) -> u64 { if h is .Some(x) && x.lines != 0 { std.num.min(x.lines, KEEP_MAX) } else { general } }
+
+pub fn Host.ftp(h: Host) -> bool { h.kind == "ftp" }
+pub fn Host.ftp_tls(h: Host) -> str { if h.tls.is_empty() { "explicit" } else { h.tls.clone() } }
+pub fn Host.ftp_port(h: Host) -> u64 { if h.port != 0 { h.port } else if h.tls == "implicit" { 990 } else { 21 } }
+
+/// Si se pueden ver sus archivos.
+pub fn Host.has_files(h: Host) -> bool { h.ssh() || h.ftp() && has_ftp() }
+
+pub fn has_ftp() -> bool { !std.os.windows() }
+
+pub fn Host.ssh(h: Host) -> bool { h.kind == "ssh" }
+
+/// La pestaña con el prompt `sftp> `. No se guarda ni se escribe a mano: sale de una sesión SSH abierta.
+pub fn Host.sftp(h: Host) -> bool { h.kind == "sftp" }
+
+/// La misma sesión como pestaña SFTP. Sin su script al conectar, que es para la shell.
+pub fn sftp_side(h: Host) -> Host {
+    let s = h.clone()
+    s.id = 0
+    s.name = "SFTP ${h.title()}"
+    s.kind = "sftp"
+    s.script = ""
+    s.tunnels = ""
+    // El registro es de la shell.
+    s.log_on = false
+    s
+}
+
+pub fn kind_label(kind: str) -> str { match kind { "sftp" => "SFTP", "telnet" => "Telnet", "ftp" => "FTP", "serial" => "Serial", _ => "SSH" } }
+
+@derive(std.Json, Eq, Show)
+pub struct HostBook { pub version: u64, pub hosts: Vec<Host> }
+
+pub fn Host.title(h: Host) -> str { if h.name.is_empty() { h.address() } else { h.name.clone() } }
+
+pub fn Host.address(h: Host) -> str {
+    if h.kind == "serial" { return "${h.host} ${if h.speed == 0 { 9600 } else { h.speed }}" }
+    let out: str = if h.user.is_empty() { h.host.clone() } else { "${h.user}@${h.host}" }
+    if h.port != 0 { out.push(":${h.port}") }
+    out
+}
+
+priv fn plain(b: u8) -> bool { b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '.' || b == '-' || b == '_' }
+
+/// Solo letras, números, `.-_` y lo que haya en `also`; nunca empieza con un guion, que ssh leería como opción.
+priv fn safe(s: str, also: str) -> bool {
+    if s.is_empty() || s.byte(0) == '-' { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = plain(b)
+        for j in 0..also.len() { if also.byte(j) == b { ok = true } }
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn printable(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < 32 || s.byte(i) == 127 { return false } }
+    true
+}
+
+/// Los túneles como pares de opción y valor. `.None` si alguno está mal escrito.
+pub fn tunnel_args(text: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for part in text.split(",") {
+        let p: str = part.trim().clone()
+        if p.is_empty() { continue }
+        let flag: str = match p.byte(0) { 'L' => "-L", 'R' => "-R", 'D' => "-D", _ => return .None }
+        let spec: str = p[1..p.len()].trim().clone()
+        if !safe(spec, ":[]*") { return .None }
+        let colons = std.text.count(spec, ":")
+        if !(flag == "-D") && colons < 2 { return .None }
+        out.push(flag)
+        out.push(spec)
+    }
+    .Some(move out)
+}
+
+/// Qué tiene mal la sesión, como clave de traducción; vacío si está bien.
+pub fn Host.problem(h: Host) -> str {
+    if h.log_name.len() > 400 || !printable(h.log_name) { return "That file name is not valid" }
+    if h.log_line.len() > 200 || !printable(h.log_line) { return "That line text is not valid" }
+    if h.kind == "serial" {
+        if !h.host.starts_with("/dev/") || !safe(h.host[5..h.host.len()], "") { return "The port looks like /dev/cu.usbserial-10" }
+        if h.speed != 0 && (h.speed < 50 || h.speed > 4_000_000) { return "The speed goes from 50 to 4000000" }
+        if !frame_ok(h.frame) { return "The format looks like 8N1 or 7E1" }
+        if h.flow != "" && h.flow != "rtscts" && h.flow != "xonxoff" { return "That flow control is not valid" }
+        return ""
+    }
+    if h.kind != "ssh" && h.kind != "telnet" && h.kind != "ftp" { return "That kind of session is not valid" }
+    if !safe(h.host, ":%") { return "Write a valid host" }
+    if !h.user.is_empty() && !safe(h.user, "@+\\$$") { return "That user is not valid" }
+    if h.ftp() {
+        if h.tls != "" && h.tls != "implicit" && h.tls != "none" { return "That kind of session is not valid" }
+        if !h.cert.is_empty() && (!h.cert.starts_with("sha256//") || h.cert.len() != 52 || !safe(h.cert, "/+=")) { return "That certificate is not valid" }
+    }
+    if h.port > 65535 { return "The port goes from 1 to 65535" }
+    if !printable(h.key) || h.key.starts_with("-") { return "That key path is not valid" }
+    if !h.jump.is_empty() {
+        for hop in h.jump.split(",") { if !safe(hop, "@:[]") { return "That jump host is not valid" } }
+    }
+    if tunnel_args(h.tunnels) is .None { return "Tunnels look like L8080:localhost:80 or D1080" }
+    ""
+}
+
+/// Lee `usuario@equipo:puerto`, con `ssh ` o `ssh://` adelante o sin nada, y `[ipv6]:puerto`.
+pub fn parse_address(text: str) -> Option<Host> {
+    let s: str = text.trim().clone()
+    if s.starts_with("ssh://") { s = s[6..s.len()].clone() } else if s.starts_with("ssh ") { s = s[4..s.len()].trim().clone() }
+    let h = Host { id: 0, name: "", host: "" }
+    let at: Option<u64> = .None
+    for i in 0..s.len() { if s.byte(i) == '@' { at = .Some(i) } }
+    if at is .Some(i) {
+        if i == 0 { return .None }
+        h.user = s[0..i].clone()
+        s = s[i + 1..s.len()].clone()
+    }
+    let port: str = ""
+    if s.starts_with("[") {
+        let .Some(end) = (try s.find("]")).ok() else { return .None }
+        let rest: str = s[end + 1..s.len()].clone()
+        if !rest.is_empty() {
+            if !rest.starts_with(":") || rest.len() == 1 { return .None }
+            port = rest[1..rest.len()].clone()
+        }
+        s = s[1..end].clone()
+    } else if std.text.count(s, ":") == 1 {
+        let .Some(c) = (try s.find(":")).ok() else { return .None }
+        port = s[c + 1..s.len()].clone()
+        if port.is_empty() { return .None }
+        s = s[0..c].clone()
+    }
+    if !port.is_empty() {
+        let .Some(n) = (try std.num.parse_u64(port)).ok() else { return .None }
+        if n == 0 { return .None }
+        h.port = n
+    }
+    h.host = move s
+    if h.problem().is_empty() { .Some(move h) } else { .None }
+}
+
+/// Lo que se puede escribir para conectar: una dirección de ssh, `telnet equipo [puerto]`, `telnet://equipo:puerto`
+/// o `/dev/puerto [velocidad]`.
+pub fn parse_target(text: str) -> Option<Host> {
+    let s: str = text.trim().clone()
+    let words: Vec<str> = []
+    for w in s.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if s.starts_with("/dev/") {
+        if words.len() > 2 { return .None }
+        let h = Host { id: 0, name: "", host: words[0].clone(), kind: "serial" }
+        if words.len() == 2 {
+            let .Some(n) = (try std.num.parse_u64(words[1])).ok() else { return .None }
+            if n == 0 { return .None }
+            h.speed = n
+        }
+        return if h.problem().is_empty() { .Some(move h) } else { .None }
+    }
+    for (head, tls) in [("ftp://", "none"), ("ftps://", ""), ("ftpes://", "")] {
+        if !s.lower().starts_with(head) { continue }
+        let left: str = s[head.len()..s.len()].clone()
+        while left.ends_with("/") { left = left[0..left.len() - 1].clone() }
+        let .Some(h) = parse_address(left) else { return .None }
+        let t = h.clone()
+        t.kind = "ftp"
+        t.tls = if head == "ftps://" && t.port == 990 { "implicit" } else { tls.clone() }
+        return .Some(move t)
+    }
+    let rest: str = ""
+    if s.starts_with("telnet://") { rest = s[9..s.len()].clone(); if rest.ends_with("/") { rest = rest[0..rest.len() - 1].clone() } }
+    else if words.len() == 2 && words[0] == "telnet" { rest = words[1].clone() }
+    else if words.len() == 3 && words[0] == "telnet" { rest = if words[1].contains(":") { "[${words[1]}]:${words[2]}" } else { "${words[1]}:${words[2]}" } }
+    else { return parse_address(s) }
+    let .Some(h) = parse_address(rest) else { return .None }
+    // Telnet no lleva usuario: se escribe adentro.
+    if !h.user.is_empty() { return .None }
+    let t = h.clone()
+    t.kind = "telnet"
+    .Some(move t)
+}
+
+/// Alias de `~/.ssh/config`, sin los que tienen comodines.
+pub fn config_aliases(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in text.lines() {
+        let l: str = std.text.replace(raw.trim(), "\t", " ")
+        if !l.lower().starts_with("host ") { continue }
+        let rest: str = l[5..l.len()].clone()
+        for word in rest.split(" ") {
+            let w: str = word.trim().clone()
+            if safe(w, ":") && !out.contains(w) { out.push(w) }
+        }
+    }
+    out
+}
+
+/// Opciones comunes a la terminal y a la transferencia. Las dos tienen que ser iguales para que
+/// `%C` nombre el mismo socket y la segunda use la conexión ya autenticada de la primera.
+priv fn common_args(h: Host, home: str, share: bool = true) -> Vec<str> {
+    let out: Vec<str> = []
+    if std.os.target() is .Windows {} else {
+        // Va en ~/.ssh porque la ruta de un socket no puede pasar de unos 100 caracteres.
+        out.push("-o")
+        out.push(if !share { "ControlPath=none" } else { "ControlPath=\"${std.text.replace(home, "%", "%%")}/.ssh/bt-%C\"" })
+    }
+    if h.port != 0 { out.push("-p"); out.push("${h.port}") }
+    if !h.user.is_empty() { out.push("-l"); out.push(h.user.clone()) }
+    if !h.key.is_empty() { out.push("-i"); out.push(if h.key.starts_with("~/") { "$home${h.key[1..h.key.len()]}" } else { h.key.clone() }) }
+    if !h.jump.is_empty() { out.push("-J"); out.push(h.jump.clone()) }
+    out
+}
+
+/// Pregunta si la conexión compartida con `h` está abierta: solo existe después de entrar.
+pub fn check_args(h: Host, home: str) -> Vec<str> {
+    let out = common_args(h, home)
+    for x in ["-O", "check", "--"] { out.push(x.clone()) }
+    out.push(h.host.clone())
+    out
+}
+
+/// Argumentos de la sesión interactiva.
+pub fn shell_args(h: Host, home: str) -> Vec<str> {
+    let out = common_args(h, home)
+    if std.os.target() is .Windows {} else {
+        for x in ["-o", "ControlMaster=auto", "-o", "ControlPersist=60"] { out.push(x.clone()) }
+    }
+    for x in ["-o", "ServerAliveInterval=30"] { out.push(x.clone()) }
+    for x in tunnel_args(h.tunnels) ?? Vec.new<str>() { out.push(x.clone()) }
+    out.push("--")
+    out.push(h.host.clone())
+    out
+}
+
+/// Argumentos del canal de archivos. No puede preguntar nada: sin conexión abierta, clave ni contraseña guardada falla enseguida.
+/// Sin `share` abre una conexión propia en vez de usar la de la terminal.
+pub fn sftp_args(h: Host, home: str, share: bool = true) -> Vec<str> {
+    let out = common_args(h, home, share)
+    for x in ["-o", "ControlMaster=no", "-o", if h.secret { "NumberOfPasswordPrompts=1" } else { "BatchMode=yes" }, "-o", "ConnectTimeout=15", "-o", "ClearAllForwardings=yes", "-s", "--"] { out.push(x.clone()) }
+    out.push(h.host.clone())
+    out.push("sftp")
+    out
+}
+
+/// Argumentos del programa `sftp`. Usa la conexión abierta y no puede preguntar nada: si ya no está, solo entra con una clave.
+/// Sus letras no son las de ssh: ahí `-l` limita la velocidad y `-p` conserva las fechas.
+pub fn sftp_tab_args(h: Host, home: str) -> Vec<str> {
+    // El mismo `ssh` que usa la terminal, no el que `sftp` trae fijo.
+    let out: Vec<str> = ["-S", "ssh"]
+    let from = common_args(h, home)
+    let i: u64 = 0
+    while i + 1 < from.len() {
+        if from[i] == "-p" { out.push("-P"); out.push(from[i + 1].clone()) }
+        else if from[i] == "-l" { out.push("-o"); out.push("User=${from[i + 1]}") }
+        else { out.push(from[i].clone()); out.push(from[i + 1].clone()) }
+        i += 2
+    }
+    for x in ["-o", "ControlMaster=no", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ClearAllForwardings=yes", "--"] { out.push(x.clone()) }
+    // Los dos puntos separan el equipo de la ruta.
+    out.push(if h.host.contains(":") { "[${h.host}]" } else { h.host.clone() })
+    out
+}
+
+/// Lee las sesiones. El segundo valor es falso si el archivo existe pero no se entiende.
+pub fn load_hosts(path: str) -> (Vec<Host>, bool) needs { std.sys.Fs } {
+    if !((try std.sys.Fs.exists(path)).ok() ?? true) { return ([], true) }
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return ([], false) }
+    let .Some(book) = (try std.json.decode<HostBook>(text)).ok() else { return ([], false) }
+    if book.version != 1 { return ([], false) }
+    let good: Vec<Host> = []
+    for h in book.hosts { if h.problem().is_empty() { good.push(h.clone()) } }
+    let all = good.len() == book.hosts.len()
+    (move good, all)
+}
+
+pub fn save_hosts(path: str, hosts: [Host]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list: Vec<Host> = []
+    for h in hosts { list.push(h.clone()) }
+    store(path, std.json.encode_pretty(HostBook { version: 1, hosts: move list }))?
+}

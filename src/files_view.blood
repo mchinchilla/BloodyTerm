@@ -1,0 +1,198 @@
+/// Vista de archivos a ventana completa: este equipo a la izquierda y el remoto a la derecha.
+namespace bloodyterm
+
+priv const ROW: f32 = 28.0
+priv const HEAD_H: f32 = 48.0
+priv const BAR_H: f32 = 40.0
+priv const FOOT_H: f32 = 48.0
+/// Ancho de una lista en el que ya entran los permisos.
+priv const WIDE: f32 = 460.0
+priv const STATUS_H: f32 = 34.0
+
+/// Filas que entran en cada lista.
+pub fn App.file_rows(a: App) -> f32 { std.f32.max(1.0, (a.win_h - TOP_H - HEAD_H - BAR_H - FOOT_H - STATUS_H) / ROW) }
+
+/// Lado que está bajo el mouse.
+pub fn App.file_side_at(a: App, x: f32) -> Place { if x < a.win_w / 2.0 { .Local } else { .Remote } }
+
+pub fn App.scroll_files(mut a: App, x: f32, dy_pt: f32) {
+    let rows = a.file_rows()
+    match a.file_side_at(x) { .Local => a.files.near.scroll(-dy_pt / ROW, rows), .Remote => a.files.far.scroll(-dy_pt / ROW, rows) }
+    a.dirty = true
+}
+
+pub fn draw_files(a: App, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(ink(a.look.bg)), overlay: true })
+    v.col("files", ui.Box { style: back, w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: TOP_H, right: 12.0, bottom: 0.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: HEAD_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            let t = txt(mut v, a.look.text, 17.0, UI_MEDIUM)
+            v.text("t", a.t("File transfer"), t)
+            let h = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+            v.text("h", if a.files.host is .Some(x) { x.title() } else { "" }, h)
+            v.space()
+            if a.files.ready { chip(a, mut v, "sync", a.t("Synchronize…"), .SyncAsk) }
+            if a.files.host is .Some(_) { chip(a, mut v, "again", a.t(if a.files.ready { "Refresh" } else { "Try again" }), .FileReload) }
+            chip(a, mut v, "esc", "esc", .Dismiss)
+        }
+        v.row("sides", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            draw_side(a, mut v, .Local)
+            draw_side(a, mut v, .Remote)
+        }
+        draw_status(a, mut v)
+    }
+    v.describe_dialog()
+}
+
+priv fn draw_side(a: App, mut v: ui.View<Msg>, p: Place) {
+    let s = a.files.side(p)
+    let w = std.f32.max(80.0, (a.win_w - 36.0) / 2.0)
+    v.col(if p is .Local { "near" } else { "far" }, ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+        let live = p is .Local || a.files.ready
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: BAR_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            if live { icon_button(a, mut v, "up", "chevron.up", a.t("Parent folder"), .FileUp(p)) }
+            let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+            let path: str = if p is .Local { short_path(s.dir, a.home, 60) } else if live && a.files.busy() && a.files.heading() != s.dir { a.t1("Opening {}…", a.files.heading()) } else if live { s.dir.clone() } else { a.t("Not connected") }
+            v.text("t", clip(mut v, path, ui.Font.sized(FONT_UI, UI_REGULAR), w - 90.0), t)
+            v.space()
+            if live { icon_button(a, mut v, "new", "plus", a.t("New folder"), .FileFolder(p)) }
+        }
+        let box = v.style(ui.Style { bg: .Some(ink(a.look.surface)), radius: a.look.r_small, clip_children: true })
+        v.col("list", ui.Box { style: box, w: .Fill, h: .Fill }) { mut v => if live { draw_rows(a, mut v, p, w) } else { draw_offline(a, mut v, w) } }
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: FOOT_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            // Sin conexión no hay nada que hacerle a lo que quedó marcado en el servidor.
+            let n = if live { s.picked.len() } else { 0u64 }
+            let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            let hidden: str = if live && s.hidden > 0 { a.t1("{} unsafe names hidden", "${s.hidden}") } else { "" }
+            // En una ventana angosta primero se va la cuenta y después "marcar todo": las acciones tienen que entrar.
+            if n == 0 || w >= 565.0 { v.text("n", if n > 0 { a.t1("{} selected", "$n") } else { hidden }, t) }
+            if n == 0 && hidden.is_empty() && live && !s.list.is_empty() { chip(a, mut v, "all", a.t("Select all"), .FileAll(p)) }
+            if n > 0 && w >= 470.0 { chip(a, mut v, "all", a.t(if n == s.list.len() { "Select none" } else { "Select all" }), .FileAll(p)) }
+            v.space()
+            if n == 1 { chip(a, mut v, "name", a.t("Rename"), .FileRename(p)) }
+            if n > 0 && (p is .Remote || !std.os.windows()) { chip(a, mut v, "mode", a.t("Permissions"), .FileMode(p)) }
+            if n > 0 { chip(a, mut v, "erase", a.t(if p is .Local { "Move to Trash" } else { "Delete" }), .FileErase(p)) }
+            if n > 0 && a.files.ready { button(a, mut v, "send", a.t(if p is .Local { "Upload" } else { "Download" }), true, .FileCopy(p)) }
+        }
+    }
+}
+
+/// Solo dibuja las filas a la vista: una carpeta puede tener miles.
+priv fn draw_rows(a: App, mut v: ui.View<Msg>, p: Place, w: f32) {
+    let s = a.files.side(p)
+    if s.list.is_empty() {
+        let t = txt(mut v, a.look.faint, FONT_UI, UI_REGULAR)
+        v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => v.text("t", a.t("Empty folder"), t) }
+        return
+    }
+    let first = std.f32.floor(s.top).to_u64()
+    let end = std.num.min(s.list.len(), first + std.f32.ceil(a.file_rows()).to_u64() + 1)
+    for i in first..end {
+        let e = s.list[i]
+        let on = s.picked.contains(i)
+        let st = v.style(ui.Style { bg: if on { .Some(ink(a.look.picked)) } else { .None }, hover_bg: .Some(ink(if on { a.look.picked } else { a.look.control })) })
+        v.row_at("f", i, ui.Box { style: st, w: .Fill, h: .Fixed { pt: ROW }, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            // El nombre de una carpeta la abre; para marcarla está la casilla.
+            v.row_at("m", i, ui.Box { w: .Fixed { pt: 22.0 }, h: .Fill, align: .Center }) { mut v =>
+                let edge = v.style(ui.Style { bg: .Some(ink(if on { a.look.accent } else { a.look.selected })), radius: 4.0 })
+                v.rect("b", ui.Box { style: edge, w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 } })
+            }
+            v.on_click(.FileMark(p, i))
+            v.describe(0u8, a.t1("Select {}", e.name))
+            v.row("k", ui.Box { w: .Fixed { pt: 16.0 }, h: .Hug, align: .Center, justify: .Center }) { mut v => if e.dir { symbol(mut v, "folder", 10.5, a.look.accent_text) } }
+            let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
+            v.text("t", clip(mut v, e.name, ui.Font.sized(FONT_UI, UI_REGULAR), w - (if w >= WIDE { 260.0 } else { 170.0 })), t)
+            v.space()
+            if w >= WIDE && !e.link && known_mode(e.mode, p is .Remote && a.files_ftp()) is .Some(mode) {
+                let q = txt(mut v, a.look.faint, FONT_SMALL, MONO)
+                // Otro guion: con el común, esta letra junta varios en una raya.
+                v.text("q", mode_text(mode).replace("-", "\u{2010}"), q)
+            }
+            let z = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            // Ancho fijo, para que los permisos queden en columna.
+            v.row("s", ui.Box { w: .Fixed { pt: 58.0 }, h: .Hug, justify: .End }) { mut v => v.text("z", if e.dir { "" } else { size_text(e.size, a.spanish()) }, z) }
+        }
+        v.on_click(.FilePick(p, i))
+        v.describe(0u8, e.name)
+    }
+}
+
+priv fn draw_offline(a: App, mut v: ui.View<Msg>, w: f32) {
+    v.col("off", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(18.0) }) { mut v =>
+        let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
+        if a.files.opening() { v.text("t", a.t("Connecting…"), t); return }
+        if a.files.host is .Some(h) && h.ftp() { draw_ftp_offline(a, mut v, h, w); return }
+        v.text("t", a.t("Could not connect"), t)
+        let m = txt(mut v, a.look.muted, 12.0, MONO)
+        v.text("m", clip(mut v, a.t(a.files.trouble), ui.Font.sized(12.0, MONO), w - 40.0), m)
+        let n = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+        v.text("n1", a.t("If it needs a password, save it in the session or sign in from its terminal."), n)
+        v.text("n2", a.t("Then try again: both share the same connection."), n)
+        v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            button(a, mut v, "term", a.t("Open its terminal"), true, .FileTerminal)
+            button(a, mut v, "again", a.t("Try again"), false, .FileReload)
+        }
+    }
+}
+
+/// En FTP no hay terminal donde entrar: se corrige la sesión, o se acepta el certificado.
+priv fn draw_ftp_offline(a: App, mut v: ui.View<Msg>, h: Host, w: f32) {
+    let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
+    let n = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+    let m = txt(mut v, a.look.muted, 12.0, MONO)
+    let f = ui.Font.sized(12.0, MONO)
+    if shown_pin(a.files.trouble) is .Some(pin) {
+        let changed = a.files.trouble.starts_with(FTP_CHANGED)
+        v.text("t", a.t(if changed { "The certificate is not the one you accepted" } else { "This server's certificate cannot be verified" }), t)
+        v.text("n1", a.t(if changed { "Somebody may be in between, or it was renewed. Your password was not sent." } else { "Nobody known signs it, it expired, or it is for another name. Your password was not sent." }), n)
+        v.text("n2", a.t("Compare this fingerprint with the server's before accepting it:"), n)
+        v.text("m", clip(mut v, pin, f, w - 40.0), m)
+        v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            button(a, mut v, "trust", a.t(if changed { "Accept the new one" } else { "Accept it" }), false, .FileTrust)
+            button(a, mut v, "again", a.t("Try again"), true, .FileReload)
+        }
+        return
+    }
+    v.text("t", a.t("Could not connect"), t)
+    v.text("m", clip(mut v, a.t(a.files.trouble), f, w - 40.0), m)
+    v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        button(a, mut v, "again", a.t("Try again"), true, .FileReload)
+        button(a, mut v, "edit", a.t(if a.host_ix(h.id) is .Some(_) { "Edit session" } else { "Save session" }), false, .FileSession)
+    }
+}
+
+priv fn draw_status(a: App, mut v: ui.View<Msg>) {
+    let f = a.files
+    v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: STATUS_H }, align: .Center, gap: 10.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 6.0 } }) { mut v =>
+        let t = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+        if f.now is .Some(j) && j.is_work() {
+            let es = a.spanish()
+            let modes = j is .Chmod { .. } | .ChmodTree { .. } | .ChmodHere { .. }
+            let erase = modes || j is .Erase(_)
+            v.text("t", clip(mut v, if erase { a.t1(if modes { "Permissions: {}" } else { "Deleting {}" }, f.name) } else { f.name.clone() }, ui.Font.sized(FONT_SMALL, UI_REGULAR), a.win_w * 0.3), t)
+            if f.left == 0 { v.text("n", a.t("Looking inside…"), t) } else {
+                let track = v.style(ui.Style { bg: .Some(ink(a.look.control)), radius: 3.0, clip_children: true })
+                let fill = v.style(ui.Style { bg: .Some(ink(a.look.accent)), radius: 3.0 })
+                let part: f32 = if f.total == 0 { 0.0 } else { std.f32.min(1.0, (f.done.to_f64() / f.total.to_f64()).to_f32()) }
+                v.row("track", ui.Box { style: track, w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 6.0 } }) { mut v => v.rect("fill", ui.Box { style: fill, w: .Fixed { pt: 180.0 * part }, h: .Fill }) }
+                v.text("n", if erase { a.t2("{} of {}", "${f.done}", "${f.total}") } else { a.t2("{} of {}", size_text(f.done, es), size_text(f.total, es)) }, t)
+                let more = f.left + f.waiting()
+                if !erase && more > 1 { v.text("q", a.t1("{} files left", "$more"), t) }
+            }
+            v.space()
+            chip(a, mut v, "stop", a.t(if f.stopping { "Stopping…" } else { "Stop" }), .FileStop)
+        } else if !f.paused.is_empty() {
+            let e = txt(mut v, a.look.accent_text, FONT_SMALL, UI_REGULAR)
+            v.text("p", a.t1(if f.again { "The connection was cut. It will continue when it comes back: {}" } else { "Cut halfway: {}" }, "${f.paused.len()}"), e)
+            v.space()
+            chip(a, mut v, "resume", a.t(if f.again { "Try now" } else { "Continue" }), .FileResume)
+            chip(a, mut v, "forget", a.t("Discard"), .FileForget)
+        } else if f.skipped > 0 {
+            let e = txt(mut v, a.look.accent_text, FONT_SMALL, UI_REGULAR)
+            let head: str = if f.skipped == 1 { a.t("One item failed") } else { a.t1("{} items failed; the last one", "${f.skipped}") }
+            v.text("e", clip(mut v, "$head: ${f.skip_what}. ${a.t(f.skip_why)}", ui.Font.sized(FONT_SMALL, UI_REGULAR), a.win_w - 60.0), e)
+        } else if f.ready && !f.trouble.is_empty() {
+            let e = txt(mut v, a.look.accent_text, FONT_SMALL, UI_REGULAR)
+            v.text("e", clip(mut v, a.t(f.trouble), ui.Font.sized(FONT_SMALL, UI_REGULAR), a.win_w - 60.0), e)
+        }
+    }
+}

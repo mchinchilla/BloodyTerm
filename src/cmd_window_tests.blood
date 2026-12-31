@@ -1,0 +1,142 @@
+/// La ventana de comandos: escribir, recorrer lo mandado, a quién le llega y qué puede hacer un script.
+namespace bloodyterm
+
+test "se escribe y se borra donde está el cursor, con letras de varios bytes" {
+    let c = CmdWindow {}
+    assert c.put("añb") && c.at == 4
+    c.step(false)
+    c.step(false)
+    assert c.at == 1 && c.put("X") && c.text == "aXñb"
+    c.erase(true)
+    assert c.text == "aXb"
+    c.erase(false)
+    assert c.text == "ab" && c.at == 1
+    c.edge(false)
+    c.erase(false)
+    c.step(false)
+    assert c.text == "ab" && c.at == 0
+    c.edge(true)
+    c.erase(true)
+    c.step(true)
+    assert c.text == "ab" && c.at == 2
+    // Lo pegado conserva los renglones y pierde las teclas.
+    c.set("")
+    assert c.put("uno\r\ndos\x1b\x03") && c.text == "uno\ndos"
+}
+
+test "no entra más de lo que se puede mandar" {
+    let c = CmdWindow {}
+    let big: str = "abcdefgh"
+    for _ in 0..13 { big = "$big$big" }
+    assert big.len() == CMD_MAX && c.put(big) && !c.put("x") && c.text.len() == CMD_MAX
+}
+
+test "las flechas cambian de renglón y después recorren lo mandado" {
+    let c = CmdWindow {}
+    c.keep("ls")
+    c.keep("uno\ndos")
+    c.keep("uno\ndos")
+    c.keep("  ")
+    assert c.past.len() == 2
+    assert c.put("borrador")
+    c.climb(false)
+    assert c.text == "uno\ndos" && c.at == 7
+    c.climb(false)
+    assert c.text == "uno\ndos" && c.at == 3
+    c.climb(false)
+    assert c.text == "ls"
+    c.climb(false)
+    assert c.text == "ls"
+    c.climb(true)
+    c.climb(true)
+    assert c.text == "borrador"
+    c.climb(true)
+    assert c.text == "borrador"
+    // Al bajar a un renglón más corto queda en el final.
+    c.set("ñandú\na")
+    c.climb(false)
+    assert c.at == 2
+    c.edge(true)
+    c.climb(true)
+    assert c.at == c.text.len()
+}
+
+test "va a una, al grupo o a todas, y nunca a la que no está lista" {
+    let group: Vec<u64> = [1, 2, 3]
+    let ready: Vec<u64> = [1, 3, 4, 4]
+    let none: Vec<u64> = []
+    assert cmd_targets(false, 4, group.view_of(), ready.view_of()) == [4]
+    assert cmd_targets(false, 1, group.view_of(), ready.view_of()) == [3, 1]
+    assert cmd_targets(false, 2, group.view_of(), ready.view_of()).is_empty()
+    assert cmd_targets(true, 2, none.view_of(), ready.view_of()) == [1, 3, 4]
+    assert cmd_targets(true, 2, group.view_of(), none.view_of()).is_empty()
+}
+
+test "con muchos renglones siempre se ve el del cursor" {
+    assert cmd_first(0, 3, 8) == 0 && cmd_first(0, 20, 8) == 0 && cmd_first(7, 20, 8) == 0 && cmd_first(8, 20, 8) == 1 && cmd_first(19, 20, 8) == 12
+}
+
+test "sin texto se manda solo un Enter" {
+    let p = ui.terminal.PaneState.with_scrollback(5, 60, .Dark, 100, ui.terminal.HostPlatform.current())
+    assert SavedButton { id: 0 }.play(mut p, 2).into_str_lossy() == "\r"
+}
+
+/// Una ventana de comandos de mentira, con un portapapeles que tampoco es el de verdad.
+priv fn play_cmd(dir: str, code: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "cmd.py")
+    std.sys.write_text(path, code)?
+    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let did: Vec<str> = []
+    let c = CmdWindow {}
+    let since = std.sys.Clock.now()
+    while elapsed(since, std.sys.Clock.now()) < 20_000_000_000 {
+        let .Some(n) = p.next(50_000_000) else { continue }
+        match n {
+            .Ended { ok, .. } => { did.push(if ok { "fin" } else { "mal" }); break }
+            .Ask(q) => {
+                let back = ScriptReply {}
+                match q.op {
+                    "cmd" => { back.text = clip_out(c.text); back.up = c.shown; back.all = c.all }
+                    "cmdset" => { match q.kind_of { "text" => c.set(clean_command(q.text)), "all" => c.all = q.n != 0, _ => c.shown = q.n != 0 } }
+                    "cmdsend" => { did.push("${if c.all { "todas" } else { "una" }} ${std.text.replace(c.text, "\n", "|")}"); c.set("") }
+                    "paste" => back.text = "term len 0\r\nshow ver",
+                    "close" => { did.push("cierra ${q.kind_of}"); back.gone = q.pane == 0 }
+                    "fail" => did.push("falla ${q.line} ${q.kind_of} ${q.text}"),
+                    _ => did.push(q.op.clone()),
+                }
+                p.reply(std.json.encode(back))
+            }
+        }
+    }
+    ScriptProc.abort(move p)
+    did
+}
+
+@target(os: "macos")
+test "un script usa la ventana de comandos" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let got = play_cmd(d, r##"w = crt.CommandWindow
+assert w.Visible is False and w.SendToAllSessions is False and w.Text == ""
+w.Visible = True
+w.Text = "ls -l"
+assert w.Visible is True and w.Text == "ls -l"
+w.Send()
+assert w.Text == ""
+w.SendToAllSessions = True
+w.Text = "uno\r\ndos\rtres"
+assert w.Text == "uno\r\ndos\r\ntres"
+w.Send()
+# Lo que hace UseButtonToPopulateCommandWindow.py sin argumentos.
+if crt.Arguments.Count < 1: crt.CommandWindow.Text = crt.Clipboard.Text
+assert w.Text == "term len 0\r\nshow ver"
+crt.Screen.SendSpecial("MENU_TAB_CLOSE")
+raise SystemExit("no llega")
+"##)?
+        assert got == ["una ls -l", "todas uno|dos|tres", "cierra own", "fin"]
+        let bad = play_cmd(d, "crt.CommandWindow.SendCharactersImmediately = True\n")?
+        assert bad == ["falla 1 missing crt.CommandWindow.SendCharactersImmediately", "mal"]
+    }
+}

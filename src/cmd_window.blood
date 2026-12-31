@@ -1,0 +1,322 @@
+/// La ventana de comandos: se escribe un comando con calma, uno o varios renglones, y Enter lo manda a la sesión que se
+/// mira o a todas. Lo escrito y lo ya mandado viven solo en memoria: ahí puede haber una contraseña.
+namespace bloodyterm
+
+/// Alto de la franja con un renglón. Con más, crece por encima de los paneles sin cambiarles el tamaño.
+pub const CMD_H: f32 = 40.0
+priv const CMD_ROW: f32 = 18.0
+priv const CMD_ROWS: u64 = 8
+priv const PAST_MAX: u64 = 100
+pub const CMD_MAX: u64 = 65536
+
+pub struct CmdWindow {
+    pub shown: bool = false,
+    /// Tiene su lugar debajo de los paneles. Un script la muestra y la esconde sin tocar esto hasta que termina: cambiar el
+    /// tamaño de un panel hace que la shell repita el prompt, y el script lo tomaría como una respuesta.
+    pub room: bool = false,
+    /// Manda a todas las sesiones. No se guarda.
+    pub all: bool = false,
+    /// Recibe el teclado. Nunca lo pide un script: podría caer acá una contraseña a medio escribir.
+    pub keys: bool = false,
+    pub text: str = "",
+    /// Dónde está el cursor, en bytes.
+    pub at: u64 = 0,
+    pub past: Vec<str> = [],
+    /// Cuál de `past` se ve; pasado el último es lo que se estaba escribiendo, que queda en `draft`.
+    pub seen: u64 = 0,
+    pub draft: str = "",
+}
+
+/// Reemplaza todo. El cursor queda al final.
+pub fn CmdWindow.set(mut c: CmdWindow, text: str) { c.text = text.clone(); c.at = c.text.len() }
+
+/// Escribe donde está el cursor. Falso si no entra.
+pub fn CmdWindow.put(mut c: CmdWindow, text: str) -> bool {
+    let add = clean_command(text)
+    if c.text.len() + add.len() > CMD_MAX { return false }
+    c.text = "${c.text[0..c.at]}$add${c.text[c.at..c.text.len()]}"
+    c.at += add.len()
+    true
+}
+
+priv fn CmdWindow.before(c: CmdWindow) -> u64 {
+    let i = c.at
+    if i > 0 { i -= 1; while !c.text.is_char_boundary(i) { i -= 1 } }
+    i
+}
+
+priv fn CmdWindow.after(c: CmdWindow) -> u64 {
+    let i = c.at
+    if i < c.text.len() { i += 1; while !c.text.is_char_boundary(i) { i += 1 } }
+    i
+}
+
+pub fn CmdWindow.step(mut c: CmdWindow, right: bool) { c.at = if right { c.after() } else { c.before() } }
+
+/// Borra la letra de un lado del cursor.
+pub fn CmdWindow.erase(mut c: CmdWindow, right: bool) {
+    let (from, to) = if right { (c.at, c.after()) } else { (c.before(), c.at) }
+    c.text = "${c.text[0..from]}${c.text[to..c.text.len()]}"
+    c.at = from
+}
+
+priv fn CmdWindow.row_start(c: CmdWindow) -> u64 { let i = c.at; while i > 0 && c.text.byte(i - 1) != '\n' { i -= 1 }; i }
+priv fn CmdWindow.row_end(c: CmdWindow) -> u64 { let i = c.at; while i < c.text.len() && c.text.byte(i) != '\n' { i += 1 }; i }
+
+/// Al principio o al final del renglón.
+pub fn CmdWindow.edge(mut c: CmdWindow, right: bool) { c.at = if right { c.row_end() } else { c.row_start() } }
+
+/// Una flecha hacia arriba o abajo: cambia de renglón, y desde el primero o el último recorre lo ya mandado.
+pub fn CmdWindow.climb(mut c: CmdWindow, down: bool) {
+    let (start, end) = (c.row_start(), c.row_end())
+    if down && end < c.text.len() || !down && start > 0 {
+        let col = std.text.char_count(c.text[start..c.at])
+        c.at = if down { end + 1 } else { start - 1 }
+        c.at = c.row_start()
+        let stop = c.row_end()
+        while col > 0 && c.at < stop { c.at = c.after(); col -= 1 }
+        return
+    }
+    if down && c.seen >= c.past.len() || !down && c.seen == 0 { return }
+    if c.seen >= c.past.len() { c.draft = c.text.clone() }
+    c.seen = if down { c.seen + 1 } else { c.seen - 1 }
+    let next: str = if c.seen < c.past.len() { c.past[c.seen].clone() } else { c.draft.clone() }
+    c.set(next)
+}
+
+/// Anota lo que se mandó, sin repetir el último.
+pub fn CmdWindow.keep(mut c: CmdWindow, text: str) {
+    if !text.trim().is_empty() && !(c.past.len() > 0 && c.past[c.past.len() - 1] == text) { c.past.push(text.clone()) }
+    if c.past.len() > PAST_MAX { let _ = try c.past.remove(0) }
+    c.seen = c.past.len()
+    c.draft = ""
+}
+
+/// A qué paneles va: a todos los listos, o a `id` y los de su grupo. Ninguno si `id` no está listo.
+pub fn cmd_targets(all: bool, id: u64, group: [u64], ready: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if all { for x in ready { if !has_id(out.view_of(), x) { out.push(x) } }; return out }
+    if !has_id(ready, id) { return out }
+    for x in cast_peers(id, group, ready) { out.push(x) }
+    out.push(id)
+    out
+}
+
+priv fn App.ready_ids(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..a.panes.len() { if a.can_cast(i) { out.push(a.panes[i].id) } }
+    out
+}
+
+/// Los paneles que reciben lo que se mande ahora con Enter.
+pub fn App.cmd_reach(a: App) -> Vec<u64> {
+    let id: u64 = if a.focus_ix() is .Some(i) { a.panes[i].id } else { 0 }
+    cmd_targets(a.cmd.all, id, a.cast.view_of(), a.ready_ids().view_of())
+}
+
+pub fn App.cmd_typing(a: App) -> bool { a.cmd.shown && a.cmd.keys }
+
+/// Manda lo escrito y lo borra. Es el mismo camino para Enter y para `Send` de un script.
+priv fn cmd_fire(mut a: App, mut r: Rig, to: [u64]) needs { Sys } {
+    let text = trim_lines(a.cmd.text)
+    send_text(mut a, mut r, SavedButton { id: 0, text: text.clone() }, to)
+    a.cmd.keep(text)
+    a.cmd.set("")
+    a.dirty = true
+}
+
+pub fn cmd_enter(mut a: App, mut r: Rig) needs { Sys } {
+    let to = a.cmd_reach()
+    if to.is_empty() {
+        // Lo escrito queda, para mandarlo cuando se pueda.
+        if a.cmd.all { toast(mut a, a.t("No session is ready, so nothing was sent")) } else { let _ = can_press(mut a) }
+        return
+    }
+    cmd_fire(mut a, mut r, to.view_of())
+}
+
+/// El atajo: la muestra y va a ella; si ya se está escribiendo ahí, la esconde.
+pub fn cmd_toggle(mut a: App, mut r: Rig) needs { Sys } {
+    if a.cmd_typing() { cmd_hide(mut a, mut r); return }
+    close_find(mut a)
+    a.cmd.shown = true
+    a.cmd.room = true
+    a.cmd.keys = true
+    cmd_remember(mut a, mut r)
+    relayout(mut a, mut r)
+}
+
+pub fn cmd_hide(mut a: App, mut r: Rig) needs { Sys } {
+    a.cmd.shown = false
+    a.cmd.room = false
+    a.cmd.keys = false
+    cmd_remember(mut a, mut r)
+    relayout(mut a, mut r)
+}
+
+/// Solo se guarda si se ve; nunca lo escrito ni a cuántas manda.
+priv fn cmd_remember(mut a: App, mut r: Rig) needs { Sys } {
+    if a.prefs.command_window == a.cmd.shown { return }
+    a.prefs.command_window = a.cmd.shown
+    save_prefs(mut a, mut r)
+}
+
+/// Una tecla con la ventana de comandos enfocada.
+pub fn cmd_key(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs { Sys } {
+    if ev.kind == ui.engine.EV_PREEDIT { return }
+    let full = false
+    if ev.kind == ui.engine.EV_COMMIT { full = !a.cmd.put(ime) }
+    else if ev.kind == ui.engine.EV_TEXT { if ev.b > 0 { full = !a.cmd.put(std.text.from_scalar(ev.b.to_u32())) } }
+    else {
+        let m = ui.terminal.mods_from_host(ev.mods)
+        let key = ev.a
+        if key == ui.engine.HOST_KEY_ESCAPE { a.cmd.keys = false; relayout(mut a, mut r) }
+        else if key == ui.engine.HOST_KEY_ENTER { if m.shift || m.ctrl { full = !a.cmd.put("\n") } else { cmd_enter(mut a, mut r) } }
+        else if key == ui.engine.HOST_KEY_SPACE { full = !a.cmd.put(" ") }
+        else if key == ui.engine.HOST_KEY_BACKSPACE { if m.super_key || m.ctrl { a.cmd.set("") } else { a.cmd.erase(false) } }
+        else if key == ui.engine.HOST_KEY_DELETE { a.cmd.erase(true) }
+        else if key == ui.engine.HOST_KEY_LEFT { if m.super_key { a.cmd.edge(false) } else { a.cmd.step(false) } }
+        else if key == ui.engine.HOST_KEY_RIGHT { if m.super_key { a.cmd.edge(true) } else { a.cmd.step(true) } }
+        else if key == ui.engine.HOST_KEY_HOME { a.cmd.edge(false) }
+        else if key == ui.engine.HOST_KEY_END { a.cmd.edge(true) }
+        else if key == ui.engine.HOST_KEY_UP { a.cmd.climb(false) }
+        else if key == ui.engine.HOST_KEY_DOWN { a.cmd.climb(true) }
+    }
+    if full { toast(mut a, a.t("That command is too long")) }
+    a.dirty = true
+}
+
+/// Lo que pide un script con `crt.CommandWindow`.
+pub fn serve_cmd(mut a: App, mut r: Rig, q: ScriptAsk) -> ScriptReply needs { Sys } {
+    if q.op == "cmd" { return ScriptReply { text: clip_out(a.cmd.text), up: a.cmd.shown, all: a.cmd.all } }
+    if q.op == "cmdset" {
+        match q.kind_of {
+            "text" => {
+                let text = clean_command(q.text)
+                if text.len() > CMD_MAX { return ScriptReply { why: "no", text: a.t("That command is too long") } }
+                // Lo que estabas escribiendo no se pierde: queda con la flecha hacia arriba.
+                let old = a.cmd.text.clone()
+                if old != text { a.cmd.keep(old) }
+                a.cmd.set(text)
+            }
+            "all" => {
+                if a.script.cmd_was is .None { a.script.cmd_was = .Some(a.cmd.all) }
+                a.cmd.all = q.n != 0
+            }
+            // Mientras escribís ahí no se la esconde: lo que sigue iría a parar a la terminal.
+            _ => { if q.n != 0 { a.cmd.shown = true } else if !a.cmd.keys { a.cmd.shown = false } }
+        }
+        a.dirty = true
+        return ScriptReply {}
+    }
+    // Sin "todas" va a la pestaña activa del script, no a la que estés mirando.
+    let id = a.script_front()
+    let none: [u64; 0] = []
+    let to = cmd_targets(a.cmd.all, id, none[0..0], a.ready_ids().view_of())
+    if to.is_empty() {
+        let gone = !a.cmd.all && !(a.pane_ix(id) is .Some(i) && !a.panes[i].act.ended)
+        return if gone { ScriptReply { why: "closed" } } else { ScriptReply { why: "no", text: a.t("the session has not logged in yet") } }
+    }
+    for x in to { if a.script.ear(x) is .Some(e) { a.script.ears[e].before_send() } }
+    cmd_fire(mut a, mut r, to.view_of())
+    ScriptReply {}
+}
+
+/// Al terminar un script la ventana toma su lugar, o lo deja. Devuelve lo que hay que avisar.
+pub fn App.cmd_settle(mut a: App, good: bool) -> str {
+    a.cmd.room = a.cmd.shown
+    let .Some(was) = a.script.cmd_was else { return "" }
+    // Si falló a la mitad no llegó a dejarlo como quería.
+    if !good { a.cmd.all = was }
+    if a.cmd.all && !was { a.t("The command window now sends to all sessions") } else { "" }
+}
+
+/// Dónde está. Lo que cae ahí no es de la terminal de abajo.
+pub fn App.cmd_rect(a: App) -> Option<ui.Rect> {
+    if !a.cmd.shown { return .None }
+    let body = a.body()
+    let most = std.num.max<u64>(1, std.num.min(CMD_ROWS, (body.h * 0.6 / CMD_ROW).to_u64()))
+    let rows: u64 = 1
+    for i in 0..a.cmd.text.len() { if a.cmd.text.byte(i) == '\n' && rows < most { rows += 1 } }
+    let h = CMD_H + (rows - 1).to_f32() * CMD_ROW
+    .Some(ui.Rect.new(body.x, body.y + body.h + (if a.cmd.room { CMD_H } else { 0.0 }) - h, body.w, h))
+}
+
+/// Los renglones que se ven, de `rows` que entran, con el del cursor adentro.
+pub fn cmd_first(row: u64, count: u64, rows: u64) -> u64 {
+    if count <= rows { return 0 }
+    std.num.min(count - rows, if row + 1 > rows { row + 1 - rows } else { 0 })
+}
+
+pub fn draw_cmd(a: App, mut v: ui.View<Msg>) {
+    let .Some(r) = a.cmd_rect() else { return }
+    let on = a.cmd_typing()
+    let to = a.cmd_reach()
+    let many = a.cmd.all || to.len() > 1
+    let small = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+    let where_to: str = if a.cmd.all { if to.len() == 1 { a.t("To all: 1 session") } else { a.t1("To all: {} sessions", "${to.len()}") } }
+        else if to.len() > 1 { a.t1("To {} sessions", "${to.len()}") }
+        else if a.focus_ix() is .Some(i) { a.t1("To {}", a.pane_name(i)) } else { "" }
+    let label = clip(mut v, where_to, small, 170.0)
+    let used = v.measure_text(label, small) + v.measure_text(a.t("Send"), small) + 130.0
+    v.col("cmd_at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ink(a.look.surface)), overlay: true, clip_children: true })
+        v.row("cmd", ui.Box { style: st, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            let hot = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(if many { a.look.accent } else { a.look.control })), hover_bg: .Some(ink(if many { a.look.accent } else { a.look.selected })) })
+            v.row("to", ui.Box { style: hot, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                let t = txt(mut v, if !many { a.look.muted } else if luma(a.look.accent) > 0.5 { 0x000000 } else { 0xFFFFFF }, FONT_SMALL, UI_REGULAR)
+                v.text("t", label, t)
+            }
+            v.on_click(.CmdAll)
+            v.describe(0u8, a.t(if a.cmd.all { "Send only to this session" } else { "Send to all sessions" }))
+            let box = v.style(ui.Style { bg: .Some(ink(if on { a.look.bg } else { a.look.control })), radius: a.look.r_small, clip_children: true })
+            v.col("f", ui.Box { style: box, w: .Fill, h: .Fixed { pt: r.h - 10.0 }, justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => draw_cmd_rows(a, mut v, on, r.w - used - 24.0, ((r.h - CMD_H) / CMD_ROW + 0.5).to_u64() + 1) }
+            v.on_click(.CmdFocus)
+            v.describe(0u8, a.t("Command window"))
+            chip(a, mut v, "send", a.t("Send"), .CmdSend)
+            icon_button(a, mut v, "hide", "xmark", a.t("Hide the command window"), .CmdHide)
+        }
+    }
+}
+
+priv fn draw_cmd_rows(a: App, mut v: ui.View<Msg>, on: bool, w: f32, rows: u64) {
+    let f = ui.Font.sized(13.0, UI_REGULAR)
+    if a.cmd.text.is_empty() {
+        let hint = clip(mut v, a.t("Write a command and press Enter"), f, w)
+        if on { draw_input(a, mut v, "", hint, 13.0, w) } else { let t = txt(mut v, a.look.faint, 13.0, UI_REGULAR); v.text("h", hint, t) }
+        return
+    }
+    let list: Vec<str> = []
+    for l in a.cmd.text.split("\n") { list.push(l.clone()) }
+    let row: u64 = 0
+    for i in 0..a.cmd.at { if a.cmd.text.byte(i) == '\n' { row += 1 } }
+    let col = a.cmd.at - a.cmd.row_start()
+    let first = cmd_first(row, list.len(), rows)
+    for i in first..std.num.min(list.len(), first + rows) {
+        v.row_at("ln", i, ui.Box { w: .Fill, h: .Fixed { pt: CMD_ROW }, align: .Center }) { mut v =>
+            let t = txt(mut v, a.look.text, 13.0, UI_REGULAR)
+            if !on || i != row { v.text("t", clip(mut v, list[i], f, w), t) } else {
+                let caret = v.style(ui.Style { bg: .Some(ink(a.look.accent)) })
+                let from = tail_from(mut v, list[i][0..col], f, w - 4.0)
+                v.text("b", list[i][from..col], t)
+                v.rect("c", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 17.0 } })
+                let left = w - v.measure_text(list[i][from..col], f) - 4.0
+                if col < list[i].len() && left > 14.0 { let rest: str = list[i][col..list[i].len()].clone(); v.text("a", clip(mut v, rest, f, left), t) }
+            }
+        }
+    }
+}
+
+/// Desde dónde se muestra lo que hay antes del cursor, si no entra todo.
+priv fn tail_from(mut v: ui.View<Msg>, text: str, f: ui.Font, w: f32) -> u64 {
+    if v.measure_text(text, f) <= w { return 0 }
+    let (lo, hi) = (0u64, text.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let at = mid
+        while !text.is_char_boundary(at) { at += 1 }
+        if v.measure_text(text[at..text.len()], f) <= w { hi = mid } else { lo = mid + 1 }
+    }
+    while !text.is_char_boundary(lo) { lo += 1 }
+    lo
+}

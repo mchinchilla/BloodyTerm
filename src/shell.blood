@@ -1,0 +1,251 @@
+/// Shells disponibles y cómo se lanzan con integración de prompt.
+namespace bloodyterm
+
+@derive(Copy, Eq, Show)
+pub enum Shell { Pwsh, PowerShell, Cmd, Wsl, Zsh, Bash, Fish }
+
+pub const ALL_SHELLS: [Shell; 7] = [.Pwsh, .PowerShell, .Cmd, .Wsl, .Zsh, .Bash, .Fish]
+
+pub fn Shell.label(s: Shell) -> str {
+    match s {
+        .Pwsh => "PowerShell 7", .PowerShell => "PowerShell", .Cmd => "cmd", .Wsl => "WSL",
+        .Zsh => "zsh", .Bash => "bash", .Fish => "fish",
+    }
+}
+
+pub fn Shell.tag(s: Shell) -> str {
+    match s {
+        .Pwsh => "pwsh", .PowerShell => "powershell", .Cmd => "cmd", .Wsl => "wsl",
+        .Zsh => "zsh", .Bash => "bash", .Fish => "fish",
+    }
+}
+
+pub fn shell_from_tag(tag: str) -> Option<Shell> {
+    for s in ALL_SHELLS { if s.tag() == tag { return .Some(s) } }
+    .None
+}
+
+/// cmd y bash dentro de WSL no avisan cuando arranca un comando: ahí manda el Enter.
+pub fn Shell.enter_starts(s: Shell) -> bool { s is .Cmd | .Wsl }
+
+pub struct Launch {
+    pub program: str,
+    pub args: Vec<str>,
+    pub env: Vec<(str, str)>,
+}
+
+/// Envuelve el prompt del usuario (con su perfil ya cargado) sin reemplazarlo. Marca directorio,
+/// código de salida e inicio y fin de cada comando.
+priv const POWERSHELL_HOOK: str = "$$global:__vp=$$function:prompt;function global:prompt{$$o=$$?;$$x=$$global:LASTEXITCODE;$$e=[char]27;$$b=[char]7;$$c=0;if(!$$o){$$c=1;if($$x){$$c=$$x}};$$r=''+$$e+']133;D;'+$$c+$$b;$$l=$$ExecutionContext.SessionState.Path.CurrentLocation;if($$l.Provider.Name -eq 'FileSystem'){$$r+=$$e+']9;9;'+$$l.ProviderPath+$$b};$$p=& $$global:__vp;$$global:LASTEXITCODE=$$x;$$r+$$e+']133;A'+$$b+$$p+$$e+']133;B'+$$b};if(Test-Path function:PSConsoleHostReadLine){$$global:__vr=$$function:PSConsoleHostReadLine;function global:PSConsoleHostReadLine{$$l=& $$global:__vr;[Console]::Write([char]27+']133;C'+[char]7);$$l}}"
+
+priv const CMD_PROMPT: str = "$$E]133;D$$E\\$$E]9;9;$$P$$E\\$$E]133;A$$E\\$$P$$G$$E]133;B$$E\\"
+
+priv const BASH_PROMPT: str = "printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' \"$$?\" \"$$HOSTNAME\" \"$$PWD\""
+
+/// PSReadLine conoce el búfer real, incluso al editar en medio de una línea. Sin predicción
+/// Tab conserva el completado de nombres y rutas, y la flecha sigue moviendo el cursor.
+priv fn prediction_hook() -> str {
+    let script: str = "if((Get-Module PSReadLine).Version -ge [version]'2.2.6'){"
+    script.push("Set-PSReadLineOption -PredictionSource History -PredictionViewStyle InlineView -Colors @{InlinePrediction='DarkGray'};")
+    script.push("Set-PSReadLineKeyHandler -Key Tab,RightArrow -ScriptBlock {")
+    script.push("param($$key);$$tab=$$key.Key -eq 'Tab';")
+    script.push("$$line=$$null;$$pos=0;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$$line,[ref]$$pos);")
+    script.push("if($$pos -eq $$line.Length){")
+    script.push("[Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion();")
+    script.push("$$after=$$null;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$$after,[ref]$$pos);")
+    script.push("if($$after -ne $$line){")
+    script.push("if($$after -notmatch '^\\s*(cd|sl|chdir|set-location)\\s+(.+)$$'){return};")
+    script.push("$$dest=$$Matches[2].Trim().Trim([char]34,[char]39).Replace('/','\\').TrimEnd('\\');")
+    script.push("if($$dest -ne '.' -and $$dest -ne $$PWD.ProviderPath.TrimEnd('\\')){return};")
+    script.push("[Microsoft.PowerShell.PSConsoleReadLine]::Undo()}}")
+    script.push("elseif(!$$tab){[Microsoft.PowerShell.PSConsoleReadLine]::ForwardChar()};")
+    script.push("if($$tab){[Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext()}}}")
+    script
+}
+
+pub fn configure_powershell(mut l: Launch, enabled: bool, modules: str, inherited: str) {
+    if !enabled {
+        l.args[3] = "if((Get-Module PSReadLine).Version -ge [version]'2.2.6'){Set-PSReadLineOption -PredictionSource None};$POWERSHELL_HOOK"
+        return
+    }
+    // El módulo privado solo participa al cargar esta shell. Sus hijos heredan la ruta original.
+    let restore: str = ""
+    if !modules.is_empty() && !modules.contains(";") {
+        l.env.push(("PSModulePath", "$modules;$inherited"))
+        l.env.push(("VEIN_PS_MODULES", modules.clone()))
+        restore = "$$env:PSModulePath=($$env:PSModulePath.Split(';') | Where-Object { $$_ -ne $$env:VEIN_PS_MODULES }) -join ';';$$env:VEIN_PS_MODULES=$$null;"
+    }
+    l.args[3] = "$restore${prediction_hook()};$POWERSHELL_HOOK"
+}
+
+/// Cómo lanzar `shell`. `program` es la ruta encontrada, `hooks` la carpeta con los scripts de
+/// integración para Unix y `wslenv` el valor heredado de WSLENV, que se conserva.
+pub fn launch_for(shell: Shell, program: str, cwd: str, hooks: str, wslenv: str) -> Launch {
+    match shell {
+        .Zsh => Launch {
+            program: program.clone(), args: ["-l", "-i"],
+            env: if hooks.is_empty() { [] } else { [("ZDOTDIR", "$hooks/zsh")] },
+        },
+        .Bash => Launch {
+            program: program.clone(),
+            args: if hooks.is_empty() { ["-i"] } else { ["--rcfile", "$hooks/bashrc", "-i"] },
+            env: [],
+        },
+        .Fish => Launch {
+            program: program.clone(),
+            args: if hooks.is_empty() { ["-l", "-i"] } else { ["-l", "-i", "-C", "source '$hooks/vein.fish'"] },
+            env: [],
+        },
+        .Pwsh | .PowerShell => Launch {
+            program: program.clone(),
+            args: ["-NoLogo", "-NoExit", "-Command", POWERSHELL_HOOK],
+            env: [],
+        },
+        .Cmd => Launch { program: program.clone(), args: [], env: [("PROMPT", CMD_PROMPT)] },
+        .Wsl => {
+            let args: Vec<str> = []
+            if cwd.starts_with("/") { args.push("--cd"); args.push(cwd.clone()) }
+            let pass = "TERM:COLORTERM:PROMPT_COMMAND/u"
+            Launch {
+                program: program.clone(),
+                args: move args,
+                env: [
+                    ("PROMPT_COMMAND", BASH_PROMPT),
+                    ("WSLENV", if wslenv.is_empty() { pass } else { "$wslenv:$pass" }),
+                ],
+            }
+        }
+    }
+}
+
+/// Una shell instalada y dónde está.
+pub struct Installed { pub shell: Shell, pub program: str }
+
+priv fn on_path(exe: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(";") {
+        if dir.is_empty() { continue }
+        if (try std.sys.Fs.exists("$dir\\$exe")).ok() ?? false { return true }
+    }
+    false
+}
+
+/// WSL solo se ofrece si hay una distribución instalada, no por tener `wsl.exe`.
+priv fn has_distro() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let base = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    if base.is_empty() { return false }
+    let found = (try std.sys.Fs.list("$base\\wsl")).ok() ?? Vec.new<std.sys.DirEntry>()
+    for e in found {
+        if (try std.sys.Fs.exists("$base\\wsl\\${e.name}\\ext4.vhdx")).ok() ?? false { return true }
+    }
+    let pkgs = (try std.sys.Fs.list("$base\\Packages")).ok() ?? Vec.new<std.sys.DirEntry>()
+    for e in pkgs {
+        if (try std.sys.Fs.exists("$base\\Packages\\${e.name}\\LocalState\\ext4.vhdx")).ok() ?? false { return true }
+    }
+    false
+}
+
+priv fn windows_shells() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Installed> = []
+    if on_path("pwsh.exe") { out.push(Installed { shell: .Pwsh, program: "pwsh.exe" }) }
+    out.push(Installed { shell: .PowerShell, program: "powershell.exe" })
+    out.push(Installed { shell: .Cmd, program: "cmd.exe" })
+    if has_distro() { out.push(Installed { shell: .Wsl, program: "wsl.exe" }) }
+    out
+}
+
+/// La shell de `$SHELL` primero y después las otras que estén en las carpetas de siempre.
+priv fn unix_shells() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Installed> = []
+    let login = std.sys.Env.var("SHELL") ?? ""
+    if shell_from_tag(base_name(login)) is .Some(s) && s is (.Zsh | .Bash | .Fish) {
+        out.push(Installed { shell: s, program: login.clone() })
+    }
+    for s in [Shell.Zsh, Shell.Bash, Shell.Fish] {
+        if out.len() > 0 && out[0].shell == s { continue }
+        for dir in ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"] {
+            let program = "$dir/${s.tag()}"
+            if (try std.sys.Fs.exists(program)).ok() ?? false {
+                out.push(Installed { shell: s, program })
+                break
+            }
+        }
+    }
+    out
+}
+
+/// Shells instaladas; la primera es la predeterminada.
+pub fn detect_shells() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
+    if std.os.windows() { windows_shells() } else { unix_shells() }
+}
+
+/// Escribe los scripts de integración para zsh, bash y fish. Primero cargan la configuración
+/// del usuario y después agregan las marcas.
+pub fn write_hooks(data_dir: str, home: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$data_dir/shell"
+    let zsh = ui.terminal.shell_integration_script(.Zsh)
+    let bash = ui.terminal.shell_integration_script(.Bash)
+    let fish = ui.terminal.shell_integration_script(.Fish)
+    std.sys.Fs.make_dir_all("$dir/zsh")?
+    for name in [".zshenv", ".zprofile", ".zlogin"] {
+        std.sys.Fs.write("$dir/zsh/$name", std.bytes.of_str("[ -f '$home/$name' ] && . '$home/$name'\n"))?
+    }
+    std.sys.Fs.write("$dir/zsh/.zshrc", std.bytes.of_str("ZDOTDIR='$home'\n[ -f '$home/.zshrc' ] && . '$home/.zshrc'\n$zsh\n"))?
+    std.sys.Fs.write("$dir/bashrc", std.bytes.of_str("[ -f '$home/.bashrc' ] && . '$home/.bashrc'\n$bash\n"))?
+    std.sys.Fs.write("$dir/vein.fish", std.bytes.of_str(fish))?
+    dir.clone()
+}
+
+/// Último tramo de una ruta: `E:\Dev\Vein` da `Vein` y `C:\` da `C:\`.
+pub fn base_name(path: str) -> str {
+    let end = path.len()
+    while end > 0 && (path.byte(end - 1) == '\\' || path.byte(end - 1) == '/') { end -= 1 }
+    let at = end
+    while at > 0 && path.byte(at - 1) != '\\' && path.byte(at - 1) != '/' { at -= 1 }
+    if at == end || path.byte(end - 1) == ':' { return path.clone() }
+    path[at..end].clone()
+}
+
+/// Ruta corta para mostrar: `~` por la carpeta personal y, si no entra, los dos últimos tramos.
+pub fn short_path(path: str, home: str, max: u64) -> str {
+    let p: str = path.clone()
+    if !home.is_empty() && p.lower().starts_with(home.lower())
+        && (p.len() == home.len() || p.byte(home.len()) == '\\' || p.byte(home.len()) == '/') {
+        p = "~${p[home.len()..p.len()]}"
+    }
+    if p.len() <= max { return p }
+    let sep: u8 = if p.contains("\\") { '\\' } else { '/' }
+    let seen: u64 = 0
+    let at = p.len()
+    while at > 0 {
+        if p.byte(at - 1) == sep {
+            seen += 1
+            if seen == 2 { return "…${p[at - 1..p.len()]}" }
+        }
+        at -= 1
+    }
+    p
+}
+
+/// Ruta de la carpeta que avisa la shell, que puede venir como `file://equipo/ruta`. Vacía si no es válida.
+pub fn folder_of(raw: str, windows: bool) -> str {
+    let path = ui.terminal.strip_file_uri_cwd(raw)
+    if windows && path.len() > 2 && path.byte(0) == '/' && path.byte(2) == ':' {
+        let bare: str = path[1..path.len()].clone()
+        return std.text.replace(bare, "/", "\\")
+    }
+    path
+}
+
+/// Nombre del proyecto de una carpeta: la raíz del repositorio, o la carpeta misma.
+pub fn project_of(cwd: str) -> str needs { std.sys.Fs } {
+    let at: str = cwd.clone()
+    for _ in 0..32 {
+        if at.is_empty() { break }
+        if (try std.sys.Fs.exists(std.path.join_in(std.path.host_flavor(), at, ".git"))).ok() ?? false { return base_name(at) }
+        let up = (try std.path.parent_in(std.path.host_flavor(), at)).ok() ?? ""
+        if up == at { break }
+        at = move up
+    }
+    base_name(cwd)
+}

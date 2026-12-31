@@ -1,0 +1,24 @@
+namespace bloodyterm
+
+test "cada traducción tiene los mismos huecos que el original" {
+    for i in 0..SPANISH.len {
+        let (en, es) = SPANISH[i]
+        assert std.text.count(en, "{}") == std.text.count(es, "{}")
+        assert !es.is_empty()
+        for j in i + 1..SPANISH.len { assert SPANISH[j].0 != en }
+    }
+}
+
+test "los valores van en su lugar y lo desconocido queda igual" {
+    let vals: [str; 2] = ["3", "8"]
+    assert fill("{} of {}", vals[0..2]) == "3 of 8"
+    assert fill("nada", vals[0..2]) == "nada"
+    assert translate("es", "{} of {}") == "{} de {}"
+    assert translate("en", "Copy") == "Copy"
+    assert translate("es", "zzz") == "zzz"
+}
+
+test "los colores y las secciones están traducidos" {
+    for n in SLOT_NAMES { assert n == "Cursor" || n == "Magenta" || translate("es", n) != n }
+    for s in SECTIONS { assert s is .Terminal || translate("es", s.label()) != s.label() }
+}

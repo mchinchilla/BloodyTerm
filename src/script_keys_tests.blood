@@ -1,0 +1,119 @@
+namespace bloodyterm
+
+priv fn typed(keys: str, before: str = "") -> str {
+    let t = vt.Terminal.new(5, 40)
+    if !before.is_empty() { t.feed(std.bytes.of_str(before).view_of()) }
+    match read_keys(keys) {
+        .Ok(l) => key_bytes(t, l.view_of()).into_str_lossy(),
+        .Err(e) => if e.missing.is_empty() { "no" } else { "falta ${e.missing}" },
+    }
+}
+
+test "SendKeys da los mismos bytes que apretar las teclas" {
+    assert typed("ls -al~") == "ls -al\r" && typed("ñ{ENTER}") == "ñ\r"
+    assert typed("^c") == "\x03" && typed("^C") == "\x03" && typed("^{f 3}") == "\x06\x06\x06" && typed("^[") == "\x1b"
+    assert typed("%x") == "\x1bx" && typed("%X") == "\x1bX" && typed("%+x") == "\x1bX"
+    assert typed("+a+5+6") == "A%^" && typed("+(ab)c") == "ABc" && typed("^(ab)c") == "\x01\x02c"
+    assert typed("{+}{^}{%}{~}{(}{)}{{}{}}") == "+^%~(){}" && typed("{} 2}{a 3}") == "}}aaa"
+    assert typed("{TAB}{esc}{BS}") == "\t\x1b\x7f"
+}
+
+test "una flecha depende de lo que corre y F1 a F16 mandan algo" {
+    assert typed("{UP}") == "\x1b[A" && typed("{UP}", "\x1b[?1h") == "\x1bOA"
+    assert typed("{F1}{F5}{F12}") == "\x1bOP\x1b[15~\x1b[24~" && typed("^+%{F7}") == "\x1b[18;8~"
+    for i in 1..17 { assert typed("{F$i}").len() > 1 }
+    for k in ["DEL", "INS", "HOME", "END", "PGUP", "PGDN", "NUM_HOME", "NUM_END", "NUM_PGUP", "NUM_PGDN", "NUM_UP", "NUM_DOWN", "NUM_LEFT", "NUM_RIGHT"] { assert typed("{$k}").len() > 1 }
+    assert typed("{NUM_0}{NUM_9}{NUM_.}{NUM_/}{NUM_*}{NUM_-}{NUM_+}{NUM_ENTER}") == "09./*-+\r"
+}
+
+test "si una tecla no se entiende no se manda ninguna" {
+    for k in ["CAPSLOCK", "NUMLOCK", "SCROLLLOCK", "PRTSC", "HELP", "BREAK", "F17", "F0", "NADA"] { assert typed("rm x{$k}~") == "falta crt.Screen.SendKeys {$k}" }
+    for bad in ["{ENTER", "a}", "+(ab", "ab)", "^", "{}", "^(a", "{a 99999999999999999999}", "{a 10001}"] { assert typed(bad) == "no" }
+    assert typed("{a 0}b") == "b" && typed("") == ""
+}
+
+test "el portapapeles va y vuelve con los renglones de cada uno" {
+    assert clip_in("uno\r\ndos\n") == "uno\ndos\n" && clip_out("uno\ndos\r\n") == "uno\r\ndos\r\n" && clip_out(clip_in("a\r\n\r\nb")) == "a\r\n\r\nb"
+}
+
+/// Un portapapeles de mentira. Las sesiones abren siempre.
+priv fn play_clip(dir: str, code: str, clip: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "clip.py")
+    std.sys.write_text(path, code)?
+    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let did: Vec<str> = []
+    let now: str = clip.clone()
+    let since = std.sys.Clock.now()
+    while elapsed(since, std.sys.Clock.now()) < 20_000_000_000 {
+        let .Some(n) = p.next(50_000_000) else { continue }
+        match n {
+            .Ended { ok, .. } => { did.push(if ok { "fin" } else { "mal" }); break }
+            .Ask(q) => {
+                let back = ScriptReply { up: true, n: 1 }
+                match q.op {
+                    "paste" => back.text = clip_out(now),
+                    "copy" => { now = clip_in(q.data); did.push("copia ${std.text.replace(now, "\n", "|")}") }
+                    "keys" => { if q.data == "{NADA}" { back.why = "missing"; back.text = "crt.Screen.SendKeys {NADA}" } else { did.push("teclas ${q.pane} ${q.data}") } }
+                    "open" => did.push("abre ${q.text}"),
+                    "ready" => {}
+                    "fail" => did.push("falla ${q.line} ${q.kind_of} ${q.text}"),
+                    _ => did.push("${q.op} ${q.data}${q.text}"),
+                }
+                p.reply(std.json.encode(back))
+            }
+        }
+    }
+    ScriptProc.abort(move p)
+    did
+}
+
+@target(os: "macos")
+test "el ejemplo de SecureCRT que abre lo que hay en el portapapeles anda tal cual" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        // El cuerpo de ConnectToHostsInClipboard-One-per-Line-AdHocTabs.py.
+        let got = play_clip(d, r##"def Main():
+    strClipboard = crt.Clipboard.Text
+    vHosts = strClipboard.split("\r\n")
+    for strHost in vHosts:
+        strHost = strHost.replace(" ", "")
+        if not strHost == "":
+            try:
+                crt.Session.ConnectInTab(strHost)
+            except Exception as objException:
+                crt.Dialog.MessageBox("Failed")
+Main()
+"##, "web1\n\n web2 \n")?
+        assert got == ["abre web1", "abre web2", "fin"]
+    }
+}
+
+@target(os: "macos")
+test "un script copia, elige el formato y manda teclas" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let got = play_clip(d, r##"c = crt.Clipboard
+assert c.Text == "“ls” –l…ñ"
+first = c.Format
+c.Format = c.VDS_TEXT
+assert c.Text == '"ls" -l...ñ'
+c.Format = c.DEFAULTFORMAT
+assert c.Format == first == c.CF_UNICODETEXT and c.Text[0] == "“"
+c.Format = "CF_TEXT"
+c.Text = "uno\r\ndos"
+assert c.Text == "uno\r\ndos"
+c.Text = "\ud800"
+crt.Screen.SendKeys("^c")
+try: c.Format = "CF_BITMAP"
+except Exception as e: crt.Dialog.MessageBox(type(e).__name__)
+try: c.Text = "a" * 9000000
+except Exception as e: crt.Dialog.MessageBox(type(e).__name__)
+crt.Screen.SendKeys("{NADA}")
+"##, "“ls” –l…ñ")?
+        assert got == ["copia uno|dos", "copia ?", "teclas 0 ^c", "say Missing", "say ScriptError", "falla 17 missing crt.Screen.SendKeys {NADA}", "mal"]
+    }
+}

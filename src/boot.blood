@@ -1,0 +1,117 @@
+/// El script que una sesión corre al conectar: cuándo arranca, cuándo espera y cuándo es mejor que no corra.
+namespace bloodyterm
+
+/// Qué pasa con el script de un panel.
+pub struct Boot {
+    /// La sesión acaba de entrar y su script todavía no arrancó.
+    pub due: bool = false,
+    /// Hay algo escrito a mano que el script podría pisar.
+    pub typed: bool = false,
+    /// Ya se avisó que espera a que termine otro.
+    pub told: bool = false,
+    /// La conexión se cortó con el script a medias, o apenas había entrado.
+    pub cut: bool = false,
+    /// Este intento lo hizo la reconexión automática.
+    pub auto: bool = false,
+    /// La abrió un script, que es quien la maneja.
+    pub mute: bool = false,
+    /// Ya entró una vez con `mute`.
+    pub used: bool = false,
+}
+
+@derive(Eq, Show)
+pub enum BootStep { Wait, Queue, Drop, Start }
+
+priv const CALM_NS: u64 = 400_000_000
+/// Cuánto se espera un prompt. Un puerto serie puede no decir nada hasta que le escriban.
+priv const PROMPT_NS: u64 = 3_000_000_000
+/// Una sesión que no para de escribir no lo demora más que esto.
+priv const LATE_NS: u64 = 10_000_000_000
+/// Lo mismo que usa la reconexión para decir que una sesión duró.
+priv const LASTED_NS: u64 = 30_000_000_000
+
+/// `prompt` es si hay algo escrito en el renglón del cursor. `busy`, si ya corre o se graba otro script.
+pub fn boot_step(typed: bool, up_ns: u64, out_ns: u64, prompt: bool, busy: bool, now: u64) -> BootStep {
+    if typed { return .Drop }
+    let still = elapsed(std.num.max(up_ns, out_ns), now) >= CALM_NS && (prompt || elapsed(up_ns, now) >= PROMPT_NS)
+    if !still && elapsed(up_ns, now) < LATE_NS { return .Wait }
+    if busy { .Queue } else { .Start }
+}
+
+/// Empieza un intento de conexión.
+pub fn Boot.begin(mut b: Boot, auto: bool) {
+    b.due = false
+    b.typed = false
+    b.told = false
+    b.auto = auto
+    if !auto { b.cut = false; b.mute = false; b.used = false }
+}
+
+/// Lo que se mandó a mano. Antes de entrar, un Enter es la contraseña u otra respuesta: queda limpio de nuevo.
+pub fn Boot.keys(mut b: Boot, bytes: [u8], up: bool) {
+    if bytes.len > 0 { b.typed = up || bytes[bytes.len - 1] != 13 }
+}
+
+/// Se cortó. Sin haber entrado, o si el script no llegó a arrancar, no hay nada que evitar repetir.
+pub fn Boot.ended(mut b: Boot, up: bool, up_ns: u64, running: bool, now: u64) {
+    if up && !b.due { b.cut = running || elapsed(up_ns, now) < LASTED_NS }
+    b.due = false
+}
+
+/// La sesión `i` acaba de entrar.
+pub fn Boot.muted(mut b: Boot, held: bool) -> bool {
+    if b.mute && (held || !b.used) { b.used = true; return true }
+    b.mute = false
+    false
+}
+
+pub fn on_login(mut a: App, i: u64) {
+    a.script.entered(a.panes[i].id, left_of_cursor(a, i))
+    // Mientras la maneja el script, y la primera vez aunque ya haya terminado. Si después se corta y vuelve, es una sesión más.
+    let held = a.script.on && a.script.ear(a.panes[i].id) is .Some(_)
+    if a.panes[i].boot.muted(held) { return }
+    if a.panes[i].host is .Some(h) && !h.script.is_empty() {
+        if a.panes[i].boot.auto && a.panes[i].boot.cut { toast(mut a, a.t2("{} did not run again in {}: the connection had been cut too soon", script_title(h.script), a.pane_name(i))) }
+        else { a.panes[i].boot.due = true }
+    }
+}
+
+/// Arranca los que ya pueden. Corre uno por vez, así que los demás esperan su turno.
+pub fn tend_boots(mut a: App, mut r: Rig) needs { Sys } {
+    for i in 0..a.panes.len() {
+        if !a.panes[i].boot.due || a.panes[i].act.ended { continue }
+        let .Some(h) = a.panes[i].host.clone() else { continue }
+        if h.script.is_empty() { a.panes[i].boot.due = false; continue }
+        let line = left_of_cursor(a, i)
+        let name = script_title(h.script)
+        match boot_step(a.panes[i].boot.typed, a.panes[i].retry.up_ns, a.panes[i].act.last_out_ns, !line.trim().is_empty(), a.script.on || a.tape.on, a.now) {
+            .Wait => {}
+            .Queue => {
+                if !a.panes[i].boot.told { a.panes[i].boot.told = true; toast(mut a, a.t2("{} will run in {} when the other script finishes", name, a.pane_name(i))) }
+            }
+            .Drop => {
+                a.panes[i].boot.due = false
+                toast(mut a, a.t2("{} did not run in {} because you were already typing", name, a.pane_name(i)))
+            }
+            .Start => {
+                a.panes[i].boot.due = false
+                a.refresh_scripts()
+                let at: Option<u64> = .None
+                for k in 0..a.scripts.len() { if a.scripts[k].id == script_id(h.script) { at = .Some(k) } }
+                if at is .Some(k) { start_script(mut a, mut r, k, i, line) }
+                else { toast(mut a, a.t2("The script {} of {} is not in the folder", h.script, a.pane_name(i))) }
+            }
+        }
+    }
+}
+
+/// Lo que hay en el renglón del cursor, a su izquierda.
+pub fn left_of_cursor(a: App, i: u64) -> str {
+    let term = a.panes[i].state.term
+    let col = term.cursor().col
+    let out: str = ""
+    let n: u64 = 0
+    for c in term.row_text(term.cursor().row).chars() { if n < col { out.push(std.text.from_scalar(c)); n += 1 } }
+    while n < col { out.push(" "); n += 1 }
+    out
+}

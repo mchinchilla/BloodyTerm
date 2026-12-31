@@ -1,0 +1,67 @@
+/// PSReadLine dibuja en gris la primera coincidencia de su historial, incluso
+/// si el comando propone ir a la carpeta en la que ya estamos.
+namespace bloodyterm
+
+priv fn comparable_path(path: str) -> str {
+    let p = std.text.replace(path.lower(), "/", "\\")
+    let n = p.len()
+    while n > 0 && p.byte(n - 1) == '\\' { n -= 1 }
+    p[0..n].clone()
+}
+
+pub fn repeats_folder(line: str, cwd: str) -> bool {
+    if cwd.is_empty() { return false }
+    let text = line.trim()
+    for verb in text.split(" ") {
+        let cmd = verb.lower()
+        if cmd != "cd" && cmd != "chdir" && cmd != "sl" && cmd != "set-location" { return false }
+        let path = text[verb.len()..text.len()].trim()
+        if path.len() >= 2 && (path.starts_with("'") && path.ends_with("'") || path.starts_with("\"") && path.ends_with("\"")) {
+            path = path[1..path.len() - 1].clone()
+        }
+        return path == "." || path == ".\\" || path == "./" || comparable_path(path) == comparable_path(cwd)
+    }
+    false
+}
+
+/// Solo quita la parte sugerida del cuadro. El búfer, el historial y la
+/// salida de los comandos quedan intactos.
+pub fn filter_prediction(mut s: ui.terminal.PaneState, cwd: str) {
+    let .Visible { row, col, .. } = s.snap.cursor else { return }
+    if row >= s.snap.rows.len() || s.term.is_alt_screen() { return }
+    if s.term.style_at(row, col).fg() != vt.Color.Indexed(8) { return }
+    if !repeats_folder(typed_command(s.term), cwd) { return }
+    // Los caracteres no ASCII pueden ocupar tramos separados.
+    let i = s.snap.rows[row].runs.len()
+    while i > 0 {
+        i -= 1
+        let run = s.snap.rows[row].runs[i]
+        if run.start_col < col { break }
+        if run.style.fg() == vt.Color.Indexed(8) {
+            if (try s.snap.rows[row].runs.remove(i)).ok() is .None { break }
+        }
+    }
+}
+
+test "una sugerencia de cd no repite la carpeta actual" {
+    assert repeats_folder("cd F:\\Dev", "F:\\Dev")
+    assert repeats_folder("CD  'f:/dev/'", "F:\\Dev")
+    assert repeats_folder("Set-Location \"C:\\Mis cosas\"", "C:\\mis cosas\\")
+    assert repeats_folder("cd .", "C:\\Dev")
+    assert !repeats_folder("cd F:\\Dev\\Vein", "F:\\Dev")
+    assert !repeats_folder("cd F:\\Dev; dir", "F:\\Dev")
+    assert !repeats_folder("dir F:\\Dev", "F:\\Dev")
+    assert !repeats_folder("cd ..", "F:\\Dev")
+}
+
+test "el filtro conserva la entrada escrita y solo oculta la predicción gris" {
+    let s = ui.terminal.PaneState.new(4, 60, .Dark)
+    let acts: Vec<ui.terminal.PaneAction> = []
+    s.feed(std.bytes.of_str("\x1b]133;A\x07PS> \x1b]133;B\x07cd \x1b[90mF:\\Dev\x1b[0m\x1b[6D").view_of(), 1, mut acts)
+    let n = s.snap.rows[0].runs.len()
+    filter_prediction(mut s, "E:\\Dev")
+    assert s.snap.rows[0].runs.len() == n
+    filter_prediction(mut s, "F:\\Dev")
+    assert s.snap.rows[0].runs.len() == n - 1
+    assert typed_command(s.term) == "cd F:\\Dev"
+}

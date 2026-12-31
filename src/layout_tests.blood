@@ -1,0 +1,49 @@
+namespace bloodyterm
+
+priv fn area() -> ui.Rect { ui.Rect.new(0.0, 0.0, 801.0, 601.0) }
+
+test "dividir deja el panel nuevo a la derecha" {
+    let t = Tree.single(1)
+    assert t.split(1, .Right, 2)
+    let p = t.placed(area())
+    assert p.panes.len() == 2
+    assert p.panes[0].pane == 1
+    assert p.panes[0].rect.w == 400.0
+    assert p.panes[1].rect.x == 401.0
+    assert p.panes[1].rect.right() == 801.0
+    assert p.dividers.len() == 1
+}
+
+test "cerrar un panel le da el espacio al hermano" {
+    let t = Tree.single(1)
+    assert t.split(1, .Right, 2)
+    assert t.split(2, .Down, 3)
+    assert t.leaves() == [1, 2, 3]
+    assert t.remove(2)
+    assert t.leaves() == [1, 3]
+    assert t.nodes.len() == 3
+    assert t.remove(1)
+    assert t.leaves() == [3]
+    assert !t.remove(3)
+}
+
+test "el foco se mueve al panel vecino" {
+    let t = Tree.single(1)
+    assert t.split(1, .Right, 2)
+    assert t.split(2, .Down, 3)
+    let p = t.placed(area())
+    assert neighbor(p.panes.view_of(), 1, .Right) == .Some(2)
+    assert neighbor(p.panes.view_of(), 2, .Down) == .Some(3)
+    assert neighbor(p.panes.view_of(), 3, .Left) == .Some(1)
+    assert neighbor(p.panes.view_of(), 1, .Up) is .None
+}
+
+test "el divisor respeta un ancho mínimo" {
+    let t = Tree.single(1)
+    assert t.split(1, .Right, 2)
+    let d = t.placed(area()).dividers[0]
+    t.drag(d, -500.0, 0.0)
+    let p = t.placed(area())
+    assert p.panes[0].rect.w >= 90.0
+    assert p.panes[1].rect.w >= 90.0
+}

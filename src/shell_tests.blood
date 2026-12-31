@@ -1,0 +1,86 @@
+namespace bloodyterm
+
+test "solo agrupa el salto de línea de los cambios de carpeta" {
+    assert changes_directory("  CD F:\\Dev")
+    assert changes_directory("Set-Location 'C:\\Program Files'")
+    assert changes_directory("popd")
+    assert !changes_directory("cdrom")
+    assert !changes_directory("echo cd")
+    assert !changes_directory("")
+}
+
+test "rutas cortas" {
+    assert short_path("C:\\Users\\Ana\\repo", "C:\\Users\\Ana", 40) == "~\\repo"
+    assert short_path("C:\\Users\\Anabel\\repo", "C:\\Users\\Ana", 40) == "C:\\Users\\Anabel\\repo"
+    assert short_path("E:\\Dev\\algo\\muy\\profundo\\Vein", "", 20) == "…\\profundo\\Vein"
+    assert base_name("E:\\Dev\\Vein\\") == "Vein"
+    assert base_name("C:\\") == "C:\\"
+    assert base_name("/home/ana") == "ana"
+}
+
+test "la integración no deja interpolaciones a medias" {
+    let l = launch_for(.PowerShell, "powershell.exe", "", "", "")
+    assert l.args[3].contains("$$function:prompt")
+    assert l.args[3].contains("]133;C")
+    assert !l.args[3].contains("\"")
+    let c = launch_for(.Cmd, "cmd.exe", "", "", "")
+    assert c.env[0].1.starts_with("$$E]133;D")
+    let w = launch_for(.Wsl, "wsl.exe", "/srv", "", "FOO/p")
+    assert w.args == ["--cd", "/srv"]
+    assert w.env[1].1.starts_with("FOO/p:TERM")
+}
+
+test "PowerShell acepta sugerencias locales y conserva Tab sin predicción" {
+    let l = launch_for(.PowerShell, "powershell.exe", "", "", "")
+    configure_powershell(mut l, true, "C:\\Vein\\modules", "C:\\PS")
+    assert l.env[0].1 == "C:\\Vein\\modules;C:\\PS"
+    assert l.env[1] == ("VEIN_PS_MODULES", "C:\\Vein\\modules")
+    assert l.args[3].contains("$$env:VEIN_PS_MODULES=$$null")
+    assert l.args[3].contains("-PredictionSource History")
+    assert l.args[3].contains("AcceptSuggestion()") && l.args[3].contains("TabCompleteNext()")
+    assert l.args[3].contains("]133;C") && !l.args[3].contains("\"")
+    let off = launch_for(.Pwsh, "pwsh.exe", "", "", "")
+    configure_powershell(mut off, false, "", "")
+    assert off.env.is_empty() && !off.args[3].contains("Set-PSReadLineKeyHandler")
+    assert off.args[3].contains("-PredictionSource None")
+}
+
+test "cada shell vuelve de su etiqueta" {
+    for s in ALL_SHELLS {
+        assert shell_from_tag(s.tag()) == .Some(s)
+    }
+    assert shell_from_tag("nada") is .None
+}
+
+test "las shells de Unix cargan la integración" {
+    assert launch_for(.Bash, "/bin/bash", "", "/d/shell", "").args == ["--rcfile", "/d/shell/bashrc", "-i"]
+    assert launch_for(.Zsh, "/bin/zsh", "", "/d/shell", "").env[0].1 == "/d/shell/zsh"
+    assert launch_for(.Zsh, "/bin/zsh", "", "", "").env.len() == 0
+}
+
+test "los scripts respetan la configuración del usuario" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vein")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let dir = write_hooks(root, "/home/ana")?
+        assert dir == "$root/shell"
+        let rc = std.sys.Fs.read_text("$dir/zsh/.zshrc")?
+        assert rc.contains(". '/home/ana/.zshrc'")
+        assert rc.contains("133;")
+    }
+}
+
+test "la carpeta pedida puede ser absoluta o relativa" {
+    assert full_path(.Windows, "E:\\Dev", "C:\\Windows") == "C:\\Windows"
+    assert full_path(.Windows, "E:\\Dev", ".") == "E:\\Dev"
+    assert full_path(.Posix, "/home/ana", "repo") == "/home/ana/repo"
+    assert full_path(.Posix, "/home/ana", "/etc") == "/etc"
+}
+
+test "la carpeta que avisa la shell queda como ruta" {
+    assert folder_of("file://pc/home/ana/mi%20app", false) == "/home/ana/mi app"
+    assert folder_of("/home/ana", false) == "/home/ana"
+    assert folder_of("file://pc/C:/Dev", true) == "C:\\Dev"
+    assert folder_of("C:\\Dev", true) == "C:\\Dev"
+}

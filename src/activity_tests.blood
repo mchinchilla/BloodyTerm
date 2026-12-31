@@ -1,0 +1,61 @@
+namespace bloodyterm
+
+priv const S: u64 = 1_000_000_000
+
+test "un comando pasa de quieto a trabajando y vuelve" {
+    let a = Activity {}
+    assert a.pulse(S) == .Idle
+    a.on_mark(.Start, S)
+    assert a.pulse(S + 50_000_000) == .Idle
+    assert a.pulse(2 * S) == .Working
+    a.on_mark(.End(.Some(1)), 5 * S)
+    assert a.pulse(5 * S) == .Idle
+    assert a.code == .Some(1)
+    assert a.took_ns == 4 * S
+    assert a.unseen
+    a.on_mark(.Prompt, 6 * S)
+    assert a.code == .Some(1)
+}
+
+test "un aviso marca espera hasta que el usuario responde" {
+    let a = Activity {}
+    a.on_notice()
+    assert !a.attention
+    a.on_mark(.Start, S)
+    a.on_notice()
+    assert a.pulse(3 * S) == .Waiting
+    a.on_input()
+    assert a.pulse(3 * S) == .Working
+}
+
+test "el título del agente manda" {
+    let a = Activity {}
+    a.on_mark(.Start, S)
+    a.hint = title_hint("⠐ Arreglar tests")
+    assert a.pulse(3 * S) == .Working
+    a.hint = title_hint("✳ Arreglar tests")
+    assert a.pulse(3 * S) == .Waiting
+    assert clean_title("✳ Arreglar tests") == "Arreglar tests"
+    assert clean_title("C:\\WINDOWS\\system32\\cmd.exe - ping") == ""
+}
+
+test "una app de pantalla completa callada espera" {
+    let a = Activity { full_screen: true }
+    a.on_mark(.Start, S)
+    assert a.pulse(3 * S) == .Working
+    assert a.pulse(9 * S) == .Waiting
+}
+
+test "una pregunta en pantalla espera, un comando mudo sigue trabajando" {
+    let a = Activity {}
+    a.on_mark(.Start, S)
+    assert a.pulse(60 * S) == .Working
+    a.own_ui = true
+    assert a.pulse(60 * S) == .Waiting
+}
+
+test "duraciones legibles" {
+    assert brief(4 * S) == "4 s"
+    assert brief(125 * S) == "2 min"
+    assert brief(3_780 * S) == "1 h"
+}

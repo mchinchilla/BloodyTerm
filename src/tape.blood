@@ -1,0 +1,349 @@
+/// Grabar lo que se teclea en un panel como un script de Python. Lo escrito se guarda tal cual solo si se vio aparecer
+/// en la pantalla, entero y seguido: lo que no se vio puede ser una contraseña, y el script lo pregunta al correr.
+namespace bloodyterm
+
+/// Un envío del script y qué se esperó antes.
+pub struct TapeStep {
+    /// Lo que había en el renglón al empezar a escribir. Vacío es no esperar.
+    pub wait: str,
+    /// Cuánto tardó en aparecer, desde el envío anterior.
+    pub took_ns: u64,
+    /// Vacío si está oculto.
+    pub text: str,
+    pub hidden: bool,
+    /// La tecla que lo mandó.
+    pub end: str,
+    /// Después de mandarlo la sesión pasó a otro renglón.
+    pub broke: bool,
+}
+
+/// Lo que se está escribiendo, o ya se mandó y todavía no se sabe si se vio.
+priv struct TapeLine {
+    wait: str,
+    /// El renglón de la pantalla al empezar, para no tomar el prompt como eco.
+    before: str,
+    took_ns: u64,
+    text: str = "",
+    end: str = "",
+    /// Tiene un pegado de varios renglones: su eco también.
+    many: bool = false,
+    /// Lo que se vio desde que empezó, sin el renglón en curso.
+    rows: str = "",
+}
+
+pub struct Tape {
+    pub on: bool = false,
+    pub pane: u64 = 0,
+    pub steps: Vec<TapeStep> = [],
+    /// Se escribió en un programa de pantalla completa: eso no se graba.
+    pub skipped: bool = false,
+    cols: u64 = 80,
+    /// Lo que llegó del renglón en curso, sin interpretar.
+    row: std.bytes.Bytes,
+    open: Option<TapeLine> = .None,
+    sent: Vec<TapeLine> = [],
+    sent_ns: u64 = 0,
+    out_ns: u64 = 0,
+}
+
+priv const ROW_MAX: u64 = 65_536
+priv const TAPE_MAX: u64 = 5000
+
+pub fn Tape.new() -> Tape { Tape { row: std.bytes.Bytes.new() } }
+
+/// Cómo se ve en la pantalla un tramo de lo que mandó la sesión.
+priv fn drawn(raw: [u8], cols: u64) -> str {
+    let t = LogText { note: "" }
+    let out = std.bytes.Bytes.new()
+    t.feed(raw, cols, mut out)
+    t.finish(mut out)
+    out.into_str_lossy()
+}
+
+/// El texto sin colores, como lo busca un script con `IgnoreEscape`. Lo que va detrás de la última vuelta al principio.
+pub fn tail_text(raw: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len {
+        let b = raw[i]
+        i += 1
+        if b == 27 {
+            if i >= raw.len { break }
+            let c = raw[i]
+            i += 1
+            if c == '[' { while i < raw.len && !(raw[i] >= 64 && raw[i] <= 126) { i += 1 }; i += 1 }
+            else if c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_' {
+                while i < raw.len && raw[i] != 7 && raw[i] != 27 { i += 1 }
+                i += if i < raw.len && raw[i] == 27 { 2 } else { 1 }
+            } else if c >= 32 && c <= 47 { while i < raw.len && raw[i] >= 32 && raw[i] <= 47 { i += 1 }; i += 1 }
+        } else if b == 13 || b == 10 || b == 8 { out.clear() }
+        else if b >= 32 && b != 127 || b == 9 { out.push_byte(b) }
+    }
+    out.into_str_lossy()
+}
+
+/// Lo que hay en el renglón a la izquierda del cursor. A la derecha puede estar la hora que ponen algunos prompts.
+priv fn left_text(raw: [u8], cols: u64) -> str {
+    let t = LogText { note: "" }
+    let out = std.bytes.Bytes.new()
+    t.feed(raw, cols, mut out)
+    let s: str = ""
+    for i in 0..std.num.min(t.col, t.cells.len()) { s.push(std.text.from_scalar(t.cells[i])) }
+    s.trim_end().clone()
+}
+
+/// Qué esperar antes de escribir: lo que se ve hasta el cursor, si también está seguido en lo que llegó.
+priv fn wait_text(raw: [u8], cols: u64) -> str {
+    let plain = tail_text(raw)
+    let left = left_text(raw, cols)
+    if !left.trim().is_empty() && plain.contains(left.trim()) { return last_chars(left.trim(), 80) }
+    last_chars(plain.trim(), 80)
+}
+
+priv fn last_chars(s: str, n: u64) -> str {
+    let at = s.len()
+    let k: u64 = 0
+    while at > 0 && k < n { at -= 1; while at > 0 && !s.is_char_boundary(at) { at -= 1 }; k += 1 }
+    s[at..s.len()].trim().clone()
+}
+
+/// Lo que mandó la sesión.
+pub fn Tape.hear(mut t: Tape, pane: u64, bytes: [u8], cols: u64, now: u64) {
+    if !t.on || t.pane != pane { return }
+    t.cols = std.num.max<u64>(1, cols)
+    t.out_ns = now
+    let from: u64 = 0
+    for i in 0..bytes.len {
+        if bytes[i] != 10 { continue }
+        t.row.push_bytes(bytes[from..i])
+        from = i + 1
+        t.next_row()
+    }
+    t.row.push_bytes(bytes[from..bytes.len])
+    // Al salir de un programa de pantalla completa, lo que dibujó no es parte del renglón.
+    let left = after_full(t.row.view_of())
+    if left > 0 { t.row.consume(left) }
+    if t.row.len() > ROW_MAX { t.row.clear() }
+}
+
+/// Dónde termina la última salida de la pantalla alternativa, o cero.
+priv fn after_full(raw: [u8]) -> u64 {
+    let at: u64 = 0
+    for mark in ["\x1b[?1049l", "\x1b[?1047l", "\x1b[?47l"] {
+        let m = std.bytes.of_str(mark)
+        let i: u64 = 0
+        while i + m.len() <= raw.len {
+            if raw[i] == 27 && raw[i..i + m.len()] == m.view_of() { at = std.num.max(at, i + m.len()) }
+            i += 1
+        }
+    }
+    at
+}
+
+/// La sesión pasó de renglón: con eso se decide lo que se había mandado.
+priv fn Tape.next_row(mut t: Tape) {
+    let row: str = if t.sent.is_empty() && !(t.open is .Some(l) && l.many) { "" } else { drawn(t.row.view_of(), t.cols) }
+    t.row.clear()
+    if t.sent.len() > 0 {
+        if (try t.sent.remove(0)).ok() is .Some(l) { let s = settle_line(l, row, true); t.keep(move s) }
+        // Lo escrito antes de ver el resultado ya no se puede comparar: su renglón era otro.
+        for i in 0..t.sent.len() { t.sent[i].before = "\n" }
+    }
+    if t.open is .Some(l) { let next = l.clone(); if next.many { next.rows.push(row) } else { next.before = "\n" }; t.open = .Some(move next) }
+}
+
+priv fn Tape.keep(mut t: Tape, move s: TapeStep) { if t.steps.len() < TAPE_MAX { t.steps.push(move s) } }
+
+priv fn settle_line(l: TapeLine, row: str, broke: bool) -> TapeStep {
+    let clear = was_seen(l.text, l.before, if l.many { "${l.rows}$row" } else { row.clone() })
+    TapeStep { wait: l.wait.clone(), took_ns: l.took_ns, text: if clear { l.text.clone() } else { "" }, hidden: !clear, end: l.end.clone(), broke }
+}
+
+/// Si cada parte de lo escrito aparece entera, y en orden, después de lo que ya había en el renglón.
+pub fn was_seen(typed: str, before: str, row: str) -> bool {
+    let runs = printable_runs(typed)
+    if runs.is_empty() { return true }
+    let start: str = before.trim_end().clone()
+    if !row.starts_with(start) { return false }
+    let rest: str = row[start.len()..row.len()].clone()
+    // Sin teclas antes, tiene que estar justo donde se empezó a escribir: más adelante puede ser otra cosa.
+    if typed.byte(0) >= 32 && typed.byte(0) != 127 && !rest.trim_start().starts_with(runs[0]) { return false }
+    for run in runs {
+        let .Some(at) = (try std.text.find(rest, run)).ok() else { return false }
+        rest = rest[at + run.len()..rest.len()].clone()
+    }
+    true
+}
+
+/// Los tramos con letras, sin las teclas que hay en el medio ni los espacios de las puntas.
+priv fn printable_runs(typed: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let run = std.bytes.Bytes.new()
+    let raw = std.bytes.of_str(typed)
+    let i: u64 = 0
+    while i <= raw.len() {
+        let b: u8 = if i < raw.len() { raw.byte(i) } else { 0 }
+        i += 1
+        if b >= 32 && b != 127 { run.push_byte(b); continue }
+        let done: str = std.mem.replace(mut run, std.bytes.Bytes.new()).into_str_lossy()
+        if !done.trim().is_empty() { out.push(done.trim().clone()) }
+        if b == 27 && i < raw.len() {
+            let c = raw.byte(i)
+            i += 1
+            if c == '[' || c == 'O' { while i < raw.len() && !(raw.byte(i) >= 64 && raw.byte(i) <= 126) { i += 1 }; i += 1 }
+        }
+    }
+    out
+}
+
+/// Lo que se tecleó, se pegó o mandó un botón. `full` es un programa de pantalla completa.
+pub fn Tape.type_in(mut t: Tape, pane: u64, bytes: [u8], full: bool, now: u64) {
+    if !t.on || t.pane != pane || bytes.len == 0 { return }
+    if full { t.skipped = true; return }
+    let text = std.bytes.Bytes.new()
+    text.push_bytes(bytes)
+    let s: str = text.into_str_lossy()
+    // Un pegado protegido de un solo renglón es como teclearlo; de varios, va entero.
+    let (head, tail) = ("\x1b[200~", "\x1b[201~")
+    if s.starts_with(head) && s.ends_with(tail) {
+        let body: str = s[head.len()..s.len() - tail.len()].clone()
+        if body.contains("\r") || body.contains("\n") {
+            t.start(now)
+            if t.open is .Some(l) { let next = l.clone(); next.many = true; next.text.push(s); t.open = .Some(move next) }
+            return
+        }
+        s = move body
+    }
+    for c in s.chars() {
+        t.start(now)
+        let .Some(l) = std.mem.take(mut t.open) else { return }
+        let line = move l
+        if c == 13 || c == 10 || c == 3 || c == 4 || c == 26 {
+            line.end = std.text.from_scalar(c)
+            // Lo que se canceló no hace falta, y podía ser una contraseña.
+            if c == 3 { line.text = ""; line.many = false }
+            t.sent.push(move line)
+            t.sent_ns = now
+            continue
+        }
+        // Con flechas u otras teclas en el medio no se sabe qué se borra: queda como se tecleó.
+        let plain = only_letters(line.text)
+        // Borrar sin nada escrito no hace nada, y guardarlo haría menos estricta la comparación.
+        if line.text.is_empty() && (c == 127 || c == 8 || c == 21 || c == 23) { t.open = .Some(move line); continue }
+        if (c == 127 || c == 8) && plain { line.text = drop_last(line.text) }
+        else if c == 21 && plain { line.text = "" }
+        else { line.text.push(std.text.from_scalar(c)) }
+        t.open = .Some(move line)
+    }
+}
+
+priv fn only_letters(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < 32 || s.byte(i) == 127 { return false } }
+    true
+}
+
+priv fn Tape.start(mut t: Tape, now: u64) {
+    if t.open is .Some(_) { return }
+    // Sin nada nuevo desde el envío anterior no hay qué esperar.
+    let fresh = t.sent_ns != 0 && t.out_ns >= t.sent_ns && t.sent.is_empty()
+    let wait: str = if fresh { wait_text(t.row.view_of(), t.cols) } else { "" }
+    t.open = .Some(TapeLine { wait, before: left_text(t.row.view_of(), t.cols), took_ns: if fresh { elapsed(t.sent_ns, t.out_ns) } else { 0 } })
+}
+
+/// Cierra la grabación: lo que quedó sin decidir va oculto.
+pub fn Tape.finish(mut t: Tape) {
+    for l in std.mem.take(mut t.sent) { let s = settle_line(l, "", false); t.keep(move s) }
+    if std.mem.take(mut t.open) is .Some(l) && !l.text.is_empty() { let s = settle_line(l, drawn(t.row.view_of(), t.cols), false); t.keep(move s) }
+}
+
+pub fn Tape.hidden(t: Tape) -> u64 { let n: u64 = 0; for s in t.steps { if s.hidden { n += 1 } }; n }
+
+/// Un texto como lo escribe Python. Lo que viene del servidor pasa por acá: no puede cerrar las comillas ni confundir.
+pub fn py_text(s: str) -> str {
+    let out: str = "\""
+    for c in s.chars() {
+        if c == 34 || c == 92 { out.push("\\"); out.push(std.text.from_scalar(c)) }
+        else if c == 13 { out.push("\\r") } else if c == 10 { out.push("\\n") } else if c == 9 { out.push("\\t") }
+        else if c >= 32 && c < 127 || c >= 0xC0 && c <= 0x24F || c == 0xBF || c == 0xA1 { out.push(std.text.from_scalar(c)) }
+        else {
+            let hex: str = ""
+            let shift: u32 = 32
+            while shift > 0 { shift -= 4; hex.push("0123456789abcdef"[(c >> shift & 15).to_u64()..(c >> shift & 15).to_u64() + 1]) }
+            out.push("\\U$hex")
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// El script. `t` traduce lo que se lee; lo demás es igual en los dos idiomas.
+pub fn Tape.source(t: Tape, lang: str) -> str {
+    let out: str = "# $$language = \"Python3\"\n# $$interface = \"1.0\"\n\n# ${translate(lang, "Recorded with BloodyTerm. You can edit it.")}\n\nscreen = crt.Screen\nscreen.Synchronous = True\nscreen.IgnoreEscape = True\n\n\ndef wait(text, seconds):\n    if not screen.WaitForString(text, seconds):\n        raise SystemExit(${py_text(translate(lang, "this did not appear: "))} + repr(text))\n"
+    if t.hidden() > 0 { out.push("\n\n# ${translate(lang, "What was typed without being shown is not saved: it is asked for here.")}\ndef ask(text):\n    typed = crt.Dialog.Prompt(text, \"\", \"\", True)\n    if not typed:\n        raise SystemExit(${py_text(translate(lang, "nothing was typed, so it stopped"))})\n    return typed\n") }
+    out.push("\n\n")
+    let broke = false
+    for s in t.steps {
+        // Primero el fin del renglón enviado: así un prompt corto no se confunde con el mismo signo en el comando.
+        if broke { out.push("wait(\"\\n\", 30)\n") }
+        if !s.wait.is_empty() { out.push("wait(${py_text(s.wait)}, ${std.num.max<u64>(30, s.took_ns / 100_000_000)})\n") }
+        if s.hidden { out.push("screen.Send(ask(${py_text(if s.wait.is_empty() { translate(lang, "Hidden text") } else { s.wait })})${if s.end.is_empty() { "" } else { " + ${py_text(s.end)}" }})\n") }
+        else { out.push("screen.Send(${py_text("${s.text}${s.end}")})\n") }
+        broke = s.broke
+    }
+    out
+}
+
+// Ventana
+
+pub fn toggle_tape(mut a: App, mut r: Rig) needs { Sys } {
+    if a.tape.on { ask_tape_name(mut a, mut r); return }
+    if std.os.windows() { toast(mut a, a.t("Scripts do not work on Windows yet")); return }
+    if a.script.on { toast(mut a, a.t1("{} is still running", a.script.name)); return }
+    let .Some(i) = a.focus_ix() else { return }
+    if !a.can_cast(i) { toast(mut a, a.t(if a.panes[i].act.ended { "This session is closed" } else { "This session has not logged in yet, so it is not recorded" })); return }
+    if a.panes[i].state.term.is_alt_screen() { toast(mut a, a.t("Leave the full screen program first: what is typed there cannot be recorded")); return }
+    a.tape = Tape.new()
+    a.tape.on = true
+    a.tape.pane = a.panes[i].id
+    // El prompt ya está en la pantalla: hace falta para distinguirlo de lo que se escriba.
+    a.tape.row.push_str(left_of_cursor(a, i))
+    a.dirty = true
+}
+
+pub fn ask_tape_name(mut a: App, mut r: Rig) needs { Sys } {
+    if !a.tape.on { return }
+    if a.tape.steps.is_empty() && a.tape.open is .None && a.tape.sent.is_empty() {
+        toast(mut a, a.t(if a.tape.skipped { "What is typed in full screen programs is not recorded" } else { "Nothing was typed, so there is nothing to save" }))
+        a.tape = Tape.new()
+        a.dirty = true
+        return
+    }
+    close_find(mut a)
+    a.query = "${a.t("recorded")} ${stamp(".")}"
+    a.overlay = .ScriptName
+    relayout(mut a, mut r)
+}
+
+pub fn drop_tape(mut a: App) { a.tape = Tape.new(); toast(mut a, a.t("Recording discarded")); a.dirty = true }
+
+/// Guarda con el nombre escrito. Si no sirve avisa y deja el cuadro abierto.
+pub fn save_tape(mut a: App, mut r: Rig) needs { Sys } {
+    let name: str = a.query.trim().clone()
+    if name.lower().ends_with(".py") { name = name[0..name.len() - 3].trim().clone() }
+    if !plain_name(name) || name.starts_with(".") || name.len() > 120 { toast(mut a, a.t("That name is not valid")); return }
+    let path = std.path.join(scripts_dir(a.data), "$name.py")
+    if (try std.sys.Fs.lstat(path)).ok() is .Some(_) { toast(mut a, a.t("There is already a script with that name")); return }
+    let _ = try std.sys.Fs.make_dir_all(scripts_dir(a.data))
+    a.tape.finish()
+    if (try store_private(path, a.tape.source(a.prefs.language))).ok() is .None { toast(mut a, a.t("Could not save the script")); return }
+    let n = a.tape.hidden()
+    let said: str = a.t1("Saved as “{}”", name)
+    if n > 0 { said.push(". "); said.push(a.t1("Texts that were not shown, and it will ask for: {}", "$n")) }
+    if a.tape.skipped { said.push(". "); said.push(a.t("What is typed in full screen programs is not recorded")) }
+    a.tape = Tape.new()
+    a.overlay = .None
+    a.query = ""
+    a.refresh_scripts()
+    toast(mut a, said)
+    relayout(mut a, mut r)
+}

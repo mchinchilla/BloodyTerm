@@ -1,0 +1,217 @@
+/// Telnet y puerto serie. BloodyTerm se lanza a sí mismo dentro del panel y hace de puente entre la terminal y la
+/// conexión: así para la ventana es un proceso más, y grabar, los botones y escribir en varias funcionan igual.
+namespace bloodyterm
+
+/// Lo que el puente dice cuando la conexión está abierta. Ninguna terminal lo muestra.
+pub const LINE_UP: str = "\x1b]7788;up\x07"
+/// Lo que la ventana le manda al puente para que haga un Break.
+pub const LINE_BREAK: str = "\x1b]7788;break\x07"
+
+/// Con qué termina: el otro lado cerró, no se pudo abrir, o se cortó. Solo lo último se vuelve a intentar.
+pub const LINE_CLOSED: u8 = 1
+pub const LINE_REFUSED: u8 = 254
+pub const LINE_LOST: u8 = 255
+
+pub bundle LineSys = { std.os.Libc, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Tty.Live, std.sys.Dns.Live }
+
+pub fn has_lines() -> bool { !std.os.windows() }
+
+pub fn frame_ok(s: str) -> bool {
+    s.is_empty() || s.len() == 3 && s.byte(0) >= '5' && s.byte(0) <= '8' && (s.byte(1) == 'N' || s.byte(1) == 'E' || s.byte(1) == 'O') && (s.byte(2) == '1' || s.byte(2) == '2')
+}
+
+/// Argumentos de `stty`. Va todo explícito: el puerto puede traer lo que dejó otro programa.
+pub fn stty_args(dev: str, speed: u64, frame: str, flow: str, linux: bool) -> Vec<str> {
+    let f: str = if frame.is_empty() { "8N1" } else { frame.clone() }
+    let out: Vec<str> = [if linux { "-F" } else { "-f" }, dev.clone(), "raw", "-echo", "clocal", "cread", "-hupcl", "${if speed == 0 { 9600 } else { speed }}", "cs${f[0..1]}"]
+    out.push(if f.byte(1) == 'N' { "-parenb" } else { "parenb" })
+    out.push(if f.byte(1) == 'O' { "parodd" } else { "-parodd" })
+    out.push(if f.byte(2) == '2' { "cstopb" } else { "-cstopb" })
+    out.push(if flow == "rtscts" { "crtscts" } else { "-crtscts" })
+    for x in ["ixon", "ixoff"] { out.push(if flow == "xonxoff" { x.clone() } else { "-$x" }) }
+    out
+}
+
+/// Puertos serie que hay ahora. En macOS los `cu.` no esperan la señal de portadora.
+pub fn serial_ports() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in (try std.sys.Fs.list("/dev")).ok() ?? Vec.new<std.sys.DirEntry>() {
+        let n = e.name
+        let ours = if std.os.target() is .MacOs { n.starts_with("cu.") && n != "cu.debug-console" && n != "cu.Bluetooth-Incoming-Port" } else { n.starts_with("ttyUSB") || n.starts_with("ttyACM") || n.starts_with("ttyS") }
+        if ours { out.push("/dev/$n") }
+    }
+    out.sort()
+    out
+}
+
+/// Cómo se lanza el puente para `h`.
+pub fn line_launch(h: Host, lang: str) -> Launch needs { std.sys.Process } {
+    let me = (try std.sys.Process.self_path()).ok() ?? "bloodyterm"
+    let args: Vec<str> = if h.kind == "serial" { ["--serial", h.host.clone(), "${h.speed}", h.frame.clone(), h.flow.clone()] } else { ["--telnet", h.host.clone(), "${if h.port == 0 { 23 } else { h.port }}"] }
+    Launch { program: me, args: move args, env: [("BLOODYTERM_LINE", lang.clone())] }
+}
+
+priv fn line_say(text: str) needs { std.os.Libc } { let _ = try std.os.write_raw_all(1, std.bytes.of_str(text).view_of()) }
+
+priv fn oops(what: str, why: str) -> u8 needs { std.os.Libc } {
+    line_say("\x1b[31m$what\x1b[0m $why\r\n")
+    LINE_REFUSED
+}
+
+/// El programa cuando hace de puente. `lang` es el idioma de los avisos.
+pub fn line_main(args: [str], lang: str) -> u8 needs { LineSys } {
+    if args.len() == 5 && args[0] == "--serial" {
+        let speed = (try std.num.parse_u64(args[2])).ok() ?? 0
+        return serial_main(args[1], speed, args[3], args[4], lang)
+    }
+    if args.len() == 3 && args[0] == "--telnet" { return telnet_main(args[1], ((try std.num.parse_u64(args[2])).ok() ?? 23).to_u16(), lang) }
+    LINE_REFUSED
+}
+
+priv fn telnet_main(host: str, port: u16, lang: str) -> u8 needs { LineSys } {
+    let title = fill1(translate(lang, "Could not connect to {}."), "$host:$port")
+    let found = (try std.sys.Dns.resolve(host)).ok() ?? Vec.new<str>()
+    if found.is_empty() { return oops(title, translate(lang, "That host was not found.")) }
+    let list = (try std.sys.SocketAddr.from_dns(found, port)).ok() ?? Vec.new<std.sys.SocketAddr>()
+    let why: str = ""
+    for addr in list {
+        let got: Result<std.os.Fd, std.os.Errno> = try std.os.tcp_connect_addr(addr, .Some(std.os.Timespec { sec: 15, nsec: 0 }))
+        match move got {
+            .Ok(fd) => {
+                let raw = std.os.into_raw(move fd)
+                keep_alive(raw)
+                let t = Telnet {}
+                let first: Vec<u8> = []
+                if port == 23 { t.begin(mut first) }
+                return bridge(raw, false, move t, move first)
+            }
+            .Err(e) => why = e.message(),
+        }
+    }
+    oops(title, why)
+}
+
+/// Sin esto un equipo que se apaga deja la sesión colgada para siempre.
+priv fn keep_alive(fd: i32) needs { std.os.Libc } {
+    let linux = std.os.linux()
+    let list: [(i32, i32, i32); 4] = [(if linux { 1 } else { 0xFFFF }, if linux { 9 } else { 8 }, 1), (6, if linux { 4 } else { 0x10 }, 30), (6, if linux { 5 } else { 0x101 }, 10), (6, if linux { 6 } else { 0x102 }, 3)]
+    for (level, name, value) in list { let _ = try std.os.Libc.setsockopt(fd, level, name, std.os.SockOpt { value }, 4) }
+}
+
+priv fn serial_main(dev: str, speed: u64, frame: str, flow: str, lang: str) -> u8 needs { LineSys } {
+    let title = fill1(translate(lang, "Could not open {}."), dev)
+    let nocctty: i32 = if std.os.linux() { 0x100 } else { 0x20000 }
+    let got: Result<i32, std.os.Errno> = try std.os.Libc.open(dev, std.os.O_RDWR | std.os.O_NONBLOCK | std.os.O_CLOEXEC | nocctty, 0u32)
+    let fd: i32 = match got { .Ok(x) => x, .Err(e) => return oops(title, if e.code == std.os.EBUSY { translate(lang, "Another program is using it.") } else { e.message() }) }
+    // Entre dos paneles que abren el mismo puerto cada uno leería la mitad.
+    let taken: Option<std.os.Errno> = match (try std.os.Libc.flock(fd, 6)) { .Err(e) => .Some(e), .Ok(_) => .None }
+    if taken is .Some(e) && e.code == std.os.EAGAIN { return oops(title, translate(lang, "Another program is using it.")) }
+    let cmd = std.sys.command(if std.os.linux() { "stty" } else { "/bin/stty" })
+    for x in stty_args(dev, speed, frame, flow, std.os.linux()) { std.sys.arg(mut cmd, x) }
+    if (try std.sys.Process.run(cmd)).ok() is .None { return oops(title, translate(lang, "The port does not accept those settings.")) }
+    control(fd, if std.os.linux() { 0x540C } else { 0x2000740D })
+    bridge(fd, true, Telnet {}, [])
+}
+
+/// Una orden al puerto que no lleva datos.
+priv fn control(fd: i32, request: u64) needs { std.os.Libc } {
+    let none = std.os.SockValue { bytes: [0; 128] }
+    let _ = try std.os.Libc.ioctl(fd, request, mut none)
+}
+
+priv fn serial_break(fd: i32) needs { std.os.Libc, std.sys.Clock } {
+    control(fd, if std.os.linux() { 0x5427 } else { 0x2000747B })
+    std.sys.Clock.sleep(std.time.millis(300))
+    control(fd, if std.os.linux() { 0x5428 } else { 0x2000747A })
+}
+
+priv enum Got { Bytes(u64), Nothing, End, Lost }
+
+priv fn take(fd: i32, mut buf: [u8]) -> Got needs { std.os.Libc } {
+    match (try std.os.Libc.read(fd, mut buf)) {
+        .Ok(n) => if n > 0 { .Bytes(n.to_u64()) } else { .End },
+        .Err(e) => if e.code == std.os.EAGAIN || e.code == 4 { .Nothing } else { .Lost },
+    }
+}
+
+/// Saca de `bytes` el pedido de Break, si está.
+pub fn cut_break(bytes: [u8]) -> (Vec<u8>, bool) {
+    let n = LINE_BREAK.len()
+    let out: Vec<u8> = []
+    let (i, found): (u64, bool) = (0, false)
+    while i < bytes.len {
+        let same = i + n <= bytes.len
+        if same { for j in 0..n { if bytes[i + j] != LINE_BREAK.byte(j) { same = false; break } } }
+        if same { found = true; i += n } else { out.push(bytes[i]); i += 1 }
+    }
+    (move out, found)
+}
+
+/// Pasa todo de un lado al otro hasta que uno se corta. Lo que el otro lado no acepta espera acá sin frenar la pantalla.
+priv fn bridge(fd: i32, serial: bool, move tel: Telnet, move first: Vec<u8>) -> u8 needs { LineSys } {
+    let _ = try std.os.fcntl_nonblocking(fd, true)
+    let me = std.os.from_raw(0)
+    let old = (try std.sys.Tty.raw_mode(me)).ok()
+    line_say(LINE_UP)
+    let t = move tel
+    let queue = move first
+    let buf = std.buf.filled<u8>(16384, 0u8)
+    // En algunos sistemas `poll` no sirve con un puerto serie: ahí se mira cada tanto.
+    let blind = false
+    let code = LINE_CLOSED
+    while true {
+        if !serial && (try std.sys.Tty.winsize(me)).ok() is .Some(w) { t.resize(w.rows, w.cols, mut queue) }
+        let b = std.os.poll_batch(0, if queue.len() < 65536 { std.os.POLLIN } else { 0 })
+        b.items[1] = std.os.PollFd { fd: if blind { -1 } else { fd }, events: if queue.is_empty() { std.os.POLLIN } else { std.os.POLLIN | std.os.POLLOUT }, revents: 0 }
+        let _ = try std.os.Libc.poll(mut b, std.ffi.CNfds.from_u64(2), if blind { 10 } else if serial { -1 } else { 500 })
+        if b.items[1].revents & 32 != 0 { blind = true; continue }
+        let show: Vec<u8> = []
+        if blind || b.items[1].revents & (std.os.POLLIN | std.os.POLLHUP | std.os.POLLERR) != 0 {
+            let got = take(fd, mut std.buf.slice_u8_mut(mut buf, 0, 16384))
+            match got {
+                .Bytes(n) => {
+                    let data: [u8] = std.buf.slice_u8(buf, 0, n)
+                    if serial { put_all(mut show, data) } else { t.receive(data, mut show, mut queue) }
+                }
+                .Nothing => {}
+                // Un puerto serie que se termina es un cable que se desenchufó.
+                .End => { code = if serial { LINE_LOST } else { LINE_CLOSED }; break }
+                .Lost => { code = LINE_LOST; break }
+            }
+        }
+        if b.items[0].revents != 0 {
+            let got = take(0, mut std.buf.slice_u8_mut(mut buf, 0, 16384))
+            match got {
+                .Bytes(n) => {
+                    let (keys, brk) = cut_break(std.buf.slice_u8(buf, 0, n))
+                    if !serial {
+                        if brk { telnet_break(mut queue) }
+                        t.typed(keys.view_of(), mut show, mut queue)
+                    } else {
+                        if brk { serial_break(fd) }
+                        put_all(mut queue, keys.view_of())
+                    }
+                }
+                .Nothing => {}
+                _ => break,
+            }
+        }
+        if !show.is_empty() && (try std.os.write_raw_all(1, show.view_of())).ok() is .None { break }
+        if !queue.is_empty() {
+            match (try std.os.Libc.write(fd, queue.view_of())) {
+                .Ok(n) => { let left: Vec<u8> = []; put_all(mut left, queue.view_of()[n.to_u64()..queue.len()]); queue = move left }
+                .Err(e) => { if e.code != std.os.EAGAIN && e.code != 4 { code = LINE_LOST; break } }
+            }
+        }
+    }
+    if old is .Some(m) { let _ = try std.sys.Tty.restore(me, m) }
+    let _ = std.os.into_raw(move me)
+    code
+}
+
+priv fn put_all(mut out: Vec<u8>, bytes: [u8]) { for b in bytes { out.push(b) } }
+
+priv fn fill1(text: str, x: str) -> str {
+    let vals: [str; 1] = [x.clone()]
+    fill(text, vals[0..1])
+}

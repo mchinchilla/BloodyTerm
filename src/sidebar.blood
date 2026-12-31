@@ -1,0 +1,168 @@
+/// Barra lateral: acciones, filtro por estado, venas agrupadas por proyecto y agentes instalados.
+namespace bloodyterm
+
+priv const ROW_H: f32 = 44.0
+priv const ICON_W: f32 = 24.0
+
+pub fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(ink(a.look.surface)) })
+    v.col("side", ui.Box { style: back, w: .Fixed { pt: a.side_w() }, h: .Fill, gap: 6.0, pad: ui.Insets { left: 8.0, top: TOP_H + 4.0, right: 8.0, bottom: 8.0 } }) { mut v =>
+        v.row("new", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            action_row(a, mut v, "vein", "square.and.pencil", a.t("New tab"), keys_of(a, .NewVein), true, .Do(.NewVein))
+            let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)), hover_bg: .Some(ink(a.look.selected)), pressed_bg: .Some(ink(a.look.pressed)) })
+            v.row("dir", ui.Box { style: st, w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v => symbol(mut v, "folder", 12.0, a.look.muted) }
+            v.on_click(.Do(.OpenIn))
+            v.describe(0u8, a.t("New tab in a folder"))
+        }
+        action_row(a, mut v, "connect", "network", a.t("Connect to…"), keys_of(a, .Connect), false, .Do(.Connect))
+        action_row(a, mut v, "find", "magnifyingglass", a.t("Search"), keys_of(a, .Palette), false, .Do(.Palette))
+        draw_filter(a, mut v)
+        draw_list(a, mut v)
+        if a.closed.len() > 0 { action_row(a, mut v, "closed", "clock.arrow.circlepath", a.t("Closed"), "${a.closed.len()}", false, .Do(.Closed)) }
+    }
+}
+
+priv fn action_row(a: App, mut v: ui.View<Msg>, key: str, icon: str, label: str, note: str, solid: bool, msg: Msg) {
+    let st = v.style(ui.Style { radius: a.look.r_small, bg: if solid { .Some(ink(a.look.control)) } else { .None }, hover_bg: .Some(ink(if solid { a.look.selected } else { a.look.control })), pressed_bg: .Some(ink(a.look.pressed)) })
+    v.row(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+        symbol(mut v, icon, 11.5, a.look.muted)
+        let t = txt(mut v, if solid { a.look.text } else { a.look.muted }, FONT_UI, if solid { UI_MEDIUM } else { UI_REGULAR })
+        v.text("t", label, t)
+        v.space()
+        let k = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+        v.text("k", note, k)
+    }
+    v.on_click(msg)
+    v.describe(0u8, label)
+}
+
+priv fn draw_filter(a: App, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)) })
+    v.stack("filter", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 30.0 }, pad: ui.Insets.all(2.0) }) { mut v =>
+        // Cada filtro mide lo que pide su texto y el lugar que sobra se reparte: así no se corta ninguno.
+        let small = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+        let wide: Vec<f32> = []
+        let used: f32 = 0.0
+        for f in ALL_FILTERS {
+            let n = a.count_in(f)
+            let w = v.measure_text(a.t(f.label()), small) + (if n > 0 { v.measure_text("$n", small) + 5.0 } else { 0.0 })
+            wide.push(w)
+            used += w
+        }
+        let extra = std.f32.max(0.0, (a.side_w() - 16.0 - 8.0 - used) / 3.0)
+        // El fondo del elegido es uno solo y se desliza hasta el nuevo.
+        let (px, pw): (f32, f32) = (0.0, 0.0)
+        for i in 0..ALL_FILTERS.len() {
+            if a.filter == ALL_FILTERS[i] { pw = wide[i] + extra; break }
+            px += wide[i] + extra + 2.0
+        }
+        let pill = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(a.look.selected)) })
+        let (px, pw) = (soft(a, mut v, "pill_x", px), soft(a, mut v, "pill_w", pw))
+        v.row("pill_at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: px, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("pill", ui.Box { style: pill, w: .Fixed { pt: pw }, h: .Fill })
+        }
+        v.row("names", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 2.0 }) { mut v =>
+            for i in 0..ALL_FILTERS.len() {
+                let f = ALL_FILTERS[i]
+                let on = a.filter == f
+                let one = v.style(ui.Style { radius: a.look.r_small * 0.75, hover_bg: .Some(ink(a.look.selected)) })
+                v.row(a.t(f.label()), ui.Box { style: one, w: .Fixed { pt: wide[i] + extra }, h: .Fill, align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
+                    let t = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_SMALL, UI_REGULAR)
+                    v.text("t", a.t(f.label()), t)
+                    let n = a.count_in(f)
+                    if n > 0 {
+                        let c = txt(mut v, if f is .Waiting { a.look.accent_text } else { a.look.faint }, FONT_SMALL, UI_REGULAR)
+                        v.text("n", "$n", c)
+                    }
+                }
+                v.on_click(.Show(f))
+                v.describe(0u8, a.t(f.label()))
+            }
+        }
+    }
+}
+
+priv fn draw_list(a: App, mut v: ui.View<Msg>) {
+    v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+        let groups = a.groups()
+        if groups.is_empty() {
+            let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                v.text("t", if a.filter is .Waiting { a.t("No tab is waiting") } else { a.t("No tab is working") }, t)
+            }
+        }
+        for g in 0..groups.len() {
+            v.row_at("g", g, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .End, pad: ui.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 5.0 } }) { mut v =>
+                let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+                v.text("t", clip(mut v, groups[g].0, ui.Font.sized(FONT_SMALL, UI_REGULAR), a.side_w() - 36.0), t)
+            }
+            for i in groups[g].1 { draw_vein_row(a, mut v, i) }
+        }
+        draw_hosts(a, mut v)
+    }
+}
+
+priv fn draw_vein_row(a: App, mut v: ui.View<Msg>, i: u64) {
+    let vein = a.veins[i]
+    let on = i == a.active
+    let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(if on { ink(a.look.control) } else { ui.Color.clear() }), hover_bg: .Some(ink(a.look.control)), animate: a.prefs.motion })
+    let hover = v.hover_within(v.id_at("vr", vein.id))
+    let (state, color) = a.vein_state(vein)
+    v.row_at("vr", vein.id, ui.Box { style: st, w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, pad: ui.Insets { left: 7.0, top: 0.0, right: if hover { 4.0 } else { 9.0 }, bottom: 0.0 } }) { mut v =>
+        draw_logo(a, mut v, a.vein_badge(vein), if on || hover { a.look.control } else { a.look.surface })
+        v.spacer("s", .Fixed { pt: 7.0 }, .Fixed { pt: 1.0 })
+        let small = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+        let time = a.vein_time(vein)
+        let room = a.side_w() - 16.0 - 16.0 - ICON_W - 7.0 - (if hover { 27.0 } else { 0.0 })
+        v.col("mid", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
+            v.text("t", clip(mut v, "${a.vein_flags(vein)}${a.vein_title(vein)}", ui.Font.sized(FONT_UI, UI_MEDIUM), room), t)
+            // El tiempo va abajo para dejarle todo el renglón al nombre.
+            v.row("s", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                let time_w = if time.is_empty() { 0.0 } else { v.measure_text(time, small) + 8.0 }
+                let d = txt(mut v, color, FONT_SMALL, UI_REGULAR)
+                v.text("d", clip(mut v, state, small, room - time_w), d)
+                v.space()
+                let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+                v.text("n", time, n)
+            }
+        }
+        if hover { icon_button(a, mut v, "x", "xmark", a.t("Close tab"), .Close(vein.id)) }
+    }
+    v.on_click(.Select(i))
+    v.describe(0u8, "${a.vein_title(vein)}, $state")
+}
+
+priv fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+/// Signo de una shell, con el estado en la esquina.
+pub fn draw_logo(a: App, mut v: ui.View<Msg>, badge: Badge, back: u32) {
+    v.stack("logo", ui.Box { w: .Fixed { pt: ICON_W }, h: .Fixed { pt: 22.0 } }) { mut v =>
+        draw_mark(a, mut v, badge, back)
+    }
+    v.decorative()
+}
+
+priv fn draw_mark(a: App, mut v: ui.View<Msg>, badge: Badge, back: u32) {
+    v.canvas("mark", ui.Size { w: ICON_W, h: 22.0 }) { mut c, _ =>
+        {
+            let s = ui.canvas.StrokeStyle { width: 1.5, ink: ink(a.look.muted) }
+            c.line(at(5.0, 7.0), at(9.0, 11.0), s)
+            c.line(at(9.0, 11.0), at(5.0, 15.0), s)
+            c.line(at(10.5, 15.0), at(15.0, 15.0), s)
+        }
+        let mid = at(18.0, 5.5)
+        if !(badge is .None) { c.arc(mid, 2.6, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 5.2, ink: ink(back) }) }
+        match badge {
+            .None => {}
+            .Working => {
+                let turn = if a.prefs.motion { ((a.now / 1_000_000) % 1200).to_f32() / 1200.0 * 6.2832 } else { 0.0 }
+                c.arc(mid, 3.2, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.3, ink: ink(a.look.dim_accent) })
+                c.arc(mid, 3.2, turn, turn + 1.9, ui.canvas.StrokeStyle { width: 1.5, ink: ink(a.look.accent_text) })
+            }
+            .Waiting => c.arc(mid, 1.7, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.4, ink: ink(a.look.accent) }),
+            .Good => c.arc(mid, 1.7, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.4, ink: ink(a.look.good) }),
+            .Bad => c.arc(mid, 2.6, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.4, ink: ink(a.look.accent) }),
+        }
+    }
+}

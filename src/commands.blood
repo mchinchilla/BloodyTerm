@@ -1,0 +1,226 @@
+/// Acciones de BloodyTerm, sus atajos y el filtro de la paleta de comandos.
+namespace bloodyterm
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    NewVein,
+    NewVeinIn(Shell),
+    OpenIn,
+    Closed,
+    CloseVein,
+    RenameVein,
+    NextVein,
+    PrevVein,
+    GoVein(u64),
+    SplitRight,
+    SplitDown,
+    Focus(Side),
+    ClosePane,
+    Find,
+    Clear,
+    Copy,
+    Paste,
+    Sidebar,
+    Palette,
+    Files,
+    Connect,
+    NewHost,
+    Import,
+    Record,
+    OpenLogs,
+    CastTab,
+    CastSsh,
+    CastMark,
+    CastStop,
+    NewButton,
+    ButtonBar,
+    CmdWindow,
+    Break,
+    /// Un botón guardado, por su número.
+    Button(u64),
+    /// Un script de la carpeta, por el número que sale de su nombre.
+    Script(u64),
+    ScriptPick,
+    ScriptStop,
+    OpenScripts,
+    /// Empezar a grabar un script, o terminar y guardarlo.
+    Tape,
+    TapeDrop,
+    Settings,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    OpenFolder,
+    Quit,
+}
+
+pub struct Command {
+    pub action: Action,
+    pub title: str,
+    pub keys: str,
+}
+
+/// Nombre con el que una acción se guarda en la configuración.
+pub fn Action.id(a: Action) -> str {
+    match a {
+        .Focus(side) => match side { .Left => "FocusLeft", .Right => "FocusRight", .Up => "FocusUp", .Down => "FocusDown" },
+        .NewVeinIn(s) => "NewVein:${s.tag()}",
+        .Button(id) => button_action(id),
+        .Script(id) => script_action(id),
+        _ => std.text.replace("$a", "Action.", ""),
+    }
+}
+
+/// Comandos fijos, en el orden en que los muestra la paleta sin texto: título, atajo y atajo en macOS.
+priv const CATALOG: [(Action, str, str, str); 45] = [
+    (.NewVein, "New tab", "Ctrl+Shift+T", "⌘T"),
+    (.OpenIn, "New tab in a folder", "Ctrl+Shift+O", "⌘O"),
+    (.Closed, "Reopen a closed tab", "Ctrl+Shift+H", "⇧⌘H"),
+    (.SplitRight, "Split right", "Alt+Shift++", "⌘D"),
+    (.SplitDown, "Split down", "Alt+Shift+-", "⇧⌘D"),
+    (.Find, "Find in the terminal", "Ctrl+Shift+F", "⌘F"),
+    (.Settings, "Settings", "Ctrl+,", "⌘,"),
+    (.Connect, "Connect to…", "Ctrl+Shift+N", "⌘N"),
+    (.NewHost, "New session", "", "⇧⌘N"),
+    (.Import, "Import from SecureCRT", "", ""),
+    (.Files, "File transfer", "Ctrl+Shift+U", "⌘U"),
+    (.Record, "Start or stop recording this session", "", "⇧⌘L"),
+    (.OpenLogs, "Open the recordings folder", "", ""),
+    (.CastSsh, "Write in every open SSH session", "", "⇧⌘I"),
+    (.CastTab, "Write in every pane of this tab", "", "⌃⌘I"),
+    (.CastMark, "Add or remove this pane from the group", "", ""),
+    (.CastStop, "Stop writing in several sessions", "", ""),
+    (.Break, "Send a Break signal", "", ""),
+    (.NewButton, "New button", "", "⇧⌘B"),
+    (.ButtonBar, "Show or hide the button bar", "", "⌃⌘B"),
+    (.CmdWindow, "Show or hide the command window", "", "⇧⌘E"),
+    (.ScriptPick, "Run a script…", "", ""),
+    (.ScriptStop, "Stop the script", "", ""),
+    (.OpenScripts, "Open the scripts folder", "", ""),
+    (.Tape, "Record a script, or finish and save it", "", ""),
+    (.TapeDrop, "Discard the script being recorded", "", ""),
+    (.Sidebar, "Show or hide the sidebar", "Ctrl+Shift+B", "⌘B"),
+    (.RenameVein, "Rename tab", "Ctrl+Shift+R", "⇧⌘R"),
+    (.OpenFolder, "Open the folder", "", ""),
+    (.Clear, "Clear the terminal", "Ctrl+Shift+K", "⌘K"),
+    (.Copy, "Copy", "Ctrl+Shift+C", "⌘C"),
+    (.Paste, "Paste", "Ctrl+V", "⌘V"),
+    (.NextVein, "Next tab", "Ctrl+Tab", "⌃⇥"),
+    (.PrevVein, "Previous tab", "Ctrl+Shift+Tab", "⌃⇧⇥"),
+    (.Focus(.Left), "Focus left", "Alt+←", "⌥⌘←"),
+    (.Focus(.Right), "Focus right", "Alt+→", "⌥⌘→"),
+    (.Focus(.Up), "Focus up", "Alt+↑", "⌥⌘↑"),
+    (.Focus(.Down), "Focus down", "Alt+↓", "⌥⌘↓"),
+    (.ZoomIn, "Bigger text", "Ctrl++", "⌘+"),
+    (.ZoomOut, "Smaller text", "Ctrl+-", "⌘-"),
+    (.ZoomReset, "Normal text size", "Ctrl+0", "⌘0"),
+    (.ClosePane, "Close pane", "Ctrl+Shift+W", "⌘W"),
+    (.CloseVein, "Close tab", "", "⌃⌘W"),
+    (.Palette, "Command palette", "Ctrl+Shift+P", "⇧⌘P"),
+    (.Quit, "Quit BloodyTerm", "", "⌘Q"),
+]
+
+/// Los comandos con sus atajos de fábrica y los que se cambiaron a mano. El de cada shell va después del primero.
+pub fn catalog(shells: [Shell], mac: bool, custom: [Bind]) -> Vec<Command> {
+    let out: Vec<Command> = []
+    for (action, title, win_keys, mac_keys) in CATALOG {
+        out.push(Command { action, title: title.clone(), keys: if mac { mac_keys.clone() } else { win_keys.clone() } })
+        if action is .NewVein { for s in shells { out.push(Command { action: .NewVeinIn(s), title: "New tab with {}", keys: "" }) } }
+    }
+    for i in 0..out.len() {
+        for b in custom { if b.action == out[i].action.id() { out[i].keys = b.keys.clone() } }
+    }
+    out
+}
+
+/// Vuelve a armar los comandos, en el idioma y con los atajos de la configuración.
+pub fn App.load_commands(mut a: App) {
+    let kinds: Vec<Shell> = []
+    for s in a.shells { kinds.push(s.shell) }
+    let list = catalog(kinds.view_of(), a.mac, a.prefs.shortcuts.view_of())
+    for i in 0..list.len() {
+        list[i].title = if list[i].action is .NewVeinIn(s) { a.t1(list[i].title, s.label()) } else { a.t(list[i].title) }
+    }
+    for b in a.buttons {
+        let keys: str = ""
+        for k in a.prefs.shortcuts { if k.action == button_action(b.id) { keys = k.keys.clone() } }
+        list.push(Command { action: .Button(b.id), title: a.t1("Button: {}", b.title()), keys: move keys })
+    }
+    for x in a.scripts {
+        let keys: str = ""
+        for k in a.prefs.shortcuts { if k.action == script_action(x.id) { keys = k.keys.clone() } }
+        list.push(Command { action: .Script(x.id), title: a.t1("Script: {}", x.name), keys: move keys })
+    }
+    a.commands = move list
+}
+
+/// Teclas con nombre propio.
+priv const NAMED: [(i32, str); 14] = [
+    (ui.engine.HOST_KEY_TAB, "Tab"), (ui.engine.HOST_KEY_ENTER, "Enter"), (ui.engine.HOST_KEY_SPACE, "Space"),
+    (ui.engine.HOST_KEY_LEFT, "←"), (ui.engine.HOST_KEY_RIGHT, "→"), (ui.engine.HOST_KEY_UP, "↑"), (ui.engine.HOST_KEY_DOWN, "↓"),
+    (ui.engine.HOST_KEY_INSERT, "Insert"), (ui.engine.HOST_KEY_DELETE, "Delete"), (ui.engine.HOST_KEY_HOME, "Home"), (ui.engine.HOST_KEY_END, "End"),
+    (ui.engine.HOST_KEY_PAGE_UP, "PageUp"), (ui.engine.HOST_KEY_PAGE_DOWN, "PageDown"), (ui.engine.HOST_KEY_BACKSPACE, "Backspace"),
+]
+
+priv fn key_name(code: i32, mac: bool) -> str {
+    if mac && code == ui.engine.HOST_KEY_TAB { return "⇥" }
+    for (k, name) in NAMED { if k == code { return name.clone() } }
+    if code >= ui.engine.HOST_KEY_F1 && code <= ui.engine.HOST_KEY_F12 { return "F${code - ui.engine.HOST_KEY_F1 + 1}" }
+    if code <= 32 || code >= 127 { return "" }
+    // Según el teclado, el más sale de la tecla del igual o de la del asterisco.
+    if code == '=' || code == '*' { return "+" }
+    if code == '_' { return "-" }
+    std.text.from_scalar(code.to_u32()).upper()
+}
+
+/// Cómo se escribe una combinación. Vacío si no sirve de atajo porque es de la terminal.
+pub fn combo(mac: bool, code: i32, shift: bool, alt: bool, ctrl: bool, cmd: bool) -> str {
+    let key = key_name(code, mac)
+    let named_f = code >= ui.engine.HOST_KEY_F1 && code <= ui.engine.HOST_KEY_F12
+    if key.is_empty() || cmd && !mac || !(ctrl || alt || cmd || named_f) { return "" }
+    // Ctrl y más es lo mismo con Mayúsculas o sin ella.
+    let shown = shift && !((key == "+" || key == "-") && !alt)
+    if mac { return "${if ctrl { "⌃" } else { "" }}${if alt { "⌥" } else { "" }}${if shown { "⇧" } else { "" }}${if cmd { "⌘" } else { "" }}$key" }
+    "${if ctrl { "Ctrl+" } else { "" }}${if alt { "Alt+" } else { "" }}${if shown { "Shift+" } else { "" }}$key"
+}
+
+/// Otras teclas para lo mismo. Valen mientras nadie use la combinación.
+priv const ALSO: [(str, Action); 3] = [("Ctrl+Shift+D", .SplitRight), ("Ctrl+Shift+E", .SplitDown), ("Ctrl+Shift+V", .Paste)]
+
+/// Acción de una combinación, o `.None` si la tecla es de la terminal.
+pub fn action_for(list: [Command], mac: bool, keys: str) -> Option<Action> {
+    if keys.is_empty() { return .None }
+    for c in list { if c.keys == keys { return .Some(c.action) } }
+    let digit = std.text.replace(keys, if mac { "⌘" } else { "Ctrl+" }, "")
+    if digit.len() == 1 && digit != keys && digit.byte(0) >= '1' && digit.byte(0) <= '9' { return .Some(.GoVein((digit.byte(0) - '1').to_u64())) }
+    if !mac { for (k, action) in ALSO { if k == keys { return .Some(action) } } }
+    .None
+}
+
+/// Cambia el atajo de un comando y se lo saca a quien lo tuviera.
+pub fn rebind(mut p: Prefs, list: [Command], at: u64, keys: str) {
+    for i in 0..list.len { if i != at && !keys.is_empty() && list[i].keys == keys { p.set_keys(list[i].action.id(), "") } }
+    p.set_keys(list[at].action.id(), keys)
+}
+
+/// Minúsculas y sin tildes, para que "tamano" encuentre "Tamaño".
+pub fn fold(s: str) -> str {
+    let out: str = ""
+    for c in s.lower().chars() {
+        let plain: str = match c {
+            0xE1 => "a", 0xE9 => "e", 0xED => "i", 0xF3 => "o", 0xFA | 0xFC => "u", 0xF1 => "n",
+            _ => std.text.from_scalar(c),
+        }
+        out.push(plain)
+    }
+    out
+}
+
+/// Verdadero si cada palabra de `query` aparece en `text`.
+pub fn matches(text: str, query: str) -> bool {
+    let hay = fold(text)
+    for word in fold(query).split(" ") {
+        if !word.is_empty() && !hay.contains(word) { return false }
+    }
+    true
+}

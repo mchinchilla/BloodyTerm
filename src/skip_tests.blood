@@ -1,0 +1,78 @@
+namespace bloodyterm
+
+priv fn thing(rel: str, dir: bool = false) -> Found { Found { rel: rel.clone(), dir, link: false, size: 1, mtime: 100 } }
+priv fn out_by(rules: str, rel: str, dir: bool = false) -> bool fails { BadSkip } { skips(skip_rules(rules)?, thing(rel, dir)) }
+
+test "qué deja afuera cada patrón" {
+    assert out_by("*.log", "a.log")? && out_by("*.log", "x/y/a.LOG")? && !out_by("*.log", "a.log.txt")?
+    assert out_by(".git/", ".git", true)? && out_by(".git/", "x/.git", true)? && !out_by(".git/", ".git")? && !out_by(".git/", ".github", true)?
+    assert out_by("/salida", "salida", true)? && !out_by("/salida", "x/salida", true)?
+    assert out_by("a/*.txt", "a/b.txt")? && !out_by("a/*.txt", "x/a/b.txt")? && !out_by("a/*.txt", "a/b/c.txt")?
+    assert out_by("nota?", "nota1")? && !out_by("nota?", "nota")? && out_by("*a*b*", "xxaxxbxx")? && !out_by("*a*b", "xxaxxbxx")?
+    // Con la tilde suelta, como la guarda macOS, es el mismo nombre. Y `?` vale por una letra, no por un byte.
+    assert out_by("a\u{F1}o", "an\u{303}o")? && out_by("a?o", "a\u{F1}o")?
+    assert out_by(" uno ,, dos , ", "dos")? && !out_by("", "x")? && !out_by(" , ", "x")?
+    let link = thing("node_modules")
+    link.link = true
+    assert skips(skip_rules("node_modules/")?, link)
+}
+
+test "un patrón que no se entiende se rechaza en vez de no hacer nada" {
+    for bad in ["!a", "a/**/b", "a\\b", "/", "//", "a//b", "a/../b", "./a", "ok, !a"] { assert (try skip_rules(bad)).err() is .Some(_) }
+    assert skip_paste("# notas\n\n.git/\r\n*.log\n") == ".git/, *.log"
+}
+
+test "lo excluido no se copia ni se borra, y la carpeta que lo tiene no se borra entera" {
+    let rules = skip_rules(".env, build/, *.log")?
+    let p = plan_sync("/n", "/f", true, [thing("a"), thing("n.log"), thing("build", true)],
+        [thing("vieja", true), thing("vieja/x"), thing("vieja/sub", true), thing("vieja/sub/.env"), thing("vieja/sub/y"), thing("vieja/otra", true), thing("vieja/otra/z"), thing("build"), thing("n.log"), thing("solo.log")], false, rules)
+    // `build` acá es una carpeta excluida y allá un archivo: tampoco se toca.
+    assert p.copies.len() == 1 && p.copies[0].rel == "a" && p.dirs.is_empty() && p.odd.is_empty()
+    assert p.wipe == ["vieja/x", "vieja/sub/y", "vieja/otra"] && p.wiped == 4 && p.skipped == 4
+    // Si en el origen quedó solo lo excluido es como si estuviera vacío.
+    assert !plan_sync("/n", "/f", true, [thing("n.log")], [thing("a")], false, rules).can_wipe()
+    // Una carpeta que no se pudo mirar puede tener algo excluido.
+    let shut = thing("k/cerrada", true)
+    shut.bad = "Permission denied"
+    let q = plan_sync("/n", "/f", true, [thing("a")], [thing("k", true), move shut, thing("k/b")], false, rules)
+    assert q.wipe == ["k/b"]
+}
+
+test "cambiar lo excluido invalida lo que se estaba comparando" {
+    let f = Files { ready: true }
+    f.near.dir = "/n"
+    f.far.dir = "/f"
+    f.ask_plan(true, "/home/ana", "*.log")
+    let _ = f.on_news(.Planned(Plan { near: "/n", far: "/f", up: true }))
+    assert f.plan is .None
+    let _ = f.on_news(.Planned(Plan { near: "/n", far: "/f", up: true, skip: "*.log" }))
+    assert f.plan is .Some(_)
+}
+
+test "se recuerda por sesión" {
+    let l: Vec<SkipNote> = []
+    assert set_skip(mut l, 3, "*.log") && !set_skip(mut l, 3, "*.log") && set_skip(mut l, 4, "x")
+    assert skip_of(l, 3) == "*.log" && skip_of(l, 9) == "" && set_skip(mut l, 3, "") && l.len() == 1
+}
+
+@target(os: "macos")
+test "sincronizar borrando deja vivo lo excluido, en los dos sentidos" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let s = dial()?
+        defer Sftp.abort(move s)
+        for up in [true, false] {
+            let (src, dst): (str, str) = if up { ("$d/n1", "$d/f1") } else { ("$d/f2", "$d/n2") }
+            shell("mkdir -p '$src/git' '$src/a' '$dst/git' '$dst/vieja/sub' && cd '$src' && echo 1 > a/x && echo no > git/HEAD && echo no > a/t.log && cd '$dst' && echo mio > git/HEAD && echo mio > vieja/sub/x.env && echo z > vieja/z")?
+            let (near, far): (str, str) = if up { (src.clone(), dst.clone()) } else { (dst.clone(), src.clone()) }
+            let p = s.compare(near, far, up, "/Users/nadie", { => true }, "git/, *.env, *.log")?
+            assert p.copies.len() == 1 && p.wipe == ["vieja/z"] && p.skipped == 3
+            // Al bajar, borrar usa la Papelera de verdad: ahí alcanza con el plan.
+            s.apply_plan(p, up, false, { move _n => }, { => true })?
+            shell("cd '$dst' && [ -f a/x ] && [ ! -e a/t.log ] && [ \"$$(cat git/HEAD)\" = mio ] && [ \"$$(cat vieja/sub/x.env)\" = mio ]")?
+            if up { shell("[ ! -e '$dst/vieja/z' ]")? }
+        }
+    }
+}

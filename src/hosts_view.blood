@@ -1,0 +1,314 @@
+/// Sesiones guardadas en la barra lateral y el cuadro para crearlas o cambiarlas.
+namespace bloodyterm
+
+/// Nombre y ayuda de cada campo, en el orden de `HostForm.vals`.
+priv const FIELDS: [(str, str); 15] = [
+    ("Name", "Optional"), ("Folder", "Optional"), ("Host", "server.example.com"), ("User", "From ~/.ssh/config"), ("Port", "22"),
+    ("Private key", "~/.ssh/id_ed25519"), ("Jump host", "user@bastion"), ("Tunnels", "L8080:localhost:80, D1080"),
+    ("Password", "Optional"),
+    ("Serial port", "/dev/cu.usbserial-10"), ("Speed", "9600"), ("Format", "8N1"),
+    ("Script on connect", "Optional"),
+    ("History lines", ""), ("File", "%F/%S %Y-%M-%D.log"),
+]
+
+/// Lugar del puerto serie en `HostForm.vals`.
+pub const DEVICE: u64 = 9
+
+/// Lugar del script que corre al conectar.
+pub const ON_CONNECT: u64 = 12
+
+/// Lugar de los renglones que recuerda y del archivo del registro.
+pub const LINES: u64 = 13
+pub const LOG_NAME: u64 = 14
+
+/// Qué campos se ven según el tipo de sesión. `more` es la segunda página, que FTP no tiene porque no tiene terminal.
+pub fn form_fields(kind: str, more: bool = false, log: bool = false) -> Vec<u64> {
+    if !more || kind == "ftp" { return kind_fields(kind) }
+    // En Windows todavía no hay scripts.
+    let list: Vec<u64> = if std.os.windows() { [LINES] } else { [ON_CONNECT, LINES] }
+    if log { list.push(LOG_NAME) }
+    list
+}
+
+/// Los que se ven ahora.
+pub fn HostForm.fields(f: HostForm) -> Vec<u64> { form_fields(f.kind, f.more, f.log_on) }
+
+/// Va a un campo, en la página que sea.
+pub fn HostForm.go(mut f: HostForm, at: u64) { f.at = at; f.more = at >= ON_CONNECT }
+
+priv fn kind_fields(kind: str) -> Vec<u64> {
+    match kind {
+        "telnet" => [0, 1, 2, 4],
+        "serial" => [0, 1, DEVICE, 10, 11],
+        "ftp" => [0, 1, 2, 3, 4, PASSWORD],
+        _ => if has_vault() { [0, 1, 2, 3, 4, 5, 6, 7, PASSWORD] } else { [0, 1, 2, 3, 4, 5, 6, 7] },
+    }
+}
+
+/// Lugar de la contraseña en `HostForm.vals`.
+pub const PASSWORD: u64 = 8
+
+pub struct HostForm {
+    /// Cero es una sesión nueva.
+    pub id: u64 = 0,
+    pub vals: Vec<str> = ["", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+    /// Campo que recibe el teclado.
+    pub at: u64 = 2,
+    /// Ya hay una contraseña guardada y se queda como está.
+    pub kept: bool = false,
+    pub kind: str = "ssh",
+    pub flow: str = "",
+    pub tls: str = "",
+    /// Se ve la segunda página.
+    pub more: bool = false,
+    pub log_on: bool = false,
+    pub log_raw: bool = false,
+    /// La hora en cada línea, y con qué forma si la eligió un script.
+    pub stamp: bool = false,
+    pub log_line: str = "",
+    pub log_daily: bool = false,
+    /// Se abrió desde los archivos, y al guardar se vuelve ahí.
+    pub back: bool = false,
+    /// Huella aceptada, y para qué dirección: con otra no vale.
+    pub cert: str = "",
+    pub cert_at: str = "",
+    /// Puertos serie que había al abrir el cuadro.
+    pub ports: Vec<str> = [],
+}
+
+pub fn form_of(h: Host) -> HostForm {
+    HostForm { id: h.id, at: 0, kept: h.secret, kind: h.kind.clone(), flow: h.flow.clone(), tls: h.tls.clone(), log_on: h.log_on, log_raw: h.log_raw, stamp: !h.log_line.is_empty(), log_line: h.log_line.clone(), log_daily: h.log_daily, cert: h.cert.clone(), cert_at: "${h.host}:${h.ftp_port()}", vals: [
+        h.name.clone(), h.folder.clone(), if h.kind == "serial" { "" } else { h.host.clone() }, h.user.clone(), if h.port == 0 { "" } else { "${h.port}" },
+        h.key.clone(), h.jump.clone(), h.tunnels.clone(), "",
+        if h.kind == "serial" { h.host.clone() } else { "" }, if h.speed == 0 { "" } else { "${h.speed}" }, h.frame.clone(), script_title(h.script),
+        if h.lines == 0 { "" } else { "${h.lines}" }, h.log_name.clone(),
+    ] }
+}
+
+priv fn HostForm.val(f: HostForm, i: u64) -> str { f.vals[i].trim().clone() }
+
+/// La sesión escrita, o qué hay que corregir.
+pub fn HostForm.read(f: HostForm) -> Result<Host, str> {
+    let h: Host = match f.read_place() { .Ok(x) => x.clone(), .Err(e) => return .Err(e) }
+    if h.ftp() { return .Ok(move h) }
+    if !f.val(LINES).is_empty() {
+        let n = (try std.num.parse_u64(f.val(LINES))).ok() ?? 0
+        if n < KEEP_MIN || n > KEEP_MAX { return .Err(BAD_LINES) }
+        h.lines = n
+    }
+    h.log_on = f.log_on
+    h.log_raw = f.log_raw
+    h.log_line = if !f.stamp { "" } else if f.log_line.is_empty() { LINE_STAMP } else { f.log_line.clone() }
+    h.log_daily = f.log_daily
+    h.log_name = f.val(LOG_NAME)
+    let bad = h.problem()
+    if bad.is_empty() { .Ok(move h) } else { .Err(bad) }
+}
+
+/// La hora que pone el formulario.
+pub const LINE_STAMP: str = "[%Y-%M-%D %h:%m:%s]"
+pub const BAD_LINES: str = "The lines go from 100 to 200000"
+
+/// Adónde conecta. En el campo del equipo vale `usuario@equipo:puerto`.
+priv fn HostForm.read_place(f: HostForm) -> Result<Host, str> {
+    if f.kind == "serial" {
+        let s = Host { id: f.id, name: f.val(0), folder: f.val(1), host: f.val(DEVICE), kind: "serial", frame: f.val(11).upper(), flow: f.flow.clone() }
+        if !f.val(10).is_empty() {
+            let .Some(n) = (try std.num.parse_u64(f.val(10))).ok() else { return .Err("The speed goes from 50 to 4000000") }
+            if n == 0 { return .Err("The speed goes from 50 to 4000000") }
+            s.speed = n
+        }
+        let bad = s.problem()
+        return if bad.is_empty() { .Ok(move s) } else { .Err(bad) }
+    }
+    let h = Host { id: f.id, name: f.val(0), folder: f.val(1), host: f.val(2), user: f.val(3), key: f.val(5), jump: f.val(6), tunnels: f.val(7), secret: f.kept || !f.vals[PASSWORD].is_empty() }
+    if !f.val(4).is_empty() {
+        let .Some(n) = (try std.num.parse_u64(f.val(4))).ok() else { return .Err("The port goes from 1 to 65535") }
+        if n == 0 { return .Err("The port goes from 1 to 65535") }
+        h.port = n
+    }
+    if parse_address(h.host) is .Some(p) {
+        h.host = p.host.clone()
+        if h.user.is_empty() { h.user = p.user.clone() }
+        if h.port == 0 { h.port = p.port }
+    }
+    if f.kind == "telnet" { h = Host { id: h.id, name: h.name.clone(), folder: h.folder.clone(), host: h.host.clone(), port: h.port, kind: "telnet" } }
+    if f.kind == "ftp" {
+        h = Host { id: h.id, name: h.name.clone(), folder: h.folder.clone(), host: h.host.clone(), user: h.user.clone(), port: h.port, secret: h.secret, kind: "ftp", tls: f.tls.clone() }
+        if h.user.is_empty() {
+            if !f.vals[PASSWORD].is_empty() { return .Err("A password needs a user") }
+            h.secret = false
+        }
+        if h.tls != "none" && f.cert_at == "${h.host}:${h.ftp_port()}" { h.cert = f.cert.clone() }
+    }
+    let bad = h.problem()
+    if bad.is_empty() { .Ok(move h) } else { .Err(bad) }
+}
+
+pub fn App.host_ix(a: App, id: u64) -> Option<u64> {
+    for i in 0..a.hosts.len() { if a.hosts[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Sesiones por carpeta, en el orden en que aparecen; las sueltas van primero.
+pub fn App.host_groups(a: App) -> Vec<(str, Vec<u64>)> {
+    let out: Vec<(str, Vec<u64>)> = [("", [])]
+    for i in 0..a.hosts.len() {
+        let hit = false
+        for g in 0..out.len() { if out[g].0 == a.hosts[i].folder { out[g].1.push(i); hit = true; break } }
+        if !hit { out.push((a.hosts[i].folder.clone(), [i])) }
+    }
+    out
+}
+
+pub fn draw_hosts(a: App, mut v: ui.View<Msg>) {
+    v.row("hh", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets { left: 9.0, top: 6.0, right: 2.0, bottom: 0.0 } }) { mut v =>
+        let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+        v.text("t", a.t("Sessions"), t)
+        v.space()
+        icon_button(a, mut v, "add", "plus", a.t("New session"), .Do(.NewHost))
+    }
+    if a.hosts.is_empty() {
+        let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+        v.row("hn", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => v.text("t", a.t("Save a session to see it here"), t) }
+        v.row("hi", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => chip(a, mut v, "crt", a.t("Import from SecureCRT"), .Do(.Import)) }
+    }
+    for (folder, list) in a.host_groups() {
+        if !folder.is_empty() {
+            v.row("hf-$folder", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, gap: 6.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                symbol(mut v, "folder", 9.5, a.look.faint)
+                let t = txt(mut v, a.look.muted, FONT_SMALL, UI_MEDIUM)
+                v.text("t", clip(mut v, folder, ui.Font.sized(FONT_SMALL, UI_MEDIUM), a.side_w() - 60.0), t)
+            }
+        }
+        for i in list { draw_host_row(a, mut v, a.hosts[i], if folder.is_empty() { 9.0 } else { 22.0 }) }
+    }
+}
+
+priv fn draw_host_row(a: App, mut v: ui.View<Msg>, h: Host, left: f32) {
+    let hover = v.hover_within(v.id_at("host", h.id))
+    let st = v.style(ui.Style { radius: a.look.r_small, hover_bg: .Some(ink(a.look.control)) })
+    v.row_at("host", h.id, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, gap: 2.0, pad: ui.Insets { left, top: 0.0, right: 4.0, bottom: 0.0 } }) { mut v =>
+        let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
+        v.text("t", clip(mut v, h.title(), ui.Font.sized(FONT_UI, UI_REGULAR), a.side_w() - 30.0 - left - (if hover { 92.0 } else { 0.0 })), t)
+        v.space()
+        if hover {
+            if h.has_files() { icon_button(a, mut v, "files", "folder", a.t("File transfer"), .HostFiles(h.id)) }
+            icon_button(a, mut v, "edit", "square.and.pencil", a.t("Edit session"), .HostEdit(h.id))
+            icon_button(a, mut v, "drop", "xmark", a.t("Delete session"), .HostDrop(h.id))
+        }
+    }
+    v.on_click(.HostOpen(h.id))
+    v.describe(0u8, h.title())
+}
+
+pub const KINDS: [str; 4] = ["ssh", "ftp", "telnet", "serial"]
+pub const TLSES: [str; 3] = ["", "implicit", "none"]
+priv const TLS_NAMES: [str; 3] = ["TLS", "TLS from the start", "None"]
+pub const FLOWS: [str; 3] = ["", "rtscts", "xonxoff"]
+priv const FLOW_NAMES: [str; 3] = ["None", "RTS/CTS", "XON/XOFF"]
+
+/// Una de pocas opciones, todas a la vista.
+pub fn pick_chip(a: App, mut v: ui.View<Msg>, i: u64, label: str, on: bool, msg: Msg) {
+    let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(if on { a.look.picked } else { a.look.control })), hover_bg: .Some(ink(if on { a.look.picked } else { a.look.selected })) })
+    v.row_at("pick", i, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let t = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_UI, UI_REGULAR)
+        v.text("t", label, t)
+    }
+    v.on_click(msg)
+    v.describe(0u8, label)
+}
+
+/// La contraseña nunca se muestra, ni cuánto mide en letras de varios bytes.
+pub fn dots(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() { if s.is_char_boundary(i) { out.push("•") } }
+    out
+}
+
+priv fn draw_form_field(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
+    let general: str = "${a.prefs.scrollback}"
+    let shown: str = if i == PASSWORD { dots(a.form.vals[i]) } else { a.form.vals[i].clone() }
+    let hint = a.t(if i == PASSWORD && a.form.kept { "Saved. Type to change it" } else if i == 4 && a.form.kind == "telnet" { "23" } else if i == 4 && a.form.kind == "ftp" { if a.form.tls == "implicit" { "990" } else { "21" } } else if i == 3 && a.form.kind == "ftp" { "Empty is anonymous" } else if i == LINES { general } else { FIELDS[i].1 })
+    let on = a.form.at == i
+    v.row_at("ff", i, ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
+        let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+        v.row("l", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug }) { mut v => v.text("t", a.t(FIELDS[i].0), t) }
+        let st = v.style(ui.Style { bg: .Some(ink(if on { a.look.bg } else { a.look.control })), radius: a.look.r_small, clip_children: true })
+        v.row("f", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            let room = w - 190.0
+            if on { draw_input(a, mut v, shown, hint, 13.0, room) } else {
+                let empty = a.form.vals[i].is_empty()
+                let x = txt(mut v, if empty { a.look.faint } else { a.look.text }, 13.0, UI_REGULAR)
+                v.text("x", clip(mut v, if empty { hint } else { shown }, ui.Font.sized(13.0, UI_REGULAR), room), x)
+            }
+        }
+        v.on_click(.FormAt(i))
+        v.describe(0u8, a.t(FIELDS[i].0))
+    }
+}
+
+pub fn draw_host_form(a: App, mut v: ui.View<Msg>, seen: f32) {
+    let w = std.f32.min(520.0, a.win_w - 32.0)
+    panel(a, mut v, seen, w, std.f32.min(70.0, a.win_h * 0.08)) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            v.text("h", a.t(if a.form.id == 0 { "New session" } else { "Edit session" }), h)
+            if a.form.kind != "ftp" {
+                v.row("page", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    pick_chip(a, mut v, 0, a.t("Connection"), !a.form.more, .FormPage(false))
+                    pick_chip(a, mut v, 1, a.t("Terminal"), a.form.more, .FormPage(true))
+                }
+            }
+            if has_lines() && !a.form.more {
+                v.row("kind", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    for k in 0u64..4u64 { pick_chip(a, mut v, k, a.t(kind_label(KINDS[k])), a.form.kind == KINDS[k], .FormKind(k)) }
+                }
+            }
+            for i in a.form.fields() {
+                if i == LOG_NAME { continue }
+                draw_form_field(a, mut v, i, w)
+                if i == ON_CONNECT && a.form.at == i { draw_script_picks(a, mut v, a.form.vals[i], 120.0, w - 190.0, 3, true) }
+            }
+            if a.form.more {
+                draw_switch(a, mut v, "log", a.t("Record when connecting"), a.form.log_on, .FormLog)
+                if a.form.log_on {
+                    draw_form_field(a, mut v, LOG_NAME, w)
+                    draw_switch(a, mut v, "raw", a.t("Keep colors and movements, as they arrive"), a.form.log_raw, .FormRaw)
+                    if !a.form.log_raw { draw_switch(a, mut v, "stamp", a.t("Time on each line"), a.form.stamp, .FormStamp) }
+                    draw_switch(a, mut v, "daily", a.t("New file at midnight"), a.form.log_daily, .FormDaily)
+                }
+            }
+            if a.form.kind == "ftp" {
+                v.row("tls", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+                    v.row("l", ui.Box { w: .Fixed { pt: 114.0 }, h: .Hug }) { mut v => v.text("t", a.t("Encryption"), t) }
+                    for k in 0u64..3u64 { pick_chip(a, mut v, k, a.t(TLS_NAMES[k]), a.form.tls == TLSES[k], .FormTls(k)) }
+                }
+            }
+            if a.form.kind == "serial" && !a.form.more {
+                v.row("flow", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+                    v.row("l", ui.Box { w: .Fixed { pt: 114.0 }, h: .Hug }) { mut v => v.text("t", a.t("Flow control"), t) }
+                    for k in 0u64..3u64 { pick_chip(a, mut v, k, a.t(FLOW_NAMES[k]), a.form.flow == FLOWS[k], .FormFlow(k)) }
+                }
+                for i in 0..std.num.min(a.form.ports.len(), 4) {
+                    v.row_at("port", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 120.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        let name = clip(mut v, a.form.ports[i], ui.Font.sized(FONT_SMALL, UI_REGULAR), w - 190.0)
+                        chip(a, mut v, "use", name, .FormPort(i))
+                    }
+                }
+            }
+            let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            v.row("n", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("t", a.t(if a.form.at == LOG_NAME { "%S session, %H host, %Y-%M-%D date, %h.%m time. Empty is a new file each time." } else if a.form.more && a.form.at != ON_CONNECT { "It applies the next time the session opens." } else if a.form.more { if a.form.kind == "ssh" { "It runs every time the session logs in, also when it reconnects." } else { "It runs when the line opens, before any login." } } else if a.form.kind == "telnet" { "Telnet is not encrypted: anyone on the network can read it." } else if a.form.kind == "ftp" && a.form.tls == "none" { "Without encryption anyone on the network can read the password and the files." } else if a.form.kind == "serial" { "Empty is 9600 and 8N1, the usual for network equipment." } else if !has_vault() { "SSH asks for the password in the terminal." } else if std.os.target() is .MacOs { "The password is kept in the macOS Keychain." } else { "The password is kept in the system keyring." }), n)
+                v.space()
+                if a.form.kept && !a.form.more && (a.form.kind == "ssh" || a.form.kind == "ftp") { chip(a, mut v, "forget", a.t("Forget password"), .FormForget) }
+            }
+            v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                button(a, mut v, "no", a.t("Cancel"), false, .Dismiss)
+                button(a, mut v, "yes", a.t("Save"), true, .Accept)
+            }
+        }
+    }
+}

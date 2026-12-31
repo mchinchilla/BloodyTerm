@@ -1,0 +1,66 @@
+namespace bloodyterm
+
+priv fn moded(name: str, mode: u32, dir: bool = false, link: bool = false) -> Entry { Entry { name: name.clone(), dir, link, mode } }
+
+test "los permisos se leen y se escriben como en ls" {
+    assert mode_text(0x1ED) == "rwxr-xr-x" && mode_text(0x9ED) == "rwsr-xr-x" && mode_text(0x5B4) == "rw-rwSr--" && mode_text(0x3FF) == "rwxrwxrwt" && mode_text(0) == "---------"
+    assert octal_of(0x1A4) == "644" && octal_of(0x5FD) == "2775" && octal_of(0) == "000"
+    // Lo que no se tocó se conserva, incluso los especiales.
+    assert new_mode(0x85FD, 0, 5) == 0x5F8 && new_mode(0x81A4, 0x40, 0) == 0x1E4
+}
+
+test "las casillas con varios archivos distintos" {
+    let m = mode_form([moded("a", 0x81A4), moded("b", 0x8180), moded("c", 0xA1FF, false, true)], [0, 1, 2], false)
+    assert m.n == 2 && m.links == 1 && m.tick(8) is .On && m.tick(6) is .Off && m.tick(5) is .Mixed && m.octal() == "" && !m.ready()
+    m.flip(5)
+    assert m.tick(5) is .On && m.put == 0x20 && m.drop == 0 && m.ready()
+    m.flip(8)
+    assert m.tick(8) is .Off && m.drop == 0x100
+    m.typed("640")
+    assert m.octal() == "640" && m.put == 0x1A0 && m.drop == 0x5F
+    m.typed("64")
+    assert m.put == 0 && m.drop == 0 && !m.ready()
+}
+
+test "los enlaces no van en lo que se cambia" {
+    let f = Files { ready: true }
+    f.far.fill("/srv", [moded("a", 0x81A4), moded("l", 0xA1FF, false, true)], 0)
+    f.far.picked = [0, 1]
+    assert f.mode_paths(.Remote) == ["/srv/a"]
+}
+
+test "sin saber los permisos hay que elegirlos todos" {
+    let m = mode_form([moded("a", 0x8000)], [0], true)
+    assert m.blank == 1 && m.tick(0) is .Mixed
+    m.flip(8)
+    assert !m.ready()
+    m.typed("600")
+    assert m.ready()
+    // Por SFTP los ceros sí son permisos.
+    assert mode_form([moded("a", 0x8000)], [0], false).octal() == "000"
+    assert !mode_form([moded("l", 0xA1FF, false, true)], [0], false).ready()
+}
+
+test "un listado de FTP trae también los permisos especiales" {
+    assert parse_list("drwxrwsr-t 2 ana web 40 Mar 1 10:00 d") is .Some(a) && a.mode == 0x4000 | 0x7FD
+    assert parse_list("-rwSr--r-T 1 ana web 40 Mar 1 10:00 f") is .Some(b) && b.mode == 0x8000 | 0xBA4
+    assert parse_facts("type=dir;UNIX.mode=02775; d") is .Some(c) && c.mode == 0x4000 | 0x5FD
+}
+
+@target(os: "macos")
+test "cambiar permisos en el servidor no sigue enlaces y avisa lo que no pudo" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("cd '$d' && mkdir c && echo 1 > a && echo 2 > 'b c' && echo 3 > blanco && ln -s blanco enlace && chmod 644 a && chmod 600 'b c' blanco && chmod 1755 c")?
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let s = dial()?
+        defer Sftp.abort(move s)
+        s.change_modes(["$d/a", "$d/b c", "$d/c", "$d/enlace", "$d/no-esta"], 0x10, 4, { move n => let _ = news.send(move n) }, { => true })?
+        let (_, skipped) = told(news)
+        assert skipped.len() == 2
+        shell("cd '$d' && [ $$(stat -f %Mp%Lp a) = 0660 ] && [ $$(stat -f %Mp%Lp 'b c') = 0620 ] && [ $$(stat -f %Mp%Lp c) = 1771 ] && [ $$(stat -f %Lp blanco) = 600 ]")?
+    }
+}

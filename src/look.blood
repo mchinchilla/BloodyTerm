@@ -1,0 +1,126 @@
+/// Mirar carpetas del servidor mientras se copia. Va por una segunda conexión con su propio hilo, que se abre
+/// solo si hace falta y se cierra al terminar las copias. Si el servidor no la acepta, se mira entre copia y copia.
+namespace bloodyterm
+
+@derive(std.Default)
+pub struct Peek {
+    /// Carpeta que hay que mostrar; solo vale la última pedida.
+    pub wish: Option<str> = .None,
+    /// La que se está pidiendo por la segunda conexión.
+    pub now: Option<str> = .None,
+    /// La segunda conexión está abierta.
+    pub up: bool = false,
+    /// No la aceptó. No se insiste hasta volver a conectar: muchos intentos pueden terminar en un bloqueo.
+    pub refused: bool = false,
+    /// Se cortó y ya se volvió a probar una vez.
+    pub retried: bool = false,
+    /// Pedidos mandados y contestados. Cada uno tiene una sola respuesta, y solo importa la del último.
+    pub sent: u64 = 0,
+    pub got: u64 = 0,
+}
+
+/// Qué hacer con lo que se quiere mirar.
+@derive(Eq, Show)
+pub enum Next { Wait, Main(str), Open(str), List(str), Hang }
+
+/// Hay copias u otros trabajos largos andando o por empezar.
+pub fn Files.busy(f: Files) -> bool {
+    if f.now is .Some(j) && j.is_work() { return true }
+    f.waiting() > 0
+}
+
+/// Carpeta del servidor que se ve, o a la que se está yendo.
+pub fn Files.heading(f: Files) -> str {
+    if f.look.wish is .Some(d) { d.clone() } else if f.look.now is .Some(d) { d.clone() } else { f.far.dir.clone() }
+}
+
+pub fn Files.browse(mut f: Files, dir: str) { f.look.wish = .Some(dir.clone()) }
+
+/// Decide el próximo paso y lo anota. Quien llama lo cumple.
+pub fn Files.next_look(mut f: Files) -> Next {
+    if !f.busy() || !f.ready {
+        // Sin copias alcanza con la conexión de siempre.
+        if f.look.now is .Some(d) { if f.look.wish is .None && f.ready { f.look.wish = .Some(d.clone()) } }
+        if !f.ready { f.look.wish = .None }
+        if f.look.up || f.look.now is .Some(_) { f.look.up = false; f.look.now = .None; f.look.retried = false; return .Hang }
+        if !f.ready || f.now is .Some(_) { return .Wait }
+        let .Some(d) = std.mem.take(mut f.look.wish) else { return .Wait }
+        return .Main(d)
+    }
+    if f.look.wish is .None || f.look.now is .Some(_) { return .Wait }
+    // Entonces va por la conexión de siempre, cuando le toque: ver `take_job`.
+    if f.look.refused { return .Wait }
+    // Lo que la conexión de siempre esté por mostrar llegaría después y taparía lo nuevo.
+    if f.now is .Some(.List(_)) | .Some(.Open { .. }) { return .Wait }
+    let .Some(d) = std.mem.take(mut f.look.wish) else { return .Wait }
+    f.look.now = .Some(d.clone())
+    f.look.sent += 1
+    if f.look.up { .List(d) } else { .Open(d) }
+}
+
+/// El próximo pedido de la conexión de siempre. Si no hay otra, mirar una carpeta va antes que la copia siguiente.
+pub fn Files.take_job(mut f: Files) -> Option<Job> {
+    if f.now is .Some(_) { return .None }
+    if f.ready && f.look.refused && std.mem.take(mut f.look.wish) is .Some(d) { return .Some(.List(d)) }
+    if f.queue.is_empty() { return .None }
+    (try f.queue.remove(0)).ok()
+}
+
+/// Aplica lo que contó la segunda conexión. No toca nada de las copias. Devuelve un aviso, o vacío.
+pub fn Files.on_look(mut f: Files, move n: News) -> str {
+    match move n {
+        .Listed { dir, list, hidden } => {
+            f.look.got += 1
+            if f.look.got != f.look.sent || f.look.now is .None { return "" }
+            f.look.now = .None
+            f.look.up = true
+            f.look.retried = false
+            // Lo que se está copiando todavía tiene su nombre provisorio.
+            let keep: Vec<Entry> = []
+            for e in list { if !is_part(e.name) { keep.push(e.clone()) } }
+            f.far.fill(dir, move keep, hidden)
+            ""
+        }
+        .Failed(why) => {
+            f.look.got += 1
+            if f.look.got != f.look.sent { return "" }
+            let .Some(d) = std.mem.take(mut f.look.now) else { return "" }
+            if !(why is .Lost(_)) { f.look.up = true; return why.text() }
+            // Pudo cortarse por estar quieta: se prueba una vez más. Si nunca abrió, no.
+            let again = f.look.up && !f.look.retried
+            f.look.up = false
+            if f.look.wish is .None { f.look.wish = .Some(d) }
+            if again { f.look.retried = true; return "" }
+            f.look.refused = true
+            "The server does not allow looking while it copies. The folder opens when this copy ends"
+        }
+        _ => "",
+    }
+}
+
+/// Al cambiar de equipo: lo que esté por llegar es del anterior.
+pub fn Peek.left(l: Peek) -> Peek { Peek { up: l.up || l.now is .Some(_), sent: l.sent, got: l.got } }
+
+/// Lee lo que contó la segunda conexión y le da el próximo pedido. Nunca espera.
+pub fn pump_look(mut a: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, pid: std.sync.Atomic<u64>) needs { Sys } {
+    while news.try_recv() is .Ok(n) {
+        a.dirty = true
+        let said = a.files.on_look(move n)
+        if !said.is_empty() { toast(mut a, a.t(said)) }
+    }
+    match a.files.next_look() {
+        .Wait => {}
+        .Main(d) => { let _ = try a.files.queue.insert(0, .List(d)); a.dirty = true }
+        .List(d) => { let _ = jobs.send(.List(d)); a.dirty = true }
+        .Open(d) => if a.files.host is .Some(h) {
+            let _ = jobs.send(.Open { host: h.clone(), home: a.home.clone(), dir: d, env: files_env(h, a.data), only: true })
+            a.dirty = true
+        },
+        .Hang => {
+            // Si está esperando a la red, cortar su proceso la despierta.
+            let p = pid.load(.SeqCst)
+            if p != 0 && a.files.look.got != a.files.look.sent { let _ = try std.sys.Process.kill(p, 15) }
+            let _ = jobs.send(.Hang)
+        }
+    }
+}

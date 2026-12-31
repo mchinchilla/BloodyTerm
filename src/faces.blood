@@ -1,0 +1,62 @@
+/// Letras: Vein Sans en la interfaz y Maple Mono, con ligaduras, en la terminal.
+namespace bloodyterm
+
+pub const UI_REGULAR: u8 = ui.FACE_USER
+pub const UI_MEDIUM: u8 = ui.FACE_USER + 1
+pub const MONO: u8 = ui.FACE_USER + 2
+priv const MONO_BOLD: u8 = ui.FACE_USER + 3
+priv const MONO_ITALIC: u8 = ui.FACE_USER + 4
+priv const MONO_BOLD_ITALIC: u8 = ui.FACE_USER + 5
+/// Lugar para probar si una letra existe.
+pub const PROBE: u8 = ui.FACE_USER + 6
+
+@derive(Copy)
+pub struct Faces {
+    pub mono: u8 = MONO,
+    pub bold: u8 = MONO,
+    pub italic: u8 = MONO,
+    pub bold_italic: u8 = MONO,
+}
+
+/// Carpeta con los archivos de letra: la que viene con el programa, la que deja el instalador o la del repositorio.
+pub fn font_dir(data: str) -> str needs { std.sys.Fs, std.sys.FsSys, std.sys.Process } {
+    let flavor = std.path.host_flavor()
+    let here = (try std.sys.cwd()).ok() ?? "."
+    let exe = (try std.sys.Process.self_path()).ok() ?? ""
+    let own = (try std.path.parent_in(flavor, exe)).ok() ?? here
+    // En orden: el zip de Windows, la app de macOS, el paquete de Linux, el instalador y el repositorio.
+    for (base, rest) in [(own.clone(), "assets/fonts"), (own.clone(), "../Resources/fonts"), (own, "../share/bloodyterm/fonts"), (data.clone(), "fonts"), (here, "assets/fonts")] {
+        let dir = full_path(flavor, base, rest)
+        if (try std.sys.Fs.exists(std.path.join_in(flavor, dir, "MapleMono-Medium.ttf"))).ok() ?? false { return dir.clone() }
+    }
+    ""
+}
+
+/// Carga `file`; si no está, la primera familia del sistema que exista.
+priv fn load_face(mut sh: ui.Window, face: u8, dir: str, file: str, families: [str], weight: u8) -> bool needs { ui.WindowHost } {
+    if !dir.is_empty() && sh.font(face, std.path.join_in(std.path.host_flavor(), dir, file), weight) { return true }
+    for name in families { if sh.font(face, name, weight) { return true } }
+    false
+}
+
+/// Carga las letras elegidas. Con una letra del sistema la negrita sale de la familia y no hay cursiva: devolvería la redonda.
+pub fn bind_faces(mut sh: ui.Window, dir: str, p: Prefs) -> Faces needs { ui.WindowHost } {
+    let sans: [str; 5] = ["Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "DejaVu Sans"]
+    let mono: [str; 6] = ["Cascadia Code", "Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono"]
+    if p.ui_font == UI_BUNDLED || !sh.font(UI_REGULAR, p.ui_font, 0) || !sh.font(UI_MEDIUM, p.ui_font, 2) {
+        let _ = load_face(mut sh, UI_REGULAR, dir, "VeinSans-Regular.ttf", sans[0..5], 0)
+        let _ = load_face(mut sh, UI_MEDIUM, dir, "VeinSans-Medium.ttf", sans[0..5], 1)
+    }
+    if p.font != FONT_BUNDLED && sh.font(MONO, p.font, 0) {
+        let bold = if sh.font(MONO_BOLD, p.font, 3) { MONO_BOLD } else { MONO }
+        return Faces { bold, bold_italic: bold }
+    }
+    // Las ligaduras no se pueden apagar en Windows ni en Linux, así que van en otro archivo.
+    let set: str = if p.ligatures { "MapleMono" } else { "MapleMonoNL" }
+    let f = Faces {}
+    if !load_face(mut sh, MONO, dir, "$set-Medium.ttf", mono[0..6], 0) { f.mono = ui.FACE_MONO }
+    f.bold = if load_face(mut sh, MONO_BOLD, dir, "$set-Bold.ttf", mono[0..6], 3) { MONO_BOLD } else { f.mono }
+    f.italic = if load_face(mut sh, MONO_ITALIC, dir, "$set-MediumItalic.ttf", mono[0..0], 0) { MONO_ITALIC } else { f.mono }
+    f.bold_italic = if load_face(mut sh, MONO_BOLD_ITALIC, dir, "$set-BoldItalic.ttf", mono[0..0], 3) { MONO_BOLD_ITALIC } else { f.bold }
+    f
+}

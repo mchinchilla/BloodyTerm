@@ -1,0 +1,26 @@
+namespace bloodyterm
+
+priv const INI: str = "\u{feff}D:\"Is Session\"=00000001\nS:\"Protocol Name\"=SSH2\nS:\"Hostname\"=web.example\nS:\"Username\"=ana\nS:\"Password V2\"=03:abcd\nD:\"[SSH2] Port\"=00000A2F\nZ:\"Description\"=00000000\n"
+
+test "una sesión de SecureCRT se lee con el puerto en hexadecimal y sin contraseña" {
+    let .Ok(.Some(h)) = crt_host(INI, "Web", "Clientes/Uno") else { assert false; return }
+    assert h.name == "Web" && h.folder == "Clientes/Uno" && h.host == "web.example" && h.user == "ana" && h.port == 2607 && !h.secret
+}
+
+test "lo que no es SSH o viene roto no entra" {
+    assert crt_host("S:\"Protocol Name\"=Serial\n", "s", "") is .Ok(.None)
+    assert crt_host("S:\"Protocol Name\"=SSH2\nS:\"Hostname\"=\n", "s", "") is .Err(_)
+    assert crt_host("S:\"Protocol Name\"=SSH2\nS:\"Hostname\"=-oProxyCommand=x\n", "s", "") is .Err(_)
+    assert crt_host("S:\"Protocol Name\"=SSH2\nS:\"Hostname\"=a\nD:\"[SSH2] Port\"=zz\n", "s", "") is .Err(_)
+    assert crt_host("\u{feff}S:\"Protocol Name\"=Local Shell\n", "s", "") is .Ok(.None)
+    assert crt_host("", "s", "") is .Err(_)
+}
+
+test "importar otra vez no repite" {
+    let a = Host { id: 0, name: "A", host: "Web", user: "ana", port: 22 }
+    let b = Host { id: 0, name: "B", host: "db", user: "ana", port: 22 }
+    let mine: Vec<Host> = [Host { id: 4, name: "otra", host: "web", user: "ana" }]
+    let found: Vec<Host> = [a, b]
+    let new = only_new(found.view_of(), mine.view_of())
+    assert new.len() == 1 && new[0].name == "B"
+}

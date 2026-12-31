@@ -1,0 +1,97 @@
+namespace bloodyterm
+
+priv fn bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() { out.push(s.byte(i)) }
+    out
+}
+
+priv const HELLO: [u8; 40] = [
+    255, 251, 1, 255, 251, 3, 255, 253, 24, 255, 253, 31, 255, 250, 24, 1, 255, 240, 255, 253, 39, 255, 251, 5,
+    'a', 255, 255, 13, 0, 13, 10, 0xC3, 0xB1, 255, 241, 'z', 255, 252, 1, 'q',
+]
+
+test "da igual cómo venga cortado lo que manda el servidor" {
+    let (all, back): (Vec<u8>, Vec<u8>) = ([], [])
+    let whole = Telnet {}
+    whole.receive(HELLO[0..40], mut all, mut back)
+    assert all == ['a', 255, 13, 13, 10, 0xC3, 0xB1, 'z', 'q']
+    for cut in 0u64..41u64 {
+        let (show, send): (Vec<u8>, Vec<u8>) = ([], [])
+        let t = Telnet {}
+        t.receive(HELLO[0..cut], mut show, mut send)
+        t.receive(HELLO[cut..40], mut show, mut send)
+        assert show == all && send == back
+    }
+}
+
+test "contesta lo que sabe hacer, rechaza el resto y no se repite" {
+    let (show, send): (Vec<u8>, Vec<u8>) = ([], [])
+    let t = Telnet { rows: 40, cols: 255 }
+    t.receive([255, 253, 31], mut show, mut send)
+    // Un 255 dentro del tamaño va doble.
+    assert send == [255, 251, 31, 255, 250, 31, 0, 255, 255, 0, 40, 255, 240]
+    send = []
+    t.receive([255, 253, 31, 255, 253, 39, 255, 251, 5, 255, 252, 9, 255, 254, 9], mut show, mut send)
+    assert send == [255, 252, 39, 255, 254, 5]
+    send = []
+    t.receive([255, 253, 24, 255, 250, 24, 1, 255, 240], mut show, mut send)
+    let want: Vec<u8> = [255, 251, 24, 255, 250, 24, 0]
+    for b in bytes("XTERM-256COLOR") { want.push(b) }
+    want.push(255)
+    want.push(240)
+    assert send == want && show.is_empty()
+}
+
+test "lo que se pidió primero no se vuelve a anunciar" {
+    let (show, send): (Vec<u8>, Vec<u8>) = ([], [])
+    let t = Telnet {}
+    t.begin(mut send)
+    send = []
+    t.receive([255, 253, 24, 255, 251, 3, 255, 254, 31], mut show, mut send)
+    assert send.is_empty()
+    t.resize(30, 100, mut send)
+    assert send.is_empty()
+}
+
+test "con el servidor a cargo cada tecla va enseguida" {
+    let (show, send): (Vec<u8>, Vec<u8>) = ([], [])
+    let t = Telnet {}
+    t.receive([255, 251, 1, 255, 251, 3], mut show, mut send)
+    send = []
+    t.typed(['h', 3, 255, 13], mut show, mut send)
+    assert send == ['h', 3, 255, 255, 13, 0] && show.is_empty()
+}
+
+test "sin negociar se corrige el renglón acá y se manda entero" {
+    let (show, send): (Vec<u8>, Vec<u8>) = ([], [])
+    let t = Telnet {}
+    t.typed(bytes("GEñ\x7f\x1b[AT /").view_of(), mut show, mut send)
+    assert send.is_empty() && show == bytes("GEñ\x08 \x08T /")
+    t.typed([13], mut show, mut send)
+    assert send == bytes("GET /\r\n")
+    // Borrar de más no sale del renglón.
+    show = []
+    t.typed([127, 127], mut show, mut send)
+    assert show.is_empty()
+}
+
+test "un renglón a medias no se pierde cuando el servidor toma las teclas" {
+    let (show, send): (Vec<u8>, Vec<u8>) = ([], [])
+    let t = Telnet {}
+    t.typed(bytes("an").view_of(), mut show, mut send)
+    t.receive([255, 251, 1], mut show, mut send)
+    assert send == [255, 253, 1, 'a', 'n']
+}
+
+test "bytes al azar nunca rompen el lector de telnet" {
+    let t = Telnet {}
+    let x: u64 = 7
+    let (show, send): (Vec<u8>, Vec<u8>) = ([], [])
+    for _ in 0..20000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        let b = if x / 65536 % 3 == 0 { 255u8 } else { (x / 65536 % 256).to_u8() }
+        t.receive([b], mut show, mut send)
+    }
+    assert t.sub.len() <= 512 && t.mine.len() <= 4 && t.theirs.len() <= 3
+}

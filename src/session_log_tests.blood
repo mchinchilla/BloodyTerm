@@ -1,0 +1,58 @@
+namespace bloodyterm
+
+/// Lo que queda escrito si llega `parts`, un pedazo por vez.
+priv fn logged(parts: Vec<str>, cols: u64) -> str {
+    let t = LogText {}
+    let out = std.bytes.Bytes.new()
+    for p in parts { t.feed(std.bytes.of_str(p).view_of(), cols, mut out) }
+    t.finish(mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "queda el texto sin colores ni títulos, aunque llegue cortado" {
+    assert logged(["\x1b]0;tit", "ulo\x07\x1b[3", "1mhola\x1b[0m\r\nni\x1b(Bño\r\n"], 80) == "hola\nniño\n"
+    let t = LogText {}
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str("ñ€😀\r\n") { let one: [u8; 1] = [b]; t.feed(one[0..1], 80, mut out) }
+    assert std.text.from_utf8_lossy(out.view_of()) == "ñ€😀\n"
+}
+
+test "corregir una orden deja solo la versión final" {
+    assert logged(["$$ lss\x08\x1b[K -a\r\n"], 80) == "$$ ls -a\n"
+    assert logged(["10%\r50%\r100%\n"], 80) == "100%\n"
+    assert logged(["abcd\x08\x08\x1b[P\r\n"], 80) == "abd\n"
+    assert logged(["ad\x08\x1b[2@bc\r\n"], 80) == "abcd\n"
+}
+
+test "un renglón largo no se corta y volver al principio no pisa lo de antes" {
+    assert logged(["abcdefgh\r\n"], 4) == "abcdefgh\n"
+    // zsh: si faltó el fin de línea, marca con % y rellena hasta el renglón siguiente.
+    assert logged(["foo%       \r \r$$ ls\r\n"], 8) == "foo%    $$ ls\n"
+    assert logged(["abcdef\x1b[A\rX\r\n"], 4) == "Xbcdef\n"
+}
+
+test "de un programa de pantalla completa queda solo el aviso" {
+    assert logged(["antes\r\n\x1b[?1049h\x1b[Hdibujo\r\nmás\x1b[?10", "49ldespués\r\n"], 80) == "antes\n[full screen program]\ndespués\n"
+}
+
+test "empezar a grabar dentro de vim no guarda sus dibujos" {
+    let t = LogText {}
+    let out = std.bytes.Bytes.new()
+    t.inside(mut out)
+    t.feed(std.bytes.of_str("\x1b[5;1H~\r\n~\x1b[?1049l$$ ls\r\n").view_of(), 80, mut out)
+    assert std.text.from_utf8_lossy(out.view_of()) == "[full screen program]\n$$ ls\n"
+}
+
+test "bytes rotos no lo frenan" {
+    let raw: [u8; 6] = [0xC3, 'a', 0xFF, 0x1B, 0x1B, '\n']
+    let t = LogText {}
+    let out = std.bytes.Bytes.new()
+    t.feed(raw[0..6], 80, mut out)
+    t.feed(std.bytes.of_str("ok\n").view_of(), 80, mut out)
+    assert std.text.from_utf8_lossy(out.view_of()).ends_with("ok\n")
+}
+
+test "el nombre del archivo no sale de su carpeta" {
+    assert file_title("../../etc/pa:ss") == "_.._etc_pa_ss"
+    assert file_title("--") == "session" && file_title("web ñ 1") == "web ñ 1"
+}

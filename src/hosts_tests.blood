@@ -1,0 +1,68 @@
+namespace bloodyterm
+
+priv fn sample() -> Host { Host { id: 1, name: "web", host: "web.example.com", user: "ana", port: 2222 } }
+
+test "lee direcciones escritas a mano" {
+    assert parse_address("ana@web.example.com:2222") is .Some(h) && h.user == "ana" && h.host == "web.example.com" && h.port == 2222
+    assert parse_address(" ssh web ") is .Some(h) && h.host == "web" && h.user.is_empty() && h.port == 0
+    assert parse_address("ssh://root@[fe80::1]:22") is .Some(h) && h.host == "fe80::1" && h.port == 22
+    assert parse_address("::1") is .Some(h) && h.host == "::1"
+    for bad in ["", "@web", "web:", "web:0", "web:70000", "web:abc", "a b", "[::1", "[::1]x"] { assert parse_address(bad) is .None }
+}
+
+test "nada escrito puede pasar por una opción de ssh" {
+    for bad in ["-oProxyCommand=touch", "web;id", "web id", "$$(id)", "web\nid"] {
+        assert parse_address(bad) is .None
+        assert !Host { host: bad.clone(), ..sample() }.problem().is_empty()
+        assert !Host { jump: bad.clone(), ..sample() }.problem().is_empty()
+    }
+    assert !Host { user: "-l", ..sample() }.problem().is_empty()
+    assert !Host { jump: "a,-oX", ..sample() }.problem().is_empty()
+    assert !Host { key: "-x", ..sample() }.problem().is_empty()
+}
+
+test "los túneles se validan" {
+    assert tunnel_args("L8080:localhost:80, D1080") == .Some(["-L", "8080:localhost:80", "-D", "1080"])
+    assert tunnel_args("") is .Some(x) && x.is_empty()
+    for bad in ["8080:localhost:80", "L8080", "X1", "D-1", "L1:a b:2"] { assert tunnel_args(bad) is .None }
+}
+
+test "la terminal y los archivos comparten la conexión" {
+    let h = Host { key: "~/.ssh/k", jump: "salto", ..sample() }
+    let a = shell_args(h, "/home/ana")
+    let b = sftp_args(h, "/home/ana")
+    // Todo lo que define el socket es igual en las dos.
+    for i in 0..10 { assert a[i] == b[i] }
+    assert a.contains("/home/ana/.ssh/k") && a.contains("ControlMaster=auto") && !a.contains("BatchMode=yes")
+    assert b.contains("BatchMode=yes") && b[b.len() - 3] == "--" && b[b.len() - 1] == "sftp"
+    assert a[a.len() - 2] == "--" && a[a.len() - 1] == "web.example.com"
+}
+
+test "los alias salen de la configuración de ssh" {
+    assert config_aliases("Host web db\n  HostName 1.2.3.4\nhost *\nHost\t*.corp !x git\nHost web\n") == ["web", "db", "git"]
+}
+
+test "guardar y leer las sesiones" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/hosts.json"
+        let (none, fresh) = load_hosts(path)
+        assert none.is_empty() && fresh
+        let one: Vec<Host> = [sample()]
+        save_hosts(path, one.view_of())?
+        let (back, ok) = load_hosts(path)
+        assert ok && back == one
+        store(path, "{roto")?
+        let (_, broken) = load_hosts(path)
+        assert !broken
+    }
+}
+
+test "la contraseña nunca va en los argumentos y sin ella no se pregunta" {
+    let h = Host { id: 1, name: "", host: "web", user: "ana" }
+    assert sftp_args(h, "/h").contains("BatchMode=yes")
+    h.secret = true
+    assert !sftp_args(h, "/h").contains("BatchMode=yes") && sftp_args(h, "/h").contains("NumberOfPasswordPrompts=1")
+    assert sftp_args(h, "/h", false).contains("ControlPath=none")
+}

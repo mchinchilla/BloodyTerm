@@ -1,0 +1,230 @@
+/// Carpetas enteras: recorrer, copiar y borrar. Primero se mira todo el árbol y después se trabaja sobre
+/// esa foto; así se sabe el total y copiar una carpeta dentro de sí misma no da vueltas sin fin.
+namespace bloodyterm
+
+/// Tope para que un servidor que inventa carpetas no llene la memoria.
+priv const TREE_MAX: u64 = 500_000
+
+/// Algo dentro de una carpeta, con su camino desde ella separado con `/`. Los padres van antes que sus hijos.
+pub struct Found {
+    pub rel: str,
+    pub dir: bool,
+    pub link: bool,
+    pub size: u64,
+    pub mtime: u64 = 0,
+    pub mode: u32 = 0,
+    /// Por qué no se pudo mirar adentro.
+    pub bad: str = "",
+}
+
+priv fn rel_of(base: str, name: str) -> str { if base.is_empty() { name.clone() } else { "$base/$name" } }
+
+pub fn add_found(mut out: Vec<Found>, base: str, list: [Entry]) fails { Fault } {
+    if out.len() + list.len > TREE_MAX { fail Fault.Local("The folder has too many files") }
+    for e in list { out.push(Found { rel: rel_of(base, e.name), dir: e.dir, link: e.link, size: e.size, mtime: e.mtime, mode: e.mode }) }
+}
+
+/// Todo lo que hay en `root` y cuántos nombres se ocultaron. Nunca entra por un enlace: lo comprueba
+/// con `lstat` porque hay servidores que al listar no avisan cuáles son.
+/// Lo de `rules` figura en la lista, pero no se mira adentro. `grant` son permisos que se dan a cada
+/// carpeta antes de entrar, y `whole` los que se le ponen si no se sabe cuáles tiene.
+pub fn Sftp.walk(mut s: Sftp, root: str, go: () -> bool, rules: Vec<SkipRule> = [], grant: u32 = 0, whole: u32 = 0) -> (Vec<Found>, u64) needs { std.sys.Clock } fails { Fault } {
+    let out: Vec<Found> = []
+    let (top, hidden) = s.list(root)?
+    add_found(mut out, "", top.view_of())?
+    let i: u64 = 0
+    while i < out.len() {
+        let at = i
+        i += 1
+        if !out[at].dir || out[at].link || skips(rules, out[at]) { continue }
+        if !go() { fail .Cancelled }
+        let rel: str = out[at].rel.clone()
+        let path = remote_join(root, rel)
+        let real: Result<Option<Attrs>, Fault> = try s.lstat(path)
+        match real {
+            .Err(.Lost(t)) => fail Fault.Lost(t),
+            .Ok(.Some(a)) => {
+                if !a.is_dir() { out[at].link = true; continue }
+                out[at].mode = a.mode
+                if opening_mode(known_mode(a.mode, s.over_ftp()), grant, whole) is .Some(m) {
+                    let given: Result<(), Fault> = try s.set_mode(path, m)
+                    match given { .Ok(_) => { out[at].mode = a.mode & 0xF000 | m }, .Err(.Lost(t)) => fail Fault.Lost(t), .Err(_) => {} }
+                }
+            }
+            // Sin saber qué es no se entra: borrar por dentro de un enlace no tiene vuelta atrás.
+            .Ok(.None) => { out[at].bad = "No such file"; continue }
+            .Err(f) => { out[at].bad = f.text(); continue }
+        }
+        let r: Result<(Vec<Entry>, u64), Fault> = try s.list(path)
+        match move r {
+            .Ok((list, h)) => { hidden += h; add_found(mut out, rel, list.view_of())? }
+            .Err(.Lost(t)) => fail Fault.Lost(t),
+            .Err(f) => { out[at].bad = f.text() }
+        }
+    }
+    (move out, hidden)
+}
+
+/// Qué permisos ponerle a una carpeta para poder entrar, si hace falta.
+pub fn opening_mode(known: Option<u32>, grant: u32, whole: u32) -> Option<u32> {
+    match known { .Some(m) => if m & grant != grant { .Some(m | grant) } else { .None }, .None => if whole != 0 { .Some(whole) } else { .None } }
+}
+
+/// Lo mismo para una carpeta de este equipo.
+pub fn walk_local(root: str, go: () -> bool, rules: Vec<SkipRule> = []) -> Vec<Found> needs { std.sys.Fs } fails { Fault } {
+    let out: Vec<Found> = []
+    let top = list_local(root) catch { e => fail Fault.Local("${e.path}: ${e.kind.message()}") }
+    add_found(mut out, "", top.view_of())?
+    let i: u64 = 0
+    while i < out.len() {
+        let at = i
+        i += 1
+        if !out[at].dir || out[at].link || skips(rules, out[at]) { continue }
+        if !go() { fail .Cancelled }
+        let rel: str = out[at].rel.clone()
+        let r: Result<Vec<Entry>, std.sys.IoError> = try list_local(std.path.join(root, rel))
+        match move r {
+            .Ok(list) => add_found(mut out, rel, list.view_of())?,
+            .Err(e) => { out[at].bad = e.kind.message() }
+        }
+    }
+    out
+}
+
+/// Verdadero si `rel` está dentro de alguna de `dirs`.
+pub fn under_any(rel: str, dirs: [str]) -> bool {
+    for d in dirs { if rel.starts_with("$d/") { return true } }
+    false
+}
+
+/// Deja lista la carpeta de destino: la usa si ya está y la crea si falta.
+pub fn Sftp.make_place(mut s: Sftp, path: str, up: bool) needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    if up {
+        match s.stat(path)? {
+            .Some(a) => { if !a.is_dir() { fail Fault.Remote { code: 4, text: "There is a file with that name" } } }
+            .None => s.make_dir(path)?,
+        }
+        return
+    }
+    match (try stat_real(path)).ok() {
+        .Some(st) => { if !(st.kind is .Dir) { fail Fault.Local("There is a file with that name") } }
+        .None => std.sys.Fs.create_dir(path) catch { e => fail Fault.Local(e.kind.message()) },
+    }
+}
+
+/// Un archivo de la carpeta, con el progreso contado desde `base`.
+pub fn Sftp.copy_one(mut s: Sftp, src: str, dst: str, up: bool, replace: bool, base: u64, total: u64, left: u64, say: (move News) -> (), go: () -> bool) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    let name = base_name(src)
+    if up {
+        s.put(src, dst, replace) { at, _ => say(.Moving { done: base + at, total, left, name: name.clone() }); go() }?
+    } else {
+        s.get(src, dst, replace) { at, _ => say(.Moving { done: base + at, total, left, name: name.clone() }); go() }?
+    }
+}
+
+/// Si en `path` ya hay un archivo con ese tamaño y esa fecha.
+pub fn Sftp.same_there(mut s: Sftp, path: str, up: bool, size: u64, mtime: u64) -> bool needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    if up {
+        let r: Result<Option<Attrs>, Fault> = try s.stat(path)
+        return match r { .Ok(.Some(a)) => !a.is_dir() && same_file(size, mtime, a.size, a.mtime), .Err(.Lost(t)) => fail Fault.Lost(t), _ => false }
+    }
+    match (try stat_real(path)).ok() { .Some(st) => st.kind is .File && same_file(size, mtime, st.len, secs_of(st.modified)), .None => false }
+}
+
+/// Copia una carpeta con todo lo que tiene. Lo que falla o ya existe se avisa por `say` y el resto sigue.
+/// Con `up` va de este equipo al servidor.
+pub fn Sftp.copy_tree(mut s: Sftp, from: str, to: str, up: bool, say: (move News) -> (), go: () -> bool) needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    say(.Moving { done: 0, total: 0, left: 0, name: base_name(from) })
+    let hidden: u64 = 0
+    let list: Vec<Found> = []
+    if up { list = walk_local(from, go)? } else {
+        let (l, h) = s.walk(from, go)?
+        list = move l
+        hidden = h
+    }
+    if hidden > 0 { say(.Skipped { what: base_name(from), why: "It has names that are not safe to copy", n: hidden }) }
+    let (total, left): (u64, u64) = (0, 0)
+    for f in list { if !f.dir && !is_part(f.rel) { total += f.size; left += 1 } }
+    s.make_place(to, up)?
+    let dead: Vec<str> = []
+    let base: u64 = 0
+    for f in list {
+        if !go() { fail .Cancelled }
+        if is_part(f.rel) { continue }
+        let lost = under_any(f.rel, dead.view_of())
+        if f.dir {
+            if lost { continue }
+            if f.link { say(.Skipped { what: f.rel.clone(), why: "Links to folders are not followed", n: 1 }); continue }
+            let made: Result<(), Fault> = try s.make_place(if up { remote_join(to, f.rel) } else { std.path.join(to, f.rel) }, up)
+            match made {
+                .Ok(_) => { if !f.bad.is_empty() { say(.Skipped { what: f.rel.clone(), why: f.bad.clone(), n: 1 }) } }
+                .Err(.Lost(t)) => fail Fault.Lost(t),
+                .Err(x) => { say(.Skipped { what: f.rel.clone(), why: x.text(), n: 1 }); dead.push(f.rel.clone()) }
+            }
+            continue
+        }
+        if !lost {
+            let (src, dst): (str, str) = if up { (std.path.join(from, f.rel), remote_join(to, f.rel)) } else { (remote_join(from, f.rel), std.path.join(to, f.rel)) }
+            let r: Result<u64, Fault> = try s.copy_one(src, dst, up, false, base, total, left, say, go)
+            match r {
+                .Ok(_) => {}
+                .Err(.Exists) => {
+                    // Al seguir una carpeta que se cortó, lo que ya llegó no es un repetido.
+                    let when = f.mtime
+                    // Hay servidores FTP que no dicen la fecha al listar, pero sí archivo por archivo.
+                    if !up && when == 0 && s.stat(src)? is .Some(a) { when = a.mtime }
+                    if !s.same_there(dst, up, f.size, when)? { say(.Clash(if up { Job.Put { from: src, to: dst, replace: false } } else { Job.Get { from: src, to: dst, replace: false } })) }
+                }
+                .Err(.Lost(t)) => fail Fault.Lost(t),
+                .Err(.Cancelled) => fail .Cancelled,
+                .Err(x) => say(.Skipped { what: f.rel.clone(), why: x.text(), n: 1 }),
+            }
+        }
+        base += f.size
+        left -= 1
+    }
+}
+
+/// Borra del servidor lo que hay en `paths`, con todo su contenido. De un enlace borra el enlace, no lo que apunta.
+pub fn Sftp.erase(mut s: Sftp, paths: [str], say: (move News) -> (), go: () -> bool) needs { std.sys.Clock } fails { Fault } {
+    for root in paths {
+        let name = base_name(root)
+        say(.Moving { done: 0, total: 0, left: 0, name: name.clone() })
+        let .Some(a) = s.lstat(root)? else { continue }
+        if !a.is_dir() {
+            if s.drop_one(root, false)? is .Some(why) { say(.Skipped { what: name.clone(), why, n: 1 }) }
+            continue
+        }
+        let (list, _) = s.walk(root, go)?
+        // Lo que no se pudo borrar: sus carpetas tampoco van a poder, y avisar una vez alcanza.
+        let stuck: Vec<str> = []
+        let n = list.len()
+        for k in 0..n {
+            if !go() { fail .Cancelled }
+            // De atrás para adelante los hijos van antes que sus padres.
+            let f = list[n - 1 - k]
+            let folder = f.dir && !f.link
+            if folder && inside_any(stuck.view_of(), f.rel) { continue }
+            say(.Moving { done: k, total: n + 1, left: n + 1 - k, name: base_name(f.rel) })
+            if s.drop_one(remote_join(root, f.rel), folder)? is .Some(why) {
+                say(.Skipped { what: f.rel.clone(), why, n: 1 })
+                stuck.push(f.rel.clone())
+            }
+        }
+        if stuck.is_empty() && s.drop_one(root, true)? is .Some(why) { say(.Skipped { what: name.clone(), why, n: 1 }) }
+    }
+}
+
+/// Verdadero si alguno de `rels` está dentro de `dir`.
+priv fn inside_any(rels: [str], dir: str) -> bool {
+    for r in rels { if r.starts_with("$dir/") { return true } }
+    false
+}
+
+/// Borra una sola cosa. Devuelve por qué no se pudo; que ya no exista no es un problema.
+priv fn Sftp.drop_one(mut s: Sftp, path: str, folder: bool) -> Option<str> needs { std.sys.Clock } fails { Fault } {
+    let r: Result<(), Fault> = if folder { try s.remove_dir(path) } else { try s.remove(path) }
+    let .Some(f) = r.err() else { return .None }
+    if f is .Lost(_) { fail f }
+    if f is .Remote { code: 2, .. } { .None } else { .Some(f.text()) }
+}

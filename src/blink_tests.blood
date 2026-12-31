@@ -1,0 +1,40 @@
+namespace bloodyterm
+
+priv const TICK: u64 = 1_000_000
+
+priv fn step_at(ms: u64) -> u64 { blink_step((1000 + ms) * TICK, 1000 * TICK, 1000 * TICK) }
+
+test "el cursor se apaga y vuelve de a poco" {
+    assert step_at(0) == BLINK_STEPS && step_at(300) == BLINK_STEPS
+    assert step_at(455) > 0 && step_at(455) < BLINK_STEPS
+    assert step_at(700) == 0
+    assert step_at(945) > 0 && step_at(945) < BLINK_STEPS
+    assert step_at(1060) == BLINK_STEPS
+    let last = BLINK_STEPS
+    for ms in 340..571 { let now = step_at(ms); assert now <= last && last - now <= 1; last = now }
+}
+
+test "sin actividad queda encendido y no salta al detenerse" {
+    let last = BLINK_STEPS
+    for i in 0..13000 {
+        let now = blink_step(i * 5 * TICK, 0, 7300 * TICK)
+        let gap = if now > last { now - last } else { last - now }
+        assert gap <= 1
+        last = now
+    }
+    for i in 0..200 { assert blink_step((69_000 + i * 7) * TICK, 0, 7300 * TICK) == BLINK_STEPS }
+}
+
+test "mezclar el cursor no deja rastros en el panel" {
+    let s = ui.terminal.PaneState.new(4, 20, .Dark)
+    let (own, text) = (s.snap_palette.get(.Cursor), s.snap_theme.cursor_text)
+    let bg = s.snap_palette.get(.Background)
+    let was = dim(mut s, 0)
+    assert !s.cursor_blink_on && s.snap_palette.get(.Cursor) == bg
+    undim(mut s, was)
+    assert s.cursor_blink_on && s.snap_palette.get(.Cursor) == own && s.snap_theme.cursor_text == text
+    let full = dim(mut s, BLINK_STEPS)
+    assert s.snap_palette.get(.Cursor) == own && s.snap_theme.cursor_text == text
+    undim(mut s, full)
+    assert s.snap_palette.cursor_override is .None
+}

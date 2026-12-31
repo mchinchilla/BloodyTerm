@@ -1,0 +1,111 @@
+namespace bloodyterm
+
+priv fn copying() -> Files {
+    let f = Files { ready: true, now: .Some(.Put { from: "/n/a", to: "/f/a", replace: false }) }
+    f.queue.push(.Put { from: "/n/b", to: "/f/b", replace: false })
+    f.far.fill("/f", [Entry { name: "x", dir: true }], 0)
+    f
+}
+priv fn shown(dir: str) -> News { .Listed { dir: dir.clone(), list: [Entry { name: "z", dir: false }, Entry { name: "a.1-2.bloodyterm-part", dir: false }], hidden: 0 } }
+
+test "mirar mientras copia no toca las copias" {
+    let f = copying()
+    f.browse("/f/x")
+    assert f.next_look() == .Open("/f/x") && f.next_look() == .Wait
+    // Solo vale la última carpeta pedida, y no se manda hasta que conteste la anterior.
+    f.browse("/f/y")
+    f.browse("/f/w")
+    assert f.next_look() == .Wait && f.heading() == "/f/w"
+    assert f.on_look(shown("/f/x")) == "" && f.far.dir == "/f/x" && f.far.list.len() == 1
+    assert f.next_look() == .List("/f/w")
+    // Sin permiso para entrar se avisa y se sigue donde estaba.
+    assert f.on_look(.Failed(.Remote { code: 3, text: "" })) != "" && f.far.dir == "/f/x" && f.look.up
+    assert f.copies() == 2 && f.now is .Some(.Put { .. }) && f.ready && !f.again && f.paused.is_empty()
+    // Al terminar se cierra, y la carpeta se vuelve a pedir por la conexión de siempre.
+    f.now = .None
+    f.queue = []
+    assert f.next_look() == .Hang && f.next_look() == .Wait
+    f.browse("/f/x")
+    assert f.next_look() == .Main("/f/x")
+}
+
+test "si no acepta otra conexión se mira entre copia y copia, sin insistir" {
+    let f = copying()
+    f.browse("/f/x")
+    assert f.next_look() == .Open("/f/x")
+    assert f.on_look(.Failed(.Lost("421 Too many connections"))) != ""
+    assert f.look.refused && f.next_look() == .Wait && f.copies() == 2 && f.ready
+    // Termina la copia y en la misma vuelta se reparte lo que sigue: la carpeta va primero.
+    f.browse("/f/y")
+    assert f.take_job() is .None
+    assert f.on_news(.Done) is .Nothing
+    assert f.take_job() == .Some(.List("/f/y")) && f.take_job() == .Some(.Put { from: "/n/b", to: "/f/b", replace: false }) && f.take_job() is .None
+}
+
+test "una segunda conexión que se cortó se prueba una sola vez más" {
+    let f = copying()
+    f.browse("/f/x")
+    let _ = f.next_look()
+    let _ = f.on_look(shown("/f/x"))
+    f.browse("/f/y")
+    let _ = f.next_look()
+    assert f.on_look(.Failed(.Lost("x"))) == "" && f.next_look() == .Open("/f/y")
+    assert f.on_look(.Failed(.Lost("x"))) != "" && f.look.refused
+}
+
+test "lo que llega tarde se descarta" {
+    // Terminaron las copias con una carpeta en camino: la pide la conexión de siempre.
+    let f = copying()
+    f.browse("/f/x")
+    let _ = f.next_look()
+    f.now = .None
+    f.queue = []
+    assert f.next_look() == .Hang && f.next_look() == .Main("/f/x")
+    let _ = f.on_look(shown("/f/x"))
+    assert f.far.dir == "/f"
+    // Y la de otro equipo no se muestra en el nuevo.
+    let g = copying()
+    g.browse("/f/x")
+    let _ = g.next_look()
+    let h = Files { ready: true, look: g.look.left() }
+    assert h.next_look() == .Hang
+    let _ = h.on_look(shown("/f/x"))
+    assert h.far.dir == "" && h.look.now is .None
+}
+
+test "al actualizar la misma carpeta sigue marcado lo que estaba" {
+    let s = FileSide {}
+    s.fill("/", [Entry { name: "a", dir: false }, Entry { name: "b", dir: false }], 0)
+    s.toggle(1)
+    s.fill("/", [Entry { name: "b", dir: false }, Entry { name: "c", dir: false }], 0)
+    assert s.picked == [0]
+    s.fill("/x", [Entry { name: "b", dir: false }], 0)
+    assert s.picked.is_empty()
+}
+
+test "el motivo de lo que falló no se borra al refrescar" {
+    let f = Files { ready: true, trouble: "No such file" }
+    f.far.dir = "/f"
+    let _ = f.on_news(shown("/f"))
+    assert f.trouble == "No such file"
+    let _ = f.on_news(shown("/g"))
+    assert f.trouble == ""
+}
+
+test "la segunda conexión no muestra otra carpeta si la pedida no se puede ver, y cuelga cuando se le pide" {
+    provide { std.sys.Host } {
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
+        defer std.sync.Channel.release(move jobs)
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let stop = std.sync.Atomic.new<bool>(false)
+        let _ = jobs.send(.List("/"))
+        let _ = jobs.send(.Hang)
+        let link = dial()?
+        assert serve(mut link, "/no/existe/esto", jobs, news, stop, true) is .None
+        Sftp.abort(move link)
+        assert news.try_recv() is .Ok(.Failed(why)) && !(why is .Lost(_))
+        assert news.try_recv() is .Ok(.Listed { dir, .. }) && dir == "/"
+        assert news.try_recv() is .Err(_)
+    }
+}

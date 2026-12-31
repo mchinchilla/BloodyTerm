@@ -1,0 +1,42 @@
+namespace bloodyterm
+
+priv fn said(text: str, tries: u64) -> Retry {
+    let r = Retry { tries }
+    r.hear(std.bytes.of_str(text).view_of())
+    r
+}
+
+test "solo se reconecta una sesión que estaba abierta y se cortó" {
+    let a = Retry { up: true, up_ns: 1 }
+    assert a.ended(255, false, false, 5, 0) && a.tries == 1 && a.at_ns == 1_000_000_005
+    let logout = Retry { up: true }
+    assert !logout.ended(3, false, false, 5, 0)
+    // `exit` después de un comando que dio 255: la conexión compartida sigue viva.
+    let same = Retry { up: true }
+    assert !same.ended(255, true, false, 5, 0) && same.at_ns == 0
+    // Nunca llegó a entrar.
+    let first = said("ssh: connect to host x port 22: Connection refused", 0)
+    assert !first.ended(255, false, false, 5, 0)
+}
+
+test "insiste con la red caída y nunca con un rechazo" {
+    let net = said("ssh: connect to host x port 22: Connection refused\r\n", 3)
+    assert net.ended(255, false, false, 0, 0) && net.at_ns == 8_000_000_000
+    let sent = said("ssh: connect to host x port 22: Connection refused\r\n", 3)
+    assert !sent.ended(255, false, true, 0, 0)
+    for t in ["ana@x: Permission denied (password).", "Host key verification failed.", "Connection closed by 1.2.3.4 port 22", ""] {
+        let no = said(t, 2)
+        assert !no.ended(255, false, false, 0, 0) && no.tries == 0
+    }
+}
+
+test "los intentos se espacian y se acaban" {
+    assert wait_for(0) == 1 && wait_for(3) == 8 && wait_for(5) == 30 && wait_for(29) == 30
+    let last = said("kex_exchange_identification: read: Connection reset by peer", MAX_TRIES)
+    assert !last.ended(255, false, false, 0, 0)
+    // Cae apenas entra: no vuelve a empezar la cuenta.
+    let flap = Retry { up: true, up_ns: 1_000_000_000, tries: 4 }
+    assert flap.ended(255, false, false, 2_000_000_000, 0) && flap.tries == 5
+    let long = Retry { up: true, up_ns: 1_000_000_000, tries: 4 }
+    assert long.ended(255, false, false, 90_000_000_000, 0) && long.tries == 1
+}

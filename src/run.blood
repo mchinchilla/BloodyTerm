@@ -1,0 +1,654 @@
+/// Todo lo que toca el mundo: procesos, ventana, portapapeles y archivos.
+namespace bloodyterm
+
+/// Servicios que usa la app.
+pub bundle Sys = {
+    ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, pty.PtySys, std.os.Libc, std.sys.SystemProcess,
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live,
+}
+
+/// Un proceso vivo conectado a un panel.
+pub struct Link {
+    pub pane: u64,
+    pub tty: ui.terminal.LocalSession,
+}
+
+pub struct Rig {
+    pub sh: ui.Window,
+    pub scene: ui.Scene<Msg>,
+    pub links: Vec<Link>,
+    pub rx: std.bytes.Bytes,
+    pub keys: ui.terminal.InputTracker,
+    pub hooks: str,
+    pub modules: str,
+    /// Carpeta de datos de BloodyTerm.
+    pub data: str,
+    /// Carpeta de los archivos de letra, y la configuración que ya se aplicó.
+    pub fonts: str,
+    pub applied: Prefs,
+    pub wslenv: str,
+    pub next_id: u64,
+    pub px: f32,
+    pub py: f32,
+    /// Panel que capturó el mouse al apretar un botón.
+    pub grab: Option<u64>,
+    pub drag: Option<Divider>,
+    /// El botón del mouse que está apretado no es el izquierdo.
+    pub side_press: bool = false,
+    pub last_io: u64,
+    pub ime: Option<ui.Rect>,
+    pub title: str,
+    /// Ventana de Windows, y las partes de su barra que ya se le avisaron.
+    pub hwnd: u64,
+    pub bar: Vec<f32>,
+    pub quit: bool,
+}
+
+priv const READ_BUDGET: u64 = 1_048_576
+
+pub fn Rig.fresh_id(mut r: Rig) -> u64 {
+    r.next_id += 1
+    r.next_id
+}
+
+priv fn link_ix(r: Rig, pane: u64) -> Option<u64> {
+    for i in 0..r.links.len() { if r.links[i].pane == pane { return .Some(i) } }
+    .None
+}
+
+pub fn send(mut r: Rig, pane: u64, bytes: [u8]) needs { Sys } {
+    let .Some(i) = link_ix(r, pane) else { return }
+    r.last_io = std.sys.Clock.now()
+    // Si la cola de 4 MiB está llena se descarta lo que no entra; un error de escritura
+    // aparece después como fin de la lectura.
+    let _ = try { r.links[i].tty.send(bytes)? } catch { std.sys.IoError { .. } => 0u64 }
+}
+
+/// Mide la celda de la fuente mono y la ajusta al píxel, así las líneas de caja no dejan cortes.
+pub fn measure(sh: ui.Window, faces: Faces, size: f32, p: Prefs) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let d = ui.terminal.CellMetrics.default_mono()
+    let backing: f32 = match sh.window_display() { .Some(m) => m.scale, .None => 1.0 }
+    let scale = std.f32.max(0.5, backing * sh.ui_scale())
+    let sample = sh.measure_text("MMMMMMMMMM", size, faces.mono, "")
+    let cell_w = if std.f32.is_finite(sample) && sample > 10.0 { sample / 10.0 } else { d.cell_w }
+    let out = ui.terminal.CellMetrics { cell_w, scale_factor: scale, pad_x: p.padding.to_f32(), pad_y: std.f32.round(p.padding.to_f32() * 0.72), ..d }
+    if sh.font_metrics(size, faces.mono) is .Some(fm) && fm.valid() {
+        out.cell_h = std.f32.ceil(fm.line_h() * p.line_height.to_f32() / 100.0 * scale) / scale
+        out.ascent = fm.ascent
+        out.descent = fm.descent
+    }
+    out
+}
+
+pub fn usable_dir(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    if (try stat_real(path)).ok() is .Some(st) { st.kind is .Dir } else { false }
+}
+
+/// Crea el panel y lanza su shell en `cwd`; si la carpeta ya no existe, en la personal. Con `host`, lanza ssh.
+pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area: ui.Rect, host: Option<Host> = .None) needs { Sys } {
+    let size = a.metrics.grid_for(area.w, area.h)
+    let state = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, lines_for(host, a.prefs.scrollback), ui.terminal.HostPlatform.current())
+    // El fondo lo pinta la ventana, que redondea las esquinas.
+    state.bg_alpha = 0.0
+    state.color_emoji_icons = r.sh.has_cap(ui.CAP_ICONS)
+    let program = shell.tag()
+    for s in a.shells { if s.shell == shell { program = s.program.clone() } }
+    let remote = shell is .Wsl && cwd.starts_with("/")
+    let dir: str = if usable_dir(cwd) { cwd.clone() } else { a.home.clone() }
+    let l = launch_for(shell, program, if remote { cwd } else { dir }, r.hooks, r.wslenv)
+    if shell is .PowerShell | .Pwsh {
+        let bundled = shell is .PowerShell && usable_dir("${r.modules}\\PSReadLine")
+        configure_powershell(mut l, a.prefs.suggestions, if bundled { r.modules.clone() } else { "" }, std.sys.Env.var("PSModulePath") ?? "")
+    }
+    if host is .Some(h) { l = host_launch(h, a) }
+    let retry = Retry {}
+    retry.begin(pass_of(l))
+    l.env.push(("TERM_PROGRAM", "bloodyterm"))
+    let act = Activity {}
+    let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
+        .Ok(ui.terminal.LocalSession.spawn_with_env(l.program, l.args.view_of(), dir, size, l.env.view_of())?)
+    } catch { e => .Err(e) }
+    match move started {
+        .Ok(tty) => r.links.push(Link { pane: id, tty: move tty }),
+        .Err(_) => {
+            act.ended = true
+            let none: Vec<ui.terminal.PaneAction> = []
+            state.feed(std.bytes.of_str("\x1b[31m${a.t1("Could not open {}.", if host is .Some(h) { h.address() } else { shell.label() })}\x1b[0m\r\n${a.t("Enter closes this pane.")}\r\n").view_of(), a.now, mut none)
+        }
+    }
+    let project = if host is .Some(h) { if h.folder.is_empty() { a.t(kind_label(h.kind)) } else { h.folder.clone() } } else { project_of(if remote { cwd } else { dir }) }
+    a.panes.push(Pane {
+        id, shell, state: move state, act, scan: MarkScan.new(), project: move project, launch: "",
+        cwd: if remote { cwd.clone() } else { move dir }, title: "", command: "", host: host.clone(), retry: move retry,
+    })
+    style_pane(mut a, a.panes.len() - 1, true)
+    let at = a.panes.len() - 1
+    if !a.panes[at].act.ended && !log_on_connect(mut a, at) && host is .Some(_) && a.prefs.log_ssh { let _ = start_log(mut a, at) }
+    a.dirty = true
+}
+
+/// Cómo se abre `h`, sea del tipo que sea.
+priv fn host_launch(h: Host, a: App) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if h.sftp() { Launch { program: "sftp", args: sftp_tab_args(h, a.home), env: [] } } else if h.ssh() { ssh_launch(h, a.home, a.data) } else { line_launch(h, a.prefs.language) }
+}
+
+/// Cómo se abre una sesión remota. La carpeta `~/.ssh` guarda el socket que comparte con los archivos.
+priv fn ssh_launch(h: Host, home: str, data: str) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let dir = std.path.join(home, ".ssh")
+    if !usable_dir(dir) && (try std.sys.Fs.create_dir_mode(dir, 0x1C0)).ok() is .None {
+        // Sin la carpeta ssh igual conecta; solo se pierde la conexión compartida.
+    }
+    Launch { program: "ssh", args: shell_args(h, home), env: ask_env(h, data, true) }
+}
+
+/// Vuelve a conectar un panel que se cortó, sin borrar lo que tenía en pantalla.
+pub fn reconnect(mut a: App, mut r: Rig, i: u64, auto: bool = false) needs { Sys } {
+    a.panes[i].boot.begin(auto)
+    let .Some(h) = a.panes[i].host.clone() else { return }
+    let l = host_launch(h, a)
+    a.panes[i].retry.begin(pass_of(l))
+    a.panes[i].log.say(a.t("Connecting again"))
+    l.env.push(("TERM_PROGRAM", "bloodyterm"))
+    let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
+        .Ok(ui.terminal.LocalSession.spawn_with_env(l.program, l.args.view_of(), a.home, a.panes[i].state.term.size(), l.env.view_of())?)
+    } catch { e => .Err(e) }
+    match move started {
+        .Ok(tty) => {
+            r.links.push(Link { pane: a.panes[i].id, tty: move tty })
+            a.panes[i].act = Activity {}
+            a.panes[i].scan = MarkScan.new()
+            // El que quedó abierto sigue igual, y si lo paraste no lo vuelve a empezar un reintento.
+            if !auto { let _ = log_on_connect(mut a, i) }
+        }
+        .Err(_) => { a.panes[i].retry.stop(); toast(mut a, a.t1("Could not open {}.", h.address())) }
+    }
+    a.dirty = true
+}
+
+priv fn pass_of(l: Launch) -> str {
+    for (k, v) in l.env { if k == "BLOODYTERM_ASK_ONCE" { return v.clone() } }
+    ""
+}
+
+/// Si la conexión compartida con `h` está abierta. En Windows ssh no la tiene, así que nunca.
+priv fn master_alive(h: Host, home: str) -> bool needs { std.sys.Process } {
+    if std.os.windows() { return false }
+    let cmd = std.sys.command("ssh")
+    for x in check_args(h, home) { std.sys.arg(mut cmd, x) }
+    (try std.sys.Process.run(cmd)).ok() is .Some(_)
+}
+
+/// Nota qué sesiones ya entraron y lanza los reintentos que tocan.
+pub fn tend_retries(mut a: App, mut r: Rig) needs { Sys } {
+    for i in 0..a.panes.len() {
+        let .Some(h) = a.panes[i].host.clone() else { continue }
+        if a.panes[i].act.ended {
+            if a.panes[i].retry.at_ns > 0 && a.now >= a.panes[i].retry.at_ns && !a.someone_trying(h) { reconnect(mut a, mut r, i, true) }
+            continue
+        }
+        if !h.ssh() {
+            // Medio segundo por si estaba saliendo solo.
+            if a.panes[i].retry.gone_ns > 0 && elapsed(a.panes[i].retry.gone_ns, a.now) > 500_000_000 { hang_up(mut a, mut r, i); continue }
+            if !a.panes[i].retry.up && (if h.sftp() { a.panes[i].retry.sftp_up() } else { a.panes[i].retry.line_up() }) { a.panes[i].retry.up = true; a.panes[i].retry.up_ns = a.now; a.panes[i].retry.tail = []; on_login(mut a, i) }
+            continue
+        }
+        // Solo después de que haya dicho algo nuevo, y como mucho una vez por segundo.
+        if a.panes[i].retry.up || a.panes[i].act.last_out_ns <= a.panes[i].retry.asked_ns || elapsed(a.panes[i].retry.asked_ns, a.now) < 1_000_000_000 { continue }
+        a.panes[i].retry.asked_ns = a.now
+        if master_alive(h, a.home) {
+            a.panes[i].retry.up = true
+            a.panes[i].retry.up_ns = a.now
+            a.panes[i].retry.tail = []
+            on_login(mut a, i)
+        }
+    }
+}
+
+/// Si otro panel del mismo equipo está entrando ahora. Los demás esperan: cuando entre usan su conexión sin
+/// mandar la contraseña otra vez, y si se la rechazan no la repiten.
+priv fn App.someone_trying(a: App, h: Host) -> bool {
+    for p in a.panes { if !p.act.ended && !p.retry.up && p.host is .Some(o) && o.vault_key() == h.vault_key() { return true } }
+    false
+}
+
+/// Un intento con la contraseña guardada no llegó a entrar: los paneles que esperaban ese equipo no la vuelven a mandar.
+priv fn stop_waiting(mut a: App, h: Host) {
+    for i in 0..a.panes.len() {
+        if a.panes[i].retry.at_ns > 0 && a.panes[i].host is .Some(o) && o.vault_key() == h.vault_key() { stop_retry(mut a, i) }
+    }
+}
+
+priv fn Retry.sent(r: Retry) -> bool needs { std.sys.Fs } { !r.pass.is_empty() && !((try std.sys.Fs.exists(r.pass)).ok() ?? false) }
+
+/// Deja de reintentar y lo dice en el panel.
+pub fn stop_retry(mut a: App, i: u64) {
+    a.panes[i].retry.stop()
+    let none: Vec<ui.terminal.PaneAction> = []
+    a.panes[i].state.feed(std.bytes.of_str("${a.t("Enter connects again.")}\r\n").view_of(), a.now, mut none)
+    a.dirty = true
+}
+
+priv fn kill_link(mut r: Rig, pane: u64) needs { Sys } {
+    let .Some(i) = link_ix(r, pane) else { return }
+    if (try r.links.swap_remove(i)).ok() is .Some(link) {
+        let Link { tty, .. } = move link
+        let _ = tty.kill_and_close()
+    }
+}
+
+priv fn drop_pane(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    kill_link(mut r, id)
+    if a.pane_ix(id) is .Some(i) {
+        a.panes[i].state.release_gpu_media(mut r.sh)
+        end_log(mut a, i)
+        let refused: Option<Host> = if !a.panes[i].act.ended && !a.panes[i].retry.up && a.panes[i].retry.sent() { a.panes[i].host.clone() } else { .None }
+        let _ = try a.panes.remove(i)
+        if refused is .Some(h) { stop_waiting(mut a, h) }
+    }
+    if r.grab == .Some(id) { r.grab = .None }
+    if a.in_cast(id) {
+        let keep: Vec<u64> = []
+        for x in a.cast { if x != id { keep.push(x) } }
+        a.cast = move keep
+    }
+}
+
+/// Empieza a grabar el panel. Devuelve el archivo, o nada si no se pudo crear.
+pub fn start_log(mut a: App, i: u64, raw: bool = false) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(path) = new_log(a.log_dir(), a.pane_name(i)) else {
+        toast(mut a, a.t("Could not create the recording"))
+        return .None
+    }
+    a.panes[i].log = Log { path: path.clone(), text: LogText { note: a.t("[full screen program]") }, raw }
+    a.panes[i].log.say(if a.panes[i].host is .Some(h) { h.address() } else { a.pane_name(i) })
+    if !raw && a.panes[i].state.term.is_alt_screen() { a.panes[i].log.text.inside(mut a.panes[i].log.out) }
+    flush_log(mut a, i)
+    a.dirty = true
+    .Some(path)
+}
+
+pub fn App.log_dir(a: App) -> str { if a.prefs.log_folder.is_empty() { std.path.join(a.data, "logs") } else { a.prefs.log_folder.clone() } }
+
+pub fn flush_log(mut a: App, i: u64) needs { std.sys.Fs } {
+    if !a.panes[i].log.flush(a.now) {
+        a.panes[i].log = Log {}
+        toast(mut a, a.t("Could not write the recording, so it stopped"))
+    }
+}
+
+/// Escribe lo que falta, incluido el último renglón, y deja de grabar.
+pub fn end_log(mut a: App, i: u64) needs { std.sys.Fs } {
+    if !a.panes[i].log.on() { return }
+    a.panes[i].log.text.finish(mut a.panes[i].log.out)
+    flush_log(mut a, i)
+    a.panes[i].log = Log {}
+    a.dirty = true
+}
+
+/// Guarda una vez por segundo lo que se fue juntando.
+pub fn tend_logs(mut a: App) needs { Sys } {
+    for i in 0..a.panes.len() { if a.panes[i].log.on() && elapsed(a.panes[i].log.at_ns, a.now) >= 1_000_000_000 { roll_log(mut a, i); flush_log(mut a, i) } }
+}
+
+/// Aplica tamaños y foco a los paneles visibles.
+pub fn relayout(mut a: App, mut r: Rig) needs { Sys } {
+    let placed = a.placed()
+    let many = placed.panes.len() > 1
+    let focus: u64 = if a.active < a.veins.len() { a.veins[a.active].focus } else { 0 }
+    for p in placed.panes {
+        let .Some(i) = a.pane_ix(p.pane) else { continue }
+        let acts: Vec<ui.terminal.PaneAction> = []
+        a.panes[i].state.handle_input(.Resize { width_pt: p.rect.w, height_pt: p.rect.h }, a.now, mut acts)
+        let on = a.focused && p.pane == focus && !a.overlay.shown() && !a.cmd_typing()
+        if a.panes[i].state.focused != on { a.panes[i].state.handle_input(.Focus(on), a.now, mut acts) }
+        a.panes[i].state.dim_alpha = if many && p.pane != focus { a.prefs.dim_inactive.to_f32() / 100.0 } else { 0.0 }
+        apply(mut a, mut r, p.pane, move acts)
+    }
+    a.dirty = true
+}
+
+pub fn toast(mut a: App, text: str) {
+    a.toast = text.clone()
+    a.toast_until = a.now + 2_500_000_000
+    a.dirty = true
+}
+
+/// Ejecuta lo que pidió el emulador de un panel.
+pub fn apply(mut a: App, mut r: Rig, pane: u64, move acts: Vec<ui.terminal.PaneAction>) needs { Sys } {
+    for act in move acts {
+        match move act {
+            .SendBytes(b) => send(mut r, pane, b.view_of()),
+            .ResizePty { size, pixels } => {
+                if link_ix(r, pane) is .Some(i) {
+                    let _ = try { r.links[i].tty.resize(size, pixels)?; true } catch { std.sys.IoError { .. } => false }
+                }
+            }
+            .CopyText(t) => { let _ = r.sh.clipboard_write(t) }
+            .RequestPaste => paste(mut a, mut r),
+            .OpenLink(t) => open_link(mut a, t),
+            .Bell => { if a.pane_ix(pane) is .Some(i) { a.panes[i].act.on_notice() } }
+            .TitleChanged(t) => {
+                if a.pane_ix(pane) is .Some(i) {
+                    a.panes[i].act.hint = title_hint(t)
+                    a.panes[i].title = if a.panes[i].act.running { clean_title(t) } else { "" }
+                    a.dirty = true
+                }
+            }
+            .CwdChanged(raw) => {
+                if a.pane_ix(pane) is .Some(i) && a.panes[i].host is .Some(_) {
+                    a.panes[i].far_dir = folder_of(raw, false)
+                    continue
+                }
+                let c = folder_of(raw, std.os.target() is .Windows)
+                if !c.is_empty() && a.pane_ix(pane) is .Some(i) {
+                    if a.panes[i].cwd != c { a.panes[i].project = project_of(c) }
+                    a.panes[i].cwd = move c
+                    a.dirty = true
+                }
+            }
+            .OscExt(ev) => osc(mut a, r, pane, ev),
+            .TmuxControl(_) => {}
+        }
+    }
+}
+
+priv fn osc(mut a: App, r: Rig, pane: u64, ev: vt.OscExtEvent) needs { ui.WindowHost } {
+    match ev {
+        .Notification { .. } | .KittyNotification { .. } => {
+            if a.pane_ix(pane) is .Some(i) { a.panes[i].act.on_notice() }
+        }
+        // Un programa puede escribir el portapapeles, nunca leerlo.
+        .Clipboard { data: .Some(b64), .. } => {
+            let raw = (try std.enc.base64_decode_vec(b64.view_of(), .Standard)).ok() ?? Vec.new<u8>()
+            let text = std.bytes.to_str(raw.view_of()) ?? ""
+            if !text.is_empty() { let _ = r.sh.clipboard_write(text) }
+        }
+        _ => {}
+    }
+}
+
+/// Abre una carpeta o un enlace con el programa del sistema, sin esperar a que se cierre.
+priv fn open_outside(what: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command(if std.os.target() is .Windows { "explorer.exe" } else if std.os.target() is .MacOs { "open" } else { "sh" })
+    if std.os.target() is .Linux {
+        for part in ["-c", "xdg-open \"$$1\" >/dev/null 2>&1 &", "sh"] { std.sys.arg(mut c, part) }
+    }
+    std.sys.arg(mut c, what)
+    // Explorer devuelve 1 aunque abra bien, así que el código no dice nada.
+    let _ = std.sys.Process.run_status(c)?
+}
+
+priv fn open_url_linux(url: str) needs { std.sys.Process } fails { std.sys.IoError, ui.desktop.Error } {
+    ui.desktop.validate_open_url(url)?
+    open_outside(url)?
+}
+
+priv fn open_link(mut a: App, t: ui.terminal.LinkTarget) needs { Sys, ui.desktop.Host } {
+    let linux = std.os.target() is .Linux
+    let done = match t {
+        // La biblioteca no abre enlaces en Linux.
+        .Url(u) => if linux { (try open_url_linux(u)).ok() } else { (try ui.desktop.open_url(u)).ok() },
+        .File { path, .. } => if linux { (try open_outside((try std.path.parent_in(.Posix, path)).ok() ?? "/")).ok() } else { (try ui.desktop.reveal_file(path)).ok() },
+    }
+    if done is .None { toast(mut a, a.t("Could not open the link")) }
+}
+
+pub fn open_folder(mut a: App, path: str) needs { Sys } {
+    if !usable_dir(path) || (try open_outside(path)).ok() is .None { toast(mut a, a.t("Could not open the folder")) }
+}
+
+/// Pega el portapapeles. Si son varias líneas y el programa las ejecutaría de una, pregunta.
+pub fn paste(mut a: App, mut r: Rig) needs { Sys } {
+    let .Some(i) = a.focus_ix() else { return }
+    let text = r.sh.clipboard_read() ?? ""
+    if text.is_empty() {
+        // Sin texto (una imagen, por ejemplo) la tecla es del programa.
+        let raw: [u8; 1] = [22]
+        send(mut r, a.panes[i].id, raw[0..1])
+        return
+    }
+    let lines: u64 = 1
+    let body: str = text.trim_end().clone()
+    for c in body.chars() { if c == 10 { lines += 1 } }
+    let raw_shell = !a.panes[i].state.term.modes().bracketed_paste
+    for id in a.peers(a.panes[i].id) { if a.pane_ix(id) is .Some(p) && !a.panes[p].state.term.modes().bracketed_paste { raw_shell = true } }
+    if lines > 1 && a.prefs.confirm_paste && raw_shell {
+        a.overlay = .Paste { text: move text, lines }
+        relayout(mut a, mut r)
+        return
+    }
+    paste_now(mut a, mut r, text)
+}
+
+pub fn paste_now(mut a: App, mut r: Rig, text: str) needs { Sys } {
+    let .Some(at) = a.focus_ix() else { return }
+    let to = a.peers(a.panes[at].id)
+    to.push(a.panes[at].id)
+    for id in to { if a.pane_ix(id) is .Some(i) { paste_in(mut a, mut r, i, text) } }
+}
+
+priv fn paste_in(mut a: App, mut r: Rig, i: u64, text: str) needs { Sys } {
+    let bytes = a.panes[i].state.term.encode_paste(text)
+    a.panes[i].act.on_input()
+    let id = a.panes[i].id
+    a.panes[i].boot.keys(bytes.view_of(), a.panes[i].retry.up)
+    if a.focus_ix() == .Some(i) && a.can_cast(i) { a.tape.type_in(id, bytes.view_of(), a.panes[i].state.term.is_alt_screen(), a.now) }
+    send(mut r, id, bytes.view_of())
+}
+
+/// Lee lo que haya en cada proceso y lo pasa a su panel.
+pub fn pump(mut a: App, mut r: Rig) needs { Sys } {
+    let i: u64 = 0
+    while i < r.links.len() {
+        let id = r.links[i].pane
+        if r.links[i].tty.has_pending_tx() {
+            let _ = try { r.links[i].tty.flush_tx()? } catch { std.sys.IoError { .. } => 0u64 }
+        }
+        r.rx.clear()
+        let closed = false
+        while r.rx.len() < READ_BUDGET {
+            let got = try { r.links[i].tty.poll_read(mut r.rx)? } catch { std.sys.IoError { .. } => ui.terminal.PollRead.Eof }
+            if got is .Pending { break }
+            if got is .Eof { closed = true; break }
+        }
+        let .Some(p) = a.pane_ix(id) else { i += 1; continue }
+        if r.rx.len() > 0 { feed_output(mut a, mut r, id, p) }
+        if closed { on_exit(mut a, mut r, id) }
+        if link_ix(r, id) == .Some(i) { i += 1 }
+    }
+}
+
+priv fn feed_output(mut a: App, mut r: Rig, id: u64, p: u64) needs { Sys } {
+    r.last_io = a.now
+    let acts: Vec<ui.terminal.PaneAction> = []
+    a.panes[p].state.feed_deferred(r.rx.view_of(), a.now, mut acts)
+    a.script.hear(id, r.rx.view_of())
+    a.tape.hear(id, r.rx.view_of(), a.panes[p].state.term.size().cols, a.now)
+    if a.panes[p].host is .Some(h) {
+        if h.sftp() && sftp_gone(r.rx.view_of()) { a.panes[p].retry.gone_ns = a.now }
+        a.panes[p].retry.hear(r.rx.view_of())
+    }
+    if a.panes[p].log.on() {
+        let cols = a.panes[p].state.term.size().cols
+        roll_log(mut a, p)
+        a.panes[p].log.text.pre = a.log_pre(p)
+        a.panes[p].log.hear(r.rx.view_of(), cols)
+        if a.panes[p].log.out.len() > 262_144 { flush_log(mut a, p) }
+    }
+    let marks: Vec<Mark> = []
+    feed_marks(mut a.panes[p].scan, r.rx.view_of(), mut marks)
+    let was = a.panes[p].act.running
+    for m in marks { a.panes[p].act.on_mark(m, a.now) }
+    a.panes[p].act.last_out_ns = a.now
+    a.panes[p].act.full_screen = a.panes[p].state.term.is_alt_screen()
+    a.panes[p].act.own_ui = !a.panes[p].state.term.modes.cursor_visible
+    if a.panes[p].act.running && a.panes[p].command.is_empty() {
+        a.panes[p].command = typed_command(a.panes[p].state.term)
+    } else if !a.panes[p].act.running {
+        a.panes[p].command = ""
+        a.panes[p].title = ""
+    }
+    if was != a.panes[p].act.running { a.dirty = true }
+    if !a.panes[p].launch.is_empty() && marks.contains(.Prompt) {
+        let line: str = "${a.panes[p].launch}\r"
+        if a.panes[p].shell.enter_starts() { a.panes[p].command = a.panes[p].launch.clone(); a.panes[p].act.begin(a.now) }
+        a.panes[p].launch = ""
+        send(mut r, id, std.bytes.of_str(line).view_of())
+    }
+    if seen(a, id) && !a.panes[p].act.running { a.panes[p].act.unseen = false }
+    apply(mut a, mut r, id, move acts)
+}
+
+/// Verdadero si el usuario tiene ese panel a la vista.
+priv fn seen(a: App, pane: u64) -> bool {
+    a.focused && a.active < a.veins.len() && a.veins[a.active].tree.contains(pane)
+}
+
+priv fn on_exit(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    let .Some(i) = link_ix(r, id) else { return }
+    let code: u32 = 0
+    if (try r.links.swap_remove(i)).ok() is .Some(link) {
+        let Link { tty, .. } = move link
+        if tty.close() is .Exited(c) { code = c }
+    }
+    let .Some(p) = a.pane_ix(id) else { return }
+    if code == 0 {
+        close_pane(mut a, mut r, id)
+        return
+    }
+    a.panes[p].act.ended = true
+    a.panes[p].log.say(a.t1("The process ended with code {}.", "$code"))
+    let remote = a.panes[p].host is .Some(_)
+    a.panes[p].boot.ended(a.panes[p].retry.up, a.panes[p].retry.up_ns, a.script.on && a.script.ear(id) is .Some(_), a.now)
+    let none: Vec<ui.terminal.PaneAction> = []
+    if a.panes[p].host.clone() is .Some(h) {
+        let alt = a.panes[p].state.term.is_alt_screen()
+        a.panes[p].state.feed(std.bytes.of_str(calm(alt)).view_of(), a.now, mut none)
+        let sent = a.panes[p].retry.sent()
+        let entered = a.panes[p].retry.up
+        let alive = h.ssh() && code == 255 && a.panes[p].retry.up && master_alive(h, a.home)
+        // Un `get` a medias no se retoma solo: la pestaña SFTP espera a que la vuelvas a abrir.
+        if a.prefs.reconnect && !h.sftp() && (if h.ssh() { a.panes[p].retry.ended(code, alive, sent, a.now, id * 137) } else { a.panes[p].retry.line_ended(code, a.now, id * 137) }) {
+            let n = a.panes[p].retry.tries
+            let when = a.t2("Trying again in {} s (attempt {}).", "${wait_for(n - 1)}", "$n")
+            a.panes[p].state.feed(std.bytes.of_str("\r\n\x1b[33m${a.t("The connection was lost.")}\x1b[0m $when ${a.t("Enter tries now, Esc stops.")}\r\n").view_of(), a.now, mut none)
+            a.dirty = true
+            return
+        }
+        a.panes[p].retry.stop()
+        if sent && !entered { stop_waiting(mut a, h) }
+    }
+    a.panes[p].state.feed(std.bytes.of_str("\r\n\x1b[31m${if remote { a.t("The connection ended.") } else { a.t1("The process ended with code {}.", "$code") }}\x1b[0m ${a.t(if remote { "Enter connects again." } else { "Enter closes this pane." })}\r\n").view_of(), a.now, mut none)
+    a.dirty = true
+}
+
+pub fn close_pane(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    for v in 0..a.veins.len() {
+        if !a.veins[v].tree.contains(id) { continue }
+        if v == a.active { begin_glide(mut a) }
+        if !a.veins[v].tree.remove(id) {
+            close_vein(mut a, mut r, a.veins[v].id)
+            return
+        }
+        if a.veins[v].focus == id { a.veins[v].focus = a.veins[v].tree.leaves()[0] }
+        break
+    }
+    drop_pane(mut a, mut r, id)
+    relayout(mut a, mut r)
+}
+
+pub fn close_vein(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    let .Some(v) = a.vein_ix(id) else { return }
+    a.glide = Glide {}
+    a.remember(v)
+    for pane in a.veins[v].tree.leaves() { drop_pane(mut a, mut r, pane) }
+    let _ = try a.veins.remove(v)
+    if a.veins.len() == 0 { r.quit = true; return }
+    if a.active > v || a.active >= a.veins.len() { a.active -= 1 }
+    relayout(mut a, mut r)
+}
+
+pub fn new_vein(mut a: App, mut r: Rig, shell: Shell, cwd: str) needs { Sys } {
+    a.cmd.keys = false
+    let pane = r.fresh_id()
+    let id = r.fresh_id()
+    spawn_pane(mut a, mut r, pane, shell, cwd, a.body())
+    a.veins.push(Vein { id, name: "", tree: Tree.single(pane), focus: pane })
+    go_vein(mut a, mut r, a.veins.len() - 1)
+}
+
+/// Vuelve a abrir una vena guardada con sus divisiones, en shells nuevas.
+pub fn open_saved(mut a: App, mut r: Rig, v: SavedVein, panes: [SavedPane]) -> bool needs { Sys } {
+    let .Some(tree) = load_tree(v, panes) else { return false }
+    // Los números de panel del archivo se cambian por nuevos.
+    let focus: u64 = 0
+    for i in 0..tree.nodes.len() {
+        let .Leaf(old) = tree.nodes[i] else { continue }
+        for p in panes {
+            if p.id != old { continue }
+            let want = shell_from_tag(p.shell) ?? a.shells[0].shell
+            let have = false
+            for x in a.shells { if x.shell == want { have = true } }
+            let id = r.fresh_id()
+            let host = p.target(a.hosts.view_of())
+            spawn_pane(mut a, mut r, id, if have { want } else { a.shells[0].shell }, p.cwd, a.body(), host)
+            if old == v.focus { focus = id }
+            tree.nodes[i] = .Leaf(id)
+            break
+        }
+    }
+    a.veins.push(Vein { id: r.fresh_id(), name: v.name.clone(), tree: move tree, focus })
+    true
+}
+
+/// Carpetas que completan lo escrito en el selector. La primera es la escrita, si existe.
+pub fn list_dirs(mut a: App) needs { std.sys.Fs } {
+    if !(a.overlay is .Folder) || a.dirs_for == a.query { return }
+    let flavor = std.path.host_flavor()
+    let typed: str = a.query.clone()
+    a.dirs_for = typed.clone()
+    a.dirs = []
+    if typed.starts_with("~") { typed = "${a.home}${typed[1..typed.len()]}" }
+    let last = base_len(typed)
+    if usable_dir(typed) { a.dirs.push(typed.clone()) }
+    let dir: str = typed[0..typed.len() - last].clone()
+    let stem = fold(typed[typed.len() - last..typed.len()])
+    let found = (try std.sys.Fs.list(if dir.is_empty() { a.home } else { dir })).ok() ?? Vec.new<std.sys.DirEntry>()
+    let names: Vec<str> = []
+    for e in found {
+        if e.kind is .Dir && !e.hidden && !e.name.starts_with(".") && fold(e.name).starts_with(stem) && e.name != typed[typed.len() - last..typed.len()] { names.push(e.name.clone()) }
+    }
+    names.sort()
+    for n in names { if a.dirs.len() < 60 { a.dirs.push(std.path.join_in(flavor, if dir.is_empty() { a.home } else { dir }, n)) } }
+    a.refresh_hits()
+    a.dirty = true
+}
+
+/// Largo del último tramo de una ruta a medio escribir; cero si termina en separador.
+priv fn base_len(path: str) -> u64 {
+    let n: u64 = 0
+    while n < path.len() && path.byte(path.len() - n - 1) != '\\' && path.byte(path.len() - n - 1) != '/' { n += 1 }
+    n
+}
+
+pub fn go_vein(mut a: App, mut r: Rig, at: u64) needs { Sys } {
+    if at >= a.veins.len() { return }
+    a.active = at
+    a.find = .None
+    for id in a.veins[at].tree.leaves() {
+        if a.pane_ix(id) is .Some(i) { a.panes[i].act.unseen = false }
+    }
+    relayout(mut a, mut r)
+}
+
+/// Comando que corre en la vena, o en el panel si se da uno, para preguntar antes de cerrar.
+pub fn running_in(a: App, ids: [u64]) -> Option<str> {
+    for id in ids {
+        if a.pane_ix(id) is .Some(i) && a.panes[i].host is .Some(h) && !a.panes[i].act.ended { return .Some(if h.kind == "serial" { h.address() } else { "${h.kind} ${h.address()}" }) }
+        if a.pane_ix(id) is .Some(i) && !a.panes[i].act.ended && !(a.panes[i].act.pulse(a.now) is .Idle) {
+            return .Some(if a.panes[i].command.is_empty() { a.t("a program") } else { a.panes[i].command.clone() })
+        }
+    }
+    .None
+}

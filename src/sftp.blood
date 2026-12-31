@@ -1,0 +1,596 @@
+/// Cliente SFTP sobre las tuberías de un proceso: `ssh -s equipo sftp`. Bloquea, así que corre
+/// siempre en el hilo de archivos y nunca en el de la ventana.
+namespace bloodyterm
+
+/// Lo máximo que un servidor está obligado a aceptar por pedido.
+priv const CHUNK: u64 = 32_768
+/// Pedidos en vuelo: 1 MiB por ida y vuelta.
+priv const WINDOW: u64 = 32
+/// Lo que puede haber quedado sin confirmar al cortarse: una ventana entera.
+priv const MARGIN: u64 = 1_048_576
+priv const POLL_NS: u64 = 100_000_000
+/// Sin una sola respuesta en este tiempo la conexión se da por perdida.
+priv const SILENCE_NS: u64 = 45_000_000_000
+
+/// Lo que se dice cuando ssh cortó sin dar motivo.
+pub const SILENT: str = "The connection was closed"
+
+@derive(Eq, Show)
+pub enum Fault {
+    /// Se cortó la conexión: hay que volver a abrirla.
+    Lost(str),
+    /// El servidor rechazó el pedido; la conexión sigue sirviendo.
+    Remote { code: u32, text: str },
+    /// Falló un archivo de este equipo.
+    Local(str),
+    /// El destino ya existe y no se pidió reemplazarlo.
+    Exists,
+    Cancelled,
+}
+
+pub fn Fault.text(f: Fault) -> str {
+    match f {
+        .Lost(t) => t.clone(),
+        .Remote { text, code } => if text.is_empty() { "SFTP $code" } else { text.clone() },
+        .Local(t) => t.clone(),
+        .Exists => "Exists",
+        .Cancelled => "Cancelled",
+    }
+}
+
+pub struct Sftp {
+    child: std.sys.IoChild,
+    rx: std.bytes.Bytes,
+    next: u32 = 0,
+    posix_rename: bool = false,
+    appends: bool = false,
+}
+
+priv fn local_fault(e: std.sys.IoError) -> Fault { .Local("${e.path}: ${e.kind.message()}") }
+
+/// `Fs.stat` da los datos del enlace; esto, los de lo que apunta.
+pub fn stat_real(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? }
+
+/// Lanza `program` sin esperar que conteste. Sigue con `hello`.
+/// `env` son todas las variables del proceso, o nada para heredar las nuestras.
+pub fn Sftp.start(program: str, args: [str], env: [str] = []) -> Sftp needs { std.sys.Process } fails { Fault } {
+    let cmd = std.sys.command(program)
+    for x in args { std.sys.arg(mut cmd, x) }
+    if env.len > 0 {
+        let all: Vec<str> = []
+        for x in env { all.push(x.clone()) }
+        cmd.env = .Some(move all)
+    }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { e => fail Fault.Lost("$program: ${e.kind.message()}") }
+    Sftp { child: move child, rx: std.bytes.Bytes.with_capacity(65_536) }
+}
+
+/// Saluda. Si no contesta, el motivo que dio ssh va en el error.
+pub fn Sftp.hello(mut s: Sftp) needs { std.sys.Clock } fails { Fault } {
+    let raw: [u8; 9] = [0, 0, 0, 5, FXP_INIT, 0, 0, 0, 3]
+    s.push(raw[0..9])?
+    let (posix, appends) = s.greet()?
+    s.posix_rename = posix
+    s.appends = appends
+}
+
+priv fn Sftp.greet(mut s: Sftp) -> (bool, bool) needs { std.sys.Clock } fails { Fault } {
+    let p = s.packet()?
+    parse_version(move p) catch { BadPacket { .. } => fail Fault.Lost("The server does not speak SFTP") }
+}
+
+pub fn Sftp.pid(s: Sftp) -> u64 { s.child.pid().to_u64() }
+
+pub fn Sftp.abort(move s: Sftp) needs { std.sys.Process } {
+    let Sftp { child, .. } = move s
+    std.sys.IoChild.abort(move child)
+}
+
+priv fn Sftp.push(mut s: Sftp, bytes: [u8]) fails { Fault } {
+    // Si ssh ya terminó, lo que dejó escrito en stderr explica más que la tubería rota.
+    s.child.write_all(bytes) catch { std.sys.IoError { .. } => fail Fault.Lost(s.reason()) }
+}
+
+/// Lo último que ssh dijo antes de cortar.
+priv fn Sftp.reason(mut s: Sftp) -> str {
+    let err = std.bytes.Bytes.new()
+    for _ in 0..20 {
+        let n = try { s.child.read_stderr_within(mut err, POLL_NS)? } catch { std.sys.IoError { .. } => 0u64 }
+        if n == 0 { break }
+    }
+    let said = err.into_str_lossy()
+    let last: str = ""
+    for l in said.lines() { if !l.trim().is_empty() { last = l.trim().clone() } }
+    if last.is_empty() { SILENT } else { last }
+}
+
+/// Espera hasta tener `want` bytes sin procesar.
+priv fn Sftp.need(mut s: Sftp, want: u64) needs { std.sys.Clock } fails { Fault } {
+    let since = std.sys.Clock.now()
+    while s.rx.len() < want {
+        let got: Result<u64, std.sys.IoError> = try s.child.read_stdout_within(mut s.rx, POLL_NS)
+        match got {
+            .Ok(0) => fail Fault.Lost(s.reason()),
+            .Ok(_) => { since = std.sys.Clock.now() }
+            .Err(e) => {
+                if !(e.kind is .TimedOut | .WouldBlock) { fail Fault.Lost(s.reason()) }
+                if elapsed(since, std.sys.Clock.now()) > SILENCE_NS { fail Fault.Lost("The server stopped answering") }
+            }
+        }
+    }
+}
+
+priv fn Sftp.packet(mut s: Sftp) -> Vec<u8> needs { std.sys.Clock } fails { Fault } {
+    s.need(4)?
+    let n: u64 = 0
+    for i in 0..4 { n = n * 256 + s.rx.byte(i).to_u64() }
+    if n == 0 || n > MAX_PACKET { fail Fault.Lost("The server does not speak SFTP") }
+    s.need(4 + n)?
+    let out = s.rx.view_range(4, 4 + n).to_vec()
+    s.rx.consume(4 + n)
+    out
+}
+
+priv fn Sftp.fresh(mut s: Sftp) -> u32 {
+    s.next = if s.next == 0xFFFF_FFFF { 1 } else { s.next + 1 }
+    s.next
+}
+
+priv fn Sftp.reply(mut s: Sftp, paths: bool = false) -> (u32, Reply) needs { std.sys.Clock } fails { Fault } {
+    let p = s.packet()?
+    parse_reply(move p, paths) catch { BadPacket { .. } => fail Fault.Lost("The server sent something that is not SFTP") }
+}
+
+/// Manda un pedido y espera su respuesta. No puede haber otros en vuelo.
+priv fn Sftp.ask(mut s: Sftp, move a: Ask, id: u32, paths: bool = false) -> Reply needs { std.sys.Clock } fails { Fault } {
+    let b = Ask.finish(move a)
+    s.push(b.view_of())?
+    let (got, r) = s.reply(paths)?
+    if got != id { fail Fault.Lost("The server sent something that is not SFTP") }
+    r
+}
+
+priv fn refused(r: Reply) -> Fault {
+    match r { .Status { code, text } => .Remote { code, text: text.clone() }, _ => .Lost("The server sent something that is not SFTP") }
+}
+
+priv fn done(r: Reply) fails { Fault } { if r is .Status { code, .. } && code == FX_OK {} else { fail refused(r) } }
+
+priv fn handle_of(move r: Reply) -> Vec<u8> fails { Fault } { match move r { .Handle(h) => h, other => fail refused(other) } }
+
+/// Pedido de un solo texto: abrir carpeta, borrar, resolver…
+priv fn Sftp.simple(mut s: Sftp, kind: u8, path: str, paths: bool = false) -> Reply needs { std.sys.Clock } fails { Fault } {
+    let id = s.fresh()
+    let a = Ask.new(kind, id)
+    a.text(path)
+    s.ask(move a, id, paths)?
+}
+
+priv fn Sftp.shut(mut s: Sftp, handle: [u8]) needs { std.sys.Clock } fails { Fault } {
+    let id = s.fresh()
+    let a = Ask.new(FXP_CLOSE, id)
+    a.chunk(handle)
+    let r = s.ask(move a, id)?
+    done(r)?
+}
+
+pub fn Sftp.resolve(mut s: Sftp, path: str) -> str needs { std.sys.Clock } fails { Fault } {
+    match s.simple(FXP_REALPATH, path, true)? {
+        .Names { list, .. } => if list.len() == 1 { list[0].name.clone() } else { fail Fault.Lost("The server sent something that is not SFTP") },
+        other => fail refused(other),
+    }
+}
+
+/// `.None` si no existe.
+pub fn Sftp.stat(mut s: Sftp, path: str) -> Option<Attrs> needs { std.sys.Clock } fails { Fault } { s.meta(FXP_STAT, path)? }
+
+/// Como `stat`, pero de un enlace da el enlace mismo.
+pub fn Sftp.lstat(mut s: Sftp, path: str) -> Option<Attrs> needs { std.sys.Clock } fails { Fault } { s.meta(FXP_LSTAT, path)? }
+
+priv fn Sftp.meta(mut s: Sftp, kind: u8, path: str) -> Option<Attrs> needs { std.sys.Clock } fails { Fault } {
+    match s.simple(kind, path)? {
+        .Meta(a) => .Some(a),
+        .Status { code, text } => if code == FX_NO_SUCH_FILE { .None } else { fail Fault.Remote { code, text } },
+        other => fail refused(other),
+    }
+}
+
+/// Si del otro lado está nuestro ayudante de FTP.
+pub fn Sftp.over_ftp(s: Sftp) -> bool { s.appends }
+
+/// Cambia los permisos de `path`. De un enlace cambiaría los de lo que apunta.
+pub fn Sftp.set_mode(mut s: Sftp, path: str, mode: u32) needs { std.sys.Clock } fails { Fault } {
+    let id = s.fresh()
+    let a = Ask.new(FXP_SETSTAT, id)
+    a.text(path)
+    a.word(4)
+    a.word(mode)
+    let r = s.ask(move a, id)?
+    done(r)?
+}
+
+/// Un pedido por cada camino, todos juntos, con las respuestas en el mismo orden. Siempre las lee todas.
+priv fn Sftp.ask_many(mut s: Sftp, kind: u8, list: Vec<(str, u32)>) -> Vec<Reply> needs { std.sys.Clock } fails { Fault } {
+    let ids: std.Map<u32, u64> = std.Map.new<u32, u64>()
+    let out: Vec<Reply> = []
+    let asks = std.bytes.Bytes.new()
+    for i in 0..list.len() {
+        let id = s.fresh()
+        let a = Ask.new(kind, id)
+        a.text(list[i].0)
+        if kind == FXP_SETSTAT { a.word(4); a.word(list[i].1) }
+        let b = Ask.finish(move a)
+        asks.push_bytes(b.view_of())
+        ids.insert(id, i)
+        out.push(.Data([]))
+    }
+    s.push(asks.view_of())?
+    for _ in 0..list.len() {
+        let (id, r) = s.reply()?
+        let .Some(i) = ids.lookup(id) else { fail Fault.Lost("The server sent something that is not SFTP") }
+        ids.remove(id)
+        out[i] = move r
+    }
+    out
+}
+
+/// Cambia los permisos de varios. De cada uno devuelve por qué no se pudo, o vacío. Antes mira que no sean enlaces;
+/// por FTP eso lo hace el ayudante, que si no tendría que listar la carpeta una vez por archivo.
+pub fn Sftp.set_modes(mut s: Sftp, list: Vec<(str, u32)>) -> Vec<str> needs { std.sys.Clock } fails { Fault } {
+    let out: Vec<str> = []
+    for _ in list { out.push("") }
+    if !s.appends {
+        let seen = s.ask_many(FXP_LSTAT, list)?
+        for i in 0..seen.len() {
+            match seen[i] { .Meta(a) => { if a.is_link() { out[i] = "Links are left as they are" } }, other => { out[i] = refused(other).text() } }
+        }
+    }
+    let good: Vec<(str, u32)> = []
+    let at: Vec<u64> = []
+    for i in 0..list.len() { if out[i].is_empty() { good.push((list[i].0.clone(), list[i].1)); at.push(i) } }
+    if good.is_empty() { return out }
+    let said = s.ask_many(FXP_SETSTAT, good)?
+    for i in 0..said.len() { if (try done(said[i])).err() is .Some(f) { out[at[i]] = f.text() } }
+    out
+}
+
+/// Contenido ordenado de una carpeta y cuántos nombres se ocultaron.
+pub fn Sftp.list(mut s: Sftp, dir: str) -> (Vec<Entry>, u64) needs { std.sys.Clock } fails { Fault } {
+    let handle = handle_of(s.simple(FXP_OPENDIR, dir)?)?
+    let out: Vec<Entry> = []
+    let hidden: u64 = 0
+    while true {
+        let id = s.fresh()
+        let a = Ask.new(FXP_READDIR, id)
+        a.chunk(handle.view_of())
+        match s.ask(move a, id)? {
+            .Names { list, hidden: h } => { for e in list { out.push(e.clone()) }; hidden += h }
+            .Status { code, text } => {
+                let _ = try s.shut(handle.view_of())
+                if code != FX_EOF { fail Fault.Remote { code, text } }
+                break
+            }
+            other => fail refused(other),
+        }
+    }
+    // Un enlace se comporta como lo que apunta; si está roto queda como archivo.
+    for i in 0..out.len() {
+        if !out[i].link { continue }
+        let there = try s.stat(remote_join(dir, out[i].name))
+        match there {
+            .Ok(.Some(a)) => { out[i].dir = a.is_dir(); out[i].size = a.size; out[i].mtime = a.mtime }
+            .Err(.Lost(t)) => fail Fault.Lost(t),
+            _ => {}
+        }
+    }
+    sort_entries(mut out)
+    (move out, hidden)
+}
+
+pub fn Sftp.make_dir(mut s: Sftp, path: str) needs { std.sys.Clock } fails { Fault } {
+    let id = s.fresh()
+    let a = Ask.new(FXP_MKDIR, id)
+    a.text(path)
+    a.word(0)
+    let r = s.ask(move a, id)?
+    done(r)?
+}
+
+pub fn Sftp.remove(mut s: Sftp, path: str) needs { std.sys.Clock } fails { Fault } { let r = s.simple(FXP_REMOVE, path)?; done(r)? }
+
+/// Borra una carpeta vacía.
+pub fn Sftp.remove_dir(mut s: Sftp, path: str) needs { std.sys.Clock } fails { Fault } { let r = s.simple(FXP_RMDIR, path)?; done(r)? }
+
+/// Cambia el nombre sin pisar nunca lo que ya exista: hay servidores que al renombrar reemplazan.
+pub fn Sftp.move_to(mut s: Sftp, from: str, to: str) needs { std.sys.Clock } fails { Fault } {
+    if s.lstat(to)? is .Some(_) { fail Fault.Remote { code: 4, text: "That name is already taken" } }
+    s.rename(from, to, false)?
+}
+
+/// Renombra. Con `replace` pisa el destino, de una sola vez si el servidor sabe.
+priv fn Sftp.rename(mut s: Sftp, from: str, to: str, replace: bool) needs { std.sys.Clock } fails { Fault } {
+    let id = s.fresh()
+    let posix = replace && s.posix_rename
+    if replace && !posix { let _ = s.simple(FXP_REMOVE, to)? }
+    let a = Ask.new(if posix { FXP_EXTENDED } else { FXP_RENAME }, id)
+    if posix { a.text(POSIX_RENAME) }
+    a.text(from)
+    a.text(to)
+    let r = s.ask(move a, id)?
+    done(r)?
+}
+
+priv fn Sftp.open_file(mut s: Sftp, path: str, how: u32) -> Vec<u8> needs { std.sys.Clock } fails { Fault } {
+    let id = s.fresh()
+    let a = Ask.new(FXP_OPEN, id)
+    a.text(path)
+    a.word(how)
+    a.word(0)
+    let r = s.ask(move a, id)?
+    handle_of(move r)?
+}
+
+/// Crea `path` sin escribir nunca por un enlace que alguien haya dejado con ese nombre.
+priv fn Sftp.open_new(mut s: Sftp, path: str) -> Vec<u8> needs { std.sys.Clock } fails { Fault } {
+    let first: Result<Vec<u8>, Fault> = try s.open_file(path, OPEN_NEW)
+    match move first {
+        .Ok(h) => h,
+        .Err(.Lost(t)) => fail Fault.Lost(t),
+        .Err(_) => { let _ = s.simple(FXP_REMOVE, path)?; s.open_file(path, OPEN_NEW)? }
+    }
+}
+
+/// Pide `count` tramos desde `at` y los devuelve en orden, aunque el servidor conteste desordenado.
+/// Siempre lee todas las respuestas, así un error no deja restos en la tubería.
+priv fn Sftp.read_batch(mut s: Sftp, handle: [u8], at: u64, count: u64) -> Vec<Vec<u8>> needs { std.sys.Clock } fails { Fault } {
+    let ids: Vec<u32> = []
+    let out: Vec<Vec<u8>> = []
+    let asks = std.bytes.Bytes.new()
+    for i in 0..count {
+        let id = s.fresh()
+        let a = Ask.new(FXP_READ, id)
+        a.chunk(handle)
+        a.long(at + i * CHUNK)
+        a.word(CHUNK.to_u32())
+        let b = Ask.finish(move a)
+        asks.push_bytes(b.view_of())
+        ids.push(id)
+        out.push([])
+    }
+    s.push(asks.view_of())?
+    let bad: Option<Fault> = .None
+    for _ in 0..count {
+        let (id, r) = s.reply()?
+        let slot: Option<u64> = .None
+        for i in 0..ids.len() { if ids[i] == id { slot = .Some(i) } }
+        let .Some(i) = slot else { fail Fault.Lost("The server sent something that is not SFTP") }
+        match move r {
+            .Data(d) => { if d.len() > CHUNK { fail Fault.Lost("The server sent something that is not SFTP") }; out[i] = move d }
+            .Status { code, text } => { if code != FX_EOF && bad is .None { bad = .Some(.Remote { code, text }) } }
+            other => fail refused(other),
+        }
+    }
+    if bad is .Some(f) { fail f }
+    out
+}
+
+/// Dónde se va escribiendo una copia. El nombre lleva el tamaño y la fecha del origen: si el origen cambió, lo que
+/// quedó a medias es de otro archivo y no se sigue. Devuelve también si se puede seguir una copia cortada.
+pub fn part_name(dest: str, size: u64, mtime: u64) -> (str, bool) {
+    if mtime == 0 || size <= MARGIN || base_name(dest).len() > 190 { ("$dest.bloodyterm-part", false) } else { ("$dest.$size-$mtime.bloodyterm-part", true) }
+}
+
+/// Desde dónde seguir algo que quedó en `len`. El final pudo quedar con huecos, porque hay varios tramos en vuelo:
+/// se descarta todo lo que no estaba confirmado.
+pub fn resume_from(len: u64, total: u64) -> u64 { if len > total || len <= MARGIN + CHUNK { 0 } else { (len - MARGIN) / CHUNK * CHUNK } }
+
+priv fn write_all_at(fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { Fault } {
+    let done: u64 = 0
+    while done < bytes.len {
+        let n = std.sys.Fs.write_at(fd, at + done, bytes[done..bytes.len]) catch { e => fail local_fault(e) }
+        if n == 0 { fail Fault.Local("Could not write the file") }
+        done += n
+    }
+}
+
+/// Lee un tramo de un archivo de este equipo; vacío si no se puede.
+priv fn local_chunk(path: str, at: u64, n: u64 = CHUNK) -> Vec<u8> needs { std.sys.Fs } {
+    let r: Result<std.os.Fd, std.sys.IoError> = try std.sys.Fs.open(path, .Read)
+    match move r {
+        .Err(_) => [],
+        .Ok(fd) => {
+            let got = (try std.sys.Fs.read_exact_at(fd, at, n)).ok()
+            std.sys.Fs.close_quiet(move fd)
+            got ?? Vec.new<u8>()
+        }
+    }
+}
+
+/// Compara el último tramo bueno de los dos lados.
+priv fn Sftp.matches(mut s: Sftp, handle: [u8], at: u64, mine: Vec<u8>) -> bool needs { std.sys.Clock } fails { Fault } {
+    if mine.len() != CHUNK { return false }
+    let r: Result<Vec<Vec<u8>>, Fault> = try s.read_batch(handle, at, 1)
+    match move r { .Ok(list) => list[0] == mine, .Err(.Lost(t)) => fail Fault.Lost(t), .Err(_) => false }
+}
+
+/// Compara todo lo que el servidor tiene desde `since`: donde solo se agrega al final, lo que esté mal ahí quedaría mal.
+priv fn Sftp.whole_tail(mut s: Sftp, handle: [u8], from: str, since: u64, size: u64) -> bool needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    let at = since
+    while at < size {
+        let theirs = s.read_batch(handle, at, 1)?
+        let n = std.num.min(CHUNK, size - at)
+        if theirs[0].len() != n || local_chunk(from, at, n) != theirs[0] { return false }
+        at += n
+    }
+    true
+}
+
+/// Desde dónde seguir la bajada a `part`; cero es de nuevo.
+priv fn Sftp.get_start(mut s: Sftp, handle: [u8], part: str, total: u64) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    let .Some(st) = (try std.sys.Fs.lstat(part)).ok() else { return 0 }
+    if !(st.kind is .File) { return 0 }
+    let at = resume_from(st.len, total)
+    if at > 0 && s.matches(handle, at - CHUNK, local_chunk(part, at - CHUNK))? { at } else { 0 }
+}
+
+/// Lo mismo para la subida de `from`.
+priv fn Sftp.put_start(mut s: Sftp, from: str, part: str, total: u64) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    let old: Result<Option<Attrs>, Fault> = try s.lstat(part)
+    let size: u64 = match old { .Ok(.Some(a)) => if a.mode & 0xF000 is 0 | 0x8000 { a.size } else { 0 }, .Ok(.None) => 0, .Err(.Lost(t)) => fail Fault.Lost(t.clone()), .Err(_) => 0 }
+    let at = resume_from(size, total)
+    // Si en ese lugar hay un enlace, se quita: escribir por él pisaría otro archivo.
+    if at == 0 { if !(old is .Ok(.None)) { let _ = try s.remove(part) }; return 0 }
+    // Hay servidores que dejan escribir y no leer: ahí se empieza de nuevo.
+    let opened: Result<Vec<u8>, Fault> = try s.open_file(part, OPEN_READ)
+    let handle: Vec<u8> = match move opened { .Ok(h) => h, .Err(.Lost(t)) => fail Fault.Lost(t), .Err(_) => return 0 }
+    let same: Result<bool, Fault> = if s.appends { try s.whole_tail(handle.view_of(), from, at - CHUNK, size) } else { try s.matches(handle.view_of(), at - CHUNK, local_chunk(from, at - CHUNK)) }
+    if same is .Err(.Lost(t)) { fail Fault.Lost(t.clone()) }
+    s.shut(handle.view_of())?
+    if same is .Ok(true) { at } else { 0 }
+}
+
+/// Baja `from` a `to`. Escribe en un archivo aparte y lo renombra al final, así un corte nunca
+/// deja un archivo a medias con el nombre bueno; si lo que se corta es la conexión, la próxima vez sigue desde ahí. `tick` recibe lo que va y devuelve falso para cancelar.
+pub fn Sftp.get(mut s: Sftp, from: str, to: str, replace: bool, tick: |u64, u64| -> bool) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    if !replace && (std.sys.Fs.exists(to) catch { e => fail local_fault(e) }) { fail .Exists }
+    let (total, mtime): (u64, u64) = match s.stat(from)? {
+        // Abrir una tubería o un dispositivo podría esperar para siempre.
+        .Some(a) => if a.mode & 0xF000 is 0 | 0x8000 { (a.size, a.mtime) } else { fail Fault.Remote { code: 4, text: "It is not a regular file" } },
+        .None => fail Fault.Remote { code: FX_NO_SUCH_FILE, text: "No such file" },
+    }
+    let handle = s.open_file(from, OPEN_READ)?
+    let (part, keep) = part_name(to, total, mtime)
+    let start: u64 = if keep { s.get_start(handle.view_of(), part, total)? } else { 0 }
+    let result: Result<u64, Fault> = try s.get_into(handle.view_of(), part, start, total, tick)
+    match move result {
+        .Err(f) => {
+            if f is .Lost(_) { if !keep { let _ = try std.sys.Fs.remove(part) }; fail f }
+            let _ = try s.shut(handle.view_of())
+            let _ = try std.sys.Fs.remove(part)
+            fail f
+        }
+        .Ok(n) => {
+            let closed = try s.shut(handle.view_of())
+            if closed is .Err(.Lost(t)) { if !keep { let _ = try std.sys.Fs.remove(part) }; fail Fault.Lost(t) }
+            // Con la fecha del origen se puede saber después si los dos son el mismo.
+            if mtime > 0 {
+                let when = std.time.Timestamp { ns: mtime.to_i64() * 1_000_000_000 }
+                let _ = try std.sys.Fs.set_times(part, .At { value: when }, .At { value: when })
+            }
+            std.sys.Fs.rename(part, to) catch { e => { let _ = try std.sys.Fs.remove(part); fail local_fault(e) } }
+            n
+        }
+    }
+}
+
+priv fn Sftp.get_into(mut s: Sftp, handle: [u8], part: str, start: u64, total: u64, tick: |u64, u64| -> bool) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    // Si en ese lugar hay un enlace, se quita: escribir por él pisaría otro archivo.
+    if start == 0 { let _ = try std.sys.Fs.remove(part) }
+    let fd = std.sys.Fs.open(part, if start == 0 { .Truncate } else { .ReadWriteNoFollow }) catch { e => fail local_fault(e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    if start > 0 { std.sys.Fs.truncate(fd, start) catch { e => fail local_fault(e) } }
+    let at = start
+    let ended = false
+    while !ended {
+        if !tick(at, total) { fail .Cancelled }
+        // Un tramo de más encuentra el final sin otra vuelta.
+        let want = std.num.clamp<u64>(elapsed(at, total) / CHUNK + 1, 1, WINDOW)
+        for d in s.read_batch(handle, at, want)? {
+            if d.is_empty() { ended = true; break }
+            write_all_at(fd, at, d.view_of())?
+            at += d.len()
+            // Una respuesta corta deja un hueco: lo que sigue se vuelve a pedir desde acá.
+            if d.len() < CHUNK { break }
+        }
+    }
+    // Que crezca mientras se copia es normal, como en un registro; que falte algo no.
+    if at < total { fail Fault.Remote { code: 4, text: "The file changed while it was being copied" } }
+    at
+}
+
+/// Sube `from` a `to`, con las mismas garantías que `get`. Al reemplazar conserva los permisos que tenía.
+pub fn Sftp.put(mut s: Sftp, from: str, to: str, replace: bool, tick: |u64, u64| -> bool) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    let st = stat_real(from) catch { e => fail local_fault(e) }
+    if !(st.kind is .File) { fail Fault.Local("It is not a regular file") }
+    let old = s.stat(to)?
+    if old is .Some(a) {
+        if a.is_dir() { fail Fault.Remote { code: 4, text: "There is a folder with that name" } }
+        if !replace { fail .Exists }
+    }
+    // Si el destino es un enlace se reemplaza el archivo al que apunta, no el enlace.
+    let dest = if old is .Some(_) { s.resolve(to)? } else { to.clone() }
+    let mode: u32 = if old is .Some(a) { a.mode & 0xFFF } else { st.mode.to_u32() & 0x1FF }
+    let fd = std.sys.Fs.open(from, .Read) catch { e => fail local_fault(e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    let mtime: u64 = secs_of(st.modified)
+    let (part, keep) = part_name(dest, st.len, mtime)
+    let start: u64 = if keep { s.put_start(from, part, st.len)? } else { 0 }
+    let handle = if start == 0 { s.open_new(part)? } else { s.open_file(part, OPEN_RESUME)? }
+    let result: Result<u64, Fault> = try s.put_from(fd, handle.view_of(), start, st.len, mode, mtime, tick)
+    let closed = try s.shut(handle.view_of())
+    // Un servidor que no respeta el lugar pedido dejaría otro tamaño.
+    if start > 0 && result is .Ok(n) && closed is .Ok(_) && !(s.stat(part)? is .Some(a) && a.size == n) {
+        let _ = try s.remove(part)
+        fail Fault.Remote { code: 4, text: "The server did not continue the copy correctly" }
+    }
+    let bad: Option<Fault> = match (move result, move closed) { (.Err(f), _) => .Some(f), (_, .Err(f)) => .Some(f), _ => .None }
+    if bad is .None { bad = (try s.rename(part, dest, old is .Some(_))).err() }
+    if bad is .Some(f) {
+        if !(f is .Lost(_)) { let _ = try s.remove(part) }
+        fail f
+    }
+    st.len
+}
+
+priv fn Sftp.put_from(mut s: Sftp, fd: std.os.Fd, handle: [u8], start: u64, total: u64, mode: u32, mtime: u64, tick: |u64, u64| -> bool) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    let at = start
+    let ended = false
+    while !ended {
+        if !tick(at, total) { fail .Cancelled }
+        let asks = std.bytes.Bytes.new()
+        let ids: Vec<u32> = []
+        while ids.len() < WINDOW {
+            let block = std.bytes.Bytes.with_capacity(CHUNK)
+            let n = std.sys.Fs.read_at(fd, at, CHUNK, mut block) catch { e => fail local_fault(e) }
+            if n == 0 { ended = true; break }
+            let id = s.fresh()
+            let a = Ask.new(FXP_WRITE, id)
+            a.chunk(handle)
+            a.long(at)
+            a.chunk(block.view_of())
+            let b = Ask.finish(move a)
+            asks.push_bytes(b.view_of())
+            ids.push(id)
+            at += n
+        }
+        if ids.is_empty() { break }
+        s.push(asks.view_of())?
+        s.confirm(ids.view_of())?
+    }
+    if at < total { fail Fault.Local("The file changed while it was being copied") }
+    // Permisos y fecha van por separado: hay servidores que no dejan cambiar uno, y el contenido igual llegó bien.
+    for (flag, x, times) in [(4u32, mode, 1u64), (8u32, mtime.to_u32(), 2u64)] {
+        if flag == 8 && (mtime == 0 || mtime > 0xFFFF_FFFF) { continue }
+        let id = s.fresh()
+        let a = Ask.new(FXP_FSETSTAT, id)
+        a.chunk(handle)
+        a.word(flag)
+        for _ in 0..times { a.word(x) }
+        let r = s.ask(move a, id)?
+        if !(r is .Status { .. }) { fail refused(r) }
+    }
+    at
+}
+
+/// Espera una confirmación por cada pedido, en cualquier orden.
+priv fn Sftp.confirm(mut s: Sftp, ids: [u32]) needs { std.sys.Clock } fails { Fault } {
+    let bad: Option<Fault> = .None
+    for _ in 0..ids.len() {
+        let (id, r) = s.reply()?
+        let known = false
+        for x in ids { if x == id { known = true } }
+        if !known { fail Fault.Lost("The server sent something that is not SFTP") }
+        if (try done(r)).err() is .Some(f) && bad is .None { bad = .Some(f) }
+    }
+    if bad is .Some(f) { fail f }
+}

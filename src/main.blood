@@ -1,0 +1,422 @@
+/// Arranque y bucle principal.
+namespace bloodyterm
+
+priv const FRAME_NS: u64 = 8_000_000
+priv const SPIN_NS: u64 = 100_000_000
+priv const SAVE_NS: u64 = 2_000_000_000
+priv const FIRST_UPDATE_NS: u64 = 10_000_000_000
+priv const UPDATE_NS: u64 = 14_400_000_000_000
+priv const EVENTS: u64 = 256
+priv const IME_CAP: u64 = 4096
+/// El driver de AMD deja un hilo girando al 100 % hasta que la ventana presenta unos 128 cuadros.
+/// Dibujarlos de corrido al abrir (unos 2 s) la deja en reposo de verdad.
+priv const WARMUP_FRAMES: u64 = 140
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess,
+        std.sys.Clock.Live, std.sys.Tty.Live, std.sys.Dns.Live, std.os.Libc, pty.PtySys, ui.WindowHost, ui.desktop.DesktopSys, Win32, Curl, std.tasks.Tasks = std.tasks.PoolTasks,
+    } {
+        provide { ui.desktop.Host.Live } {
+            // Escribirle a un ssh que ya terminó tiene que dar un error, no cerrar la aplicación.
+            std.sys.Process.ignore_sigpipe()
+            let args = std.os.args()
+            // ssh nos llama con su pregunta como único argumento.
+            if args.len() == 1 && std.sys.Env.var("BLOODYTERM_ASK") is .Some(_) { return answer_ssh(args[0]) }
+            if std.sys.Env.var("BLOODYTERM_LINE") is .Some(lang) && args.len() > 0 && args[0].starts_with("--") { return line_main(args.view_of(), lang) }
+            if std.sys.Env.var("BLOODYTERM_FTP") is .Some(key) && args.len() > 0 && args[0] == "--ftp" { return ftp_main(args.view_of(), key) }
+            start(args.view_of())
+        }
+    }
+}
+
+priv fn home_dir() -> str needs { std.sys.Env } {
+    (std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? ".").clone()
+}
+
+/// Carpeta propia de BloodyTerm según la costumbre de cada sistema.
+pub fn data_dir(home: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var("BLOODYTERM_DATA") is .Some(d) && !d.is_empty() { return d.clone() }
+    app_dir(home)
+}
+
+/// Donde el instalador deja las letras; no cambia aunque los datos estén en otro lado.
+priv fn app_dir(home: str) -> str needs { std.sys.Env } {
+    match std.os.target() {
+        .Windows => "${std.sys.Env.var("LOCALAPPDATA") ?? home.clone()}\\BloodyTerm",
+        .MacOs => "$home/Library/Application Support/BloodyTerm",
+        _ => "${std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"}/bloodyterm",
+    }
+}
+
+/// Busca la ventana de BloodyTerm y le saca el borde. Cero fuera de Windows.
+priv fn own_window() -> u64 needs { Win32 } {
+    if std.os.target() is .Windows {
+        let class: [u16; 18] = [66, 108, 111, 111, 100, 85, 105, 87, 105, 110, 100, 111, 119, 67, 108, 97, 115, 115]
+        let name: Vec<u16> = []
+        for c in class { name.push(c) }
+        name.push(0)
+        let mine = Win32.current_process()
+        let at: u64 = 0
+        for _ in 0..64 {
+            at = Win32.find_window(0, at, name.view_of(), 0)
+            if at == 0 { return 0 }
+            let pid: u32 = 0
+            let _ = Win32.window_process(at, mut pid)
+            if pid != mine { continue }
+            let none: u32 = 0xFFFFFFFE
+            let _ = Win32.set_attribute(at, 34u32, mut none, 4u32)
+            return at
+        }
+    }
+    0
+}
+
+/// Le avisa a Windows qué partes de la barra son botones y cuáles mueven la ventana.
+priv fn sync_bar(a: App, mut r: Rig) needs { Win32 } {
+    if std.os.target() is .Windows {
+        if r.hwnd == 0 { return }
+        let flat: Vec<f32> = []
+        // Con un cuadro abierto, toda la barra es de BloodyTerm: un clic lo cierra. La vista de uso la deja para mover.
+        if a.overlay is .Files | .Settings {} else if a.overlay.shown() { flat.append_move([0.0, 0.0, a.win_w, TOP_H]) } else {
+            for b in a.top_bar(.Windows).buttons() { flat.append_move([b.x, b.y, b.w, b.h]) }
+        }
+        if flat == r.bar { return }
+        let _ = Win32.set_titlebar(r.hwnd, TOP_H, 0u32, flat.view_of(), (flat.len() / 4).to_u32())
+        r.bar = move flat
+    }
+}
+
+/// Si quien abrió BloodyTerm ignoraba Ctrl+C, las shells lo heredarían y no se podría cortar nada.
+priv fn allow_ctrl_c() needs { Win32 } {
+    if std.os.target() is .Windows { let _ = Win32.set_ctrl_handler(0, 0i32) }
+}
+
+priv fn restore(mut a: App, mut r: Rig, s: Saved) needs { Sys } {
+    a.sidebar = s.sidebar
+    a.closed = s.closed.clone()
+    for v in s.veins { let _ = open_saved(mut a, mut r, v, s.panes.view_of()) }
+    if a.veins.len() > 0 { go_vein(mut a, mut r, if s.active < a.veins.len() { s.active } else { 0 }) }
+}
+
+priv fn read_ime(sh: ui.Window, kind: u32) -> str needs { ui.WindowHost } {
+    if kind != ui.engine.EV_PREEDIT && kind != ui.engine.EV_COMMIT { return "" }
+    let raw = std.buf.filled<u8>(IME_CAP, 0u8)
+    let n: u64 = {
+        let dst: [u8] = std.buf.slice_u8_mut(mut raw, 0, IME_CAP)
+        if kind == ui.engine.EV_PREEDIT { sh.ime_preedit(mut dst) } else { sh.ime_commit(mut dst) }
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n { out.push_byte(raw.get(i)) }
+    out.into_str_lossy()
+}
+
+/// Primer argumento que sea una carpeta: `bloodyterm .`.
+priv fn folder_arg(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.FsSys } {
+    for i in 0..args.len() {
+        if args[i].starts_with("--") { continue }
+        let p: str = args[i].trim().clone()
+        if p.ends_with("\"") { p = p[0..p.len() - 1].clone() }
+        let here = (try std.sys.cwd()).ok() ?? "."
+        let full = full_path(std.path.host_flavor(), here, p)
+        let .Some(st) = (try stat_real(full)).ok() else { continue }
+        if st.kind is .Dir { return .Some(full) }
+    }
+    .None
+}
+
+/// `p` vista desde `base`; si ya es absoluta queda como está.
+pub fn full_path(flavor: std.path.PathFlavor, base: str, p: str) -> str {
+    std.path.normalize_in(flavor, std.path.join_in(flavor, base, p))
+}
+
+priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys, std.tasks.Tasks } {
+    allow_ctrl_c()
+    let home = home_dir()
+    let data = data_dir(home)
+    let can_write = (try std.sys.Fs.make_dir_all(data)).ok() is .Some(_)
+    let folder = folder_arg(args)
+    if folder is .Some(_) { return open_app(home, data, folder, "", can_write) }
+    // La primera ventana es dueña de la sesión. Las demás arrancan limpias y no la pisan.
+    let session = std.path.join(data, "sesion.json")
+    let lock = (try std.sys.Fs.try_lock_path(session)).ok() ?? .None
+    match move lock {
+        .Some(l) => {
+            // Pases que quedaron de conexiones que nunca los usaron.
+            let _ = try std.sys.Fs.remove_tree(std.path.join(data, "ask"))
+            let code = open_app(home, data, .None, session, can_write)
+            std.sys.Fs.Lock.release(move l)
+            code
+        }
+        .None => open_app(home, data, .None, "", can_write),
+    }
+}
+
+/// Abre la ventana y la atiende hasta que se cierra. Con `session` vacío no restaura ni guarda.
+priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool) -> u8 needs { Sys, Win32, std.sys.FsSys, std.tasks.Tasks } {
+    // Las ventanas sin sesión igual toman el tamaño y la letra de la última.
+    let saved = load(std.path.join(data, "sesion.json"))
+    let (w, h): (f32, f32) = if saved is .Some(s) { (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0)) } else { (1180.0, 740.0) }
+    let (prefs, prefs_ok) = load_prefs(prefs_path(data))
+    let look = look_for(preset_for(prefs.theme, prefs.colors.view_of()), prefs.roundness)
+
+    // Va antes de la ventana: mientras tanto otro hilo prepara la placa de video.
+    let shells = detect_shells()
+    let sh = ui.Window.open(w, h, "BloodyTerm", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 260.0 })
+    if !sh.is_open() { return 1 }
+    let hwnd = own_window()
+    let fonts = font_dir(app_dir(home))
+    // Los paquetes MSIX son de solo lectura y traen los módulos al lado de la app.
+    let modules = std.path.join(app_dir(home), "modules")
+    if std.os.target() is .Windows {
+        let exe = (try std.sys.Process.self_path()).ok() ?? ""
+        if (try std.path.parent_in(.Windows, exe)).ok() is .Some(own) {
+            let bundled = full_path(.Windows, own, "assets/modules")
+            if usable_dir("$bundled\\PSReadLine") { modules = move bundled }
+        }
+    }
+    let faces = bind_faces(mut sh, fonts, prefs)
+    if prefs.zoom != 100 { let _ = sh.set_ui_scale(prefs.zoom * 10) }
+    let mac = std.os.target() is .MacOs
+    let font = prefs.font_size.to_f32()
+    let metrics = measure(sh, faces, font, prefs)
+    let applied = prefs.clone()
+    let (hosts, hosts_ok) = load_hosts(hosts_path(data))
+    // Un archivo que no se entiende se copia aparte antes de que un guardado lo pise.
+    if !hosts_ok { let _ = try std.sys.Fs.copy_file(hosts_path(data), "${hosts_path(data)}.broken") }
+    let (buttons, buttons_ok) = load_buttons(buttons_path(data))
+    if !buttons_ok { let _ = try std.sys.Fs.copy_file(buttons_path(data), "${buttons_path(data)}.broken") }
+    let aliases = config_aliases((try std.sys.Fs.read_text("$home/.ssh/config")).ok() ?? "")
+    let a = App {
+        veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac,
+        prefs: move prefs, look, fonts: [], ui_fonts: [], section: .Appearance, field: .None, capture: .None,
+        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, hosts: move hosts, buttons: move buttons, data: data.clone(), aliases: move aliases, form: HostForm {}, files: Files {}, script: Script.new(), tape: Tape.new(), scripts: list_scripts(data), closed: [], dirs: [], dirs_for: "", overlay: .None, files_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, skip_notes: load_skips(skips_path(data)), hits: [],
+        find: .None, font, metrics, faces, now: std.sys.Clock.now(),
+        toast: "", toast_until: 0, pending: [], dirty: true,
+    }
+    a.cmd.shown = a.prefs.command_window
+    a.cmd.room = a.cmd.shown
+    a.load_commands()
+    let scene = ui.Scene.open<Msg>(1024, w, h)
+    scene.prefer(.Full)
+    let hooks: str = if std.os.target() is .Windows { "" } else { (try write_hooks(data, a.home)).ok() ?? "" }
+    let r = Rig {
+        modules,
+        sh: move sh, scene: move scene, links: [], rx: std.bytes.Bytes.with_capacity(65536), keys: ui.terminal.InputTracker.new(),
+        hooks, data: data.clone(), fonts, applied: move applied, wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
+        last_io: 0, ime: .None, title: "", hwnd, bar: [], quit: false,
+    }
+    if folder is .Some(dir) {
+        new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, dir)
+    } else if saved is .Some(s) && !session.is_empty() && a.prefs.restore_session { restore(mut a, mut r, s) }
+    if a.veins.is_empty() { new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, a.start_folder()) }
+    if !can_write { toast(mut a, a.t1("Cannot write to {}: nothing will be saved", data)) }
+    else if !prefs_ok { toast(mut a, a.t("settings.json is broken: using the defaults")) }
+    else if !hosts_ok { toast(mut a, a.t("hosts.json has errors: a copy was kept as hosts.json.broken")) }
+    else if !buttons_ok { toast(mut a, a.t("buttons.json has errors: a copy was kept as buttons.json.broken")) }
+    run_with_files(mut a, mut r, session)
+    let Rig { sh: win, scene: sc, links, .. } = move r
+    for l in move links { let Link { tty, .. } = move l; let _ = tty.kill_and_close() }
+    sc.close()
+    win.close()
+    0
+}
+
+priv fn clamp(v: f64, lo: f32, hi: f32) -> f32 { std.f32.max(lo, std.f32.min(hi, v.to_f32())) }
+
+/// Algo en pantalla se mueve solo: hay que redibujar aunque no haya eventos.
+priv fn spinning(a: App) -> bool {
+    for p in a.panes { if p.act.pulse(a.now) is .Working { return true } }
+    false
+}
+
+/// Atiende la ventana con el hilo de archivos al lado, y lo termina antes de volver.
+priv fn run_with_files(mut a: App, mut r: Rig, session: str) needs { Sys, Win32, std.tasks.Tasks } {
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
+    let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+    let stop = std.sync.Atomic.new<bool>(false)
+    let pid = std.sync.Atomic.new<u64>(0)
+    // Otro hilo igual, con su conexión, para mirar carpetas mientras el primero copia.
+    let looks: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
+    let seen_news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+    let look_stop = std.sync.Atomic.new<bool>(false)
+    let look_pid = std.sync.Atomic.new<u64>(0)
+    let scripts: std.sync.Channel<ScriptJob> = std.sync.Channel.new<ScriptJob>(0)
+    let script_news: std.sync.Channel<ScriptNews> = std.sync.Channel.new<ScriptNews>(0)
+    let answers: std.sync.Channel<str> = std.sync.Channel.new<str>(0)
+    let script_pid = std.sync.Atomic.new<u64>(0)
+    let stop_scripts = std.sync.Atomic.new<bool>(false)
+    scope {
+        let t = fork { file_worker(jobs, news, stop, pid) }
+        let t2 = fork { file_worker(looks, seen_news, look_stop, look_pid) }
+        let t3 = fork { script_worker(scripts, script_news, answers, stop_scripts, script_pid) }
+        loop_until_quit(mut a, mut r, session, jobs, news, stop, looks, seen_news, look_pid, scripts, script_news, answers, script_pid)
+        stop_scripts.store(true, .SeqCst)
+        std.sync.Channel.close(scripts)
+        stop.store(true, .SeqCst)
+        look_stop.store(true, .SeqCst)
+        std.sync.Channel.close(jobs)
+        std.sync.Channel.close(looks)
+        // Si está esperando a la red, cortar ssh lo despierta.
+        while !t.is_finished() || !t2.is_finished() || !t3.is_finished() {
+            for p in [pid.load(.SeqCst), look_pid.load(.SeqCst), script_pid.load(.SeqCst)] { if p != 0 { let _ = try std.sys.Process.kill(p, 15) } }
+            let _ = try std.tasks.sleep(std.time.millis(10))
+        }
+        std.tasks.Task.join_ok(move t)
+        std.tasks.Task.join_ok(move t2)
+        std.tasks.Task.join_ok(move t3)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move news)
+    std.sync.Channel.release(move looks)
+    std.sync.Channel.release(move seen_news)
+    std.sync.Channel.release(move scripts)
+    std.sync.Channel.release(move script_news)
+    std.sync.Channel.release(move answers)
+}
+
+priv fn loop_until_quit(mut a: App, mut r: Rig, session: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>,
+    looks: std.sync.Channel<Job>, seen_news: std.sync.Channel<News>, look_pid: std.sync.Atomic<u64>,
+    scripts: std.sync.Channel<ScriptJob>, script_news: std.sync.Channel<ScriptNews>, answers: std.sync.Channel<str>, script_pid: std.sync.Atomic<u64>) needs { Sys, Win32 } {
+    let last_draw: u64 = 0
+    let last_save: u64 = 0
+    let stored: str = ""
+    let warned = false
+    let shown = false
+    let frames: u64 = 0
+    let pulses: str = ""
+    let evs = std.buf.filled<ui.engine.HostEvent>(EVENTS, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
+    while r.sh.is_open() && !r.quit {
+        a.now = std.sys.Clock.now()
+        pump(mut a, mut r)
+        if r.quit { break }
+        tend_retries(mut a, mut r)
+        tend_boots(mut a, mut r)
+        tend_logs(mut a)
+        for i in 0..a.panes.len() {
+            if a.panes[i].awaiting_prompt(a.now) { continue }
+            let acts: Vec<ui.terminal.PaneAction> = []
+            let id = a.panes[i].id
+            a.panes[i].state.tick(a.now, mut acts)
+            if acts.len() > 0 { apply(mut a, mut r, id, move acts) }
+        }
+        list_dirs(mut a)
+        pump_look(mut a, looks, seen_news, look_pid)
+        pump_files(mut a, mut r, jobs, news, stop)
+        pump_script(mut a, mut r, scripts, script_news, answers, script_pid)
+        if a.overlay is .Files { a.files_last = true } else if a.overlay is .Settings { a.files_last = false }
+        if a.gliding() { a.dirty = true } else if a.glide.at > 0 { a.glide = Glide {}; a.dirty = true }
+        let visible: Vec<u64> = if a.active < a.veins.len() { a.veins[a.active].tree.leaves() } else { [] }
+        let want = a.dirty || frames < WARMUP_FRAMES || r.scene.wants_frame_now() || r.sh.has_pending_submit()
+        for id in visible {
+            if a.pane_ix(id) is .Some(i) {
+                let s = a.panes[i].state
+                if s.dirty || s.has_pending_snapshot() || s.has_pending_media_sync() { want = true }
+            }
+        }
+        let cursor = a.blinking()
+        if cursor is .Some((_, step)) && step != a.blink { want = true }
+        let since = elapsed(last_draw, a.now)
+        // Los estados cambian con el tiempo aunque no llegue nada.
+        if since >= SPIN_NS {
+            let now_pulses: str = ""
+            for p in a.panes { now_pulses.push(match p.act.pulse(a.now) { .Idle => "i", .Working => "w", .Waiting => "e", .Ended => "x" }) }
+            if now_pulses != pulses { pulses = move now_pulses; want = true }
+            if a.prefs.motion && spinning(a) { want = true }
+            if !a.toast.is_empty() && a.now >= a.toast_until { a.toast = ""; want = true }
+        }
+        if want && since >= FRAME_NS {
+            for id in visible {
+                if a.pane_ix(id) is .Some(i) {
+                    // ConPTY puede entregar el salto de línea y el prompt en lecturas distintas.
+                    // Solo retenemos el cuadro intermedio de este panel, sin frenar el PTY.
+                    if a.panes[i].awaiting_prompt(a.now) { continue }
+                    if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
+                    if a.panes[i].shell is .PowerShell | .Pwsh && !a.panes[i].act.running {
+                        let cwd = a.panes[i].cwd.clone()
+                        filter_prediction(mut a.panes[i].state, cwd)
+                    }
+                    if a.panes[i].state.has_pending_media_sync() { a.panes[i].state.sync_gpu_media(mut r.sh) }
+                    a.panes[i].state.dirty = false
+                }
+            }
+            a.dirty = false
+            // Sin la hora, las transiciones de la escena se quedan en el primer cuadro.
+            if frames == 0 { r.scene.rebase_clock(a.now) } else { r.scene.input_with(mut a, .Tick { now_ns: a.now }, draw, on_msg) }
+            r.scene.invalidate()
+            // El paso se vuelve a mirar: publicar la pantalla puede haber movido el cursor.
+            let faded: Option<(u64, Undimmed)> = match a.blinking() {
+                .Some((i, step)) => { a.blink = step; .Some((i, dim(mut a.panes[i].state, step))) }
+                .None => .None,
+            }
+            let kind = r.scene.step_host_with(a, mut r.sh, draw)
+            if faded is .Some((i, was)) { undim(mut a.panes[i].state, was) }
+            if !(kind is .Idle) || r.sh.has_pending_submit() {
+                let _ = r.sh.present(mut r.scene, kind, r.scene.wants_frame())
+                if !r.sh.has_pending_submit() {
+                    for id in visible { if a.pane_ix(id) is .Some(i) { a.panes[i].state.mark_presented() } }
+                }
+            }
+            last_draw = a.now
+            frames += 1
+            if !shown { r.sh.set_visible(true); shown = true }
+            sync_title(a, mut r)
+            sync_bar(a, mut r)
+            sync_ime(a, mut r)
+            let _ = r.sh.flush_a11y()
+            want = false
+        }
+        if elapsed(last_save, a.now) >= SAVE_NS && !session.is_empty() {
+            last_save = a.now
+            let text = std.json.encode_pretty(snapshot(a))
+            if text != stored {
+                if (try store(session, text)).ok() is .Some(_) { stored = move text }
+                else if !warned { warned = true; toast(mut a, a.t("Could not save the session")) }
+            }
+        }
+        let quiet = elapsed(r.last_io, a.now)
+        let wait: u64 = if want || a.gliding() || r.scene.wants_frame_now() { 1 } else if quiet < 200_000_000 { 1 } else if a.focused { 8 } else { 25 }
+        let n: u64 = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
+            // Así también se redibuja mientras se arrastra el borde de la ventana.
+            r.sh.poll_window(wait, mut into, mut r.scene, ui.OutlineText {}, false)
+        }
+        a.now = std.sys.Clock.now()
+        // El redibujado durante el arrastre consume los avisos de tamaño: se toma de la escena.
+        let (vw, vh) = (r.scene.slab.v.vw, r.scene.slab.v.vh)
+        if vw != a.win_w || vh != a.win_h { resized(mut a, mut r, vw, vh) }
+        for i in 0..n {
+            let ev = evs.get(i)
+            let ime = read_ime(r.sh, ev.kind)
+            on_event(mut a, mut r, ev, ime)
+            on_pending(mut a, mut r)
+            if r.quit { break }
+        }
+    }
+    for i in 0..a.panes.len() { end_log(mut a, i) }
+    if !session.is_empty() && !a.veins.is_empty() { let _ = try store(session, std.json.encode_pretty(snapshot(a))) }
+}
+
+priv fn sync_title(a: App, mut r: Rig) needs { ui.WindowHost } {
+    if a.active >= a.veins.len() { return }
+    let t: str = "${a.vein_title(a.veins[a.active])} · BloodyTerm"
+    if t != r.title { let _ = r.sh.set_title(t); r.title = move t }
+}
+
+/// Le dice al sistema dónde está el cursor, para la ventana de composición de texto.
+priv fn sync_ime(a: App, mut r: Rig) needs { ui.WindowHost } {
+    if !r.sh.has_cap(ui.CAP_IME) { return }
+    let at: Option<ui.Rect> = .None
+    if a.focus_ix() is .Some(i) && !a.overlay.shown() && !a.cmd_typing() {
+        for p in a.placed().panes {
+            if p.pane != a.panes[i].id { continue }
+            if a.panes[i].state.snap.cursor is .Visible { row, col, .. } {
+                let m = a.metrics
+                at = .Some(ui.Rect.new(p.rect.x + m.pad_x + col.to_f32() * m.cell_w, p.rect.y + m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h))
+            }
+        }
+    }
+    if at == r.ime { return }
+    r.ime = at
+    let _ = r.sh.set_ime_cursor(match at { .Some(x) => ui.ImeCursor.at(x, 0u32, 0u32), .None => ui.ImeCursor.inactive() })
+}

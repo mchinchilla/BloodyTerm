@@ -1,0 +1,351 @@
+/// Pantalla de configuración: secciones a la izquierda y opciones a la derecha. Todo se aplica al instante.
+namespace bloodyterm
+
+@derive(Copy, Eq, Show)
+pub enum Section { Appearance, Colors, Terminal, Behavior, Shortcuts }
+
+pub const SECTIONS: [Section; 5] = [.Appearance, .Colors, .Terminal, .Behavior, .Shortcuts]
+
+pub fn Section.label(s: Section) -> str {
+    match s { .Appearance => "Appearance", .Colors => "Colors", .Terminal => "Terminal", .Behavior => "Behavior", .Shortcuts => "Shortcuts" }
+}
+
+/// Campo de la configuración que se escribe a mano.
+@derive(Copy, Eq, Show)
+pub enum Field { Color(u64), Choice(Opt) }
+
+pub const SLOT_NAMES: [str; 21] = [
+    "Background", "Text", "Accent", "Cursor", "Selection", "Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White",
+    "Bright black", "Bright red", "Bright green", "Bright yellow", "Bright blue", "Bright magenta", "Bright cyan", "Bright white",
+]
+
+priv const CONTROL_H: f32 = 30.0
+priv const THEME_H: f32 = 74.0
+
+/// Opciones para elegir: lo que se guarda y lo que se muestra.
+pub fn App.options(a: App, o: Opt) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = match o {
+        .Language => [("en", "English"), ("es", "Español")],
+        .Cursor => [("block", a.t("Block")), ("bar", a.t("Bar")), ("underline", a.t("Underline"))],
+        .Shell => [("", a.t("Automatic"))],
+        .Font => [(FONT_BUNDLED, FONT_BUNDLED)],
+        .UiFont => [(UI_BUNDLED, UI_BUNDLED)],
+        _ => [],
+    }
+    if o is .Shell { for s in a.shells { out.push((s.shell.tag(), s.shell.label())) } }
+    if o is .Font { for f in a.fonts { out.push((f.clone(), f.clone())) } }
+    if o is .UiFont { for f in a.ui_fonts { out.push((f.clone(), f.clone())) } }
+    if o is .Font | .UiFont {
+        let now = a.prefs.choice(o)
+        let known = false
+        for x in out { if x.0 == now { known = true } }
+        if !known { out.push((now.clone(), now)) }
+    }
+    out
+}
+
+pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(ink(a.look.bg)), overlay: true })
+    let nav: f32 = if a.win_w < 720.0 { 136.0 } else { 196.0 }
+    let w = std.f32.min(720.0, a.win_w - nav - 44.0)
+    let side = std.f32.max(16.0, std.f32.floor((a.win_w - nav - w) / 2.0))
+    v.row("settings", ui.Box { style: back, w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: TOP_H, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("nav", ui.Box { w: .Fixed { pt: nav }, h: .Fill, gap: 2.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 4.0, bottom: 14.0 } }) { mut v =>
+            let t = txt(mut v, a.look.text, 17.0, UI_MEDIUM)
+            v.row("h", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", a.t("Settings"), t) }
+            for s in SECTIONS { nav_row(a, mut v, s.label(), a.t(s.label()), a.section == s, .Section(s)) }
+            v.spacer("gap", .Fill, .Fill)
+            nav_row(a, mut v, "data", a.t("Settings file"), false, .OpenData)
+            nav_row(a, mut v, "reset", a.t("Reset everything"), false, .AskReset)
+        }
+        v.scroll("page${a.section}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
+            v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 28.0 } }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                    let t = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+                    v.text("t", a.t(a.section.label()), t)
+                    v.space()
+                    if a.section is .Colors && !a.prefs.colors.is_empty() { chip(a, mut v, "clear", a.t("Reset colors"), .ClearColors) }
+                    if a.section is .Shortcuts && !a.prefs.shortcuts.is_empty() { chip(a, mut v, "keys", a.t("Reset shortcuts"), .ResetKeys) }
+                    chip(a, mut v, "esc", "esc", .Dismiss)
+                }
+                match a.section {
+                    .Appearance => draw_appearance(a, mut v, w),
+                    .Colors => draw_colors(a, mut v, w),
+                    .Terminal => draw_terminal(a, mut v, w),
+                    .Behavior => draw_behavior(a, mut v),
+                    .Shortcuts => draw_shortcuts(a, mut v),
+                }
+            }
+        }
+    }
+    v.describe_dialog()
+}
+
+priv fn nav_row(a: App, mut v: ui.View<Msg>, key: str, label: str, on: bool, msg: Msg) {
+    let st = v.style(ui.Style { radius: a.look.r_small, bg: if on { .Some(ink(a.look.control)) } else { .None }, hover_bg: .Some(ink(a.look.control)), pressed_bg: .Some(ink(a.look.pressed)) })
+    v.row(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        let t = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_UI, UI_REGULAR)
+        v.text("t", label, t)
+    }
+    v.on_click(msg)
+    v.describe(0u8, label)
+}
+
+pub fn chip(a: App, mut v: ui.View<Msg>, key: str, label: str, msg: Msg) {
+    let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(a.look.control)), hover_bg: .Some(ink(a.look.selected)), pressed_bg: .Some(ink(a.look.pressed)) })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let t = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+        v.text("t", label, t)
+    }
+    v.on_click(msg)
+    v.describe(0u8, label)
+}
+
+/// Una opción: nombre y explicación a la izquierda, control a la derecha.
+priv fn line(a: App, mut v: ui.View<Msg>, key: str, title: str, note: str, control: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, min_h: 48.0, align: .Center, gap: 16.0 }) { mut v =>
+        v.col("l", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
+            v.text("t", title, t)
+            if !note.is_empty() {
+                let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+                v.text("n", note, n)
+            }
+        }
+        v.row("c", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0 }) { mut v => control(mut v) }
+    }
+}
+
+priv fn stepper(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str, unit: str) {
+    line(a, mut v, "$o", title, note) { mut v =>
+        step_button(a, mut v, "less", "minus", a.t1("Less: {}", title), .Step(o, -1))
+        v.row("n", ui.Box { w: .Fixed { pt: 74.0 }, h: .Hug, justify: .Center }) { mut v =>
+            let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
+            v.text("t", "${a.prefs.number(o)}$unit", t)
+        }
+        step_button(a, mut v, "more", "plus", a.t1("More: {}", title), .Step(o, 1))
+    }
+}
+
+priv fn step_button(a: App, mut v: ui.View<Msg>, key: str, icon: str, label: str, msg: Msg) {
+    let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)), hover_bg: .Some(ink(a.look.selected)), pressed_bg: .Some(ink(a.look.pressed)) })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: 32.0 }, h: .Fixed { pt: CONTROL_H }, align: .Center, justify: .Center }) { mut v => symbol(mut v, icon, 10.5, a.look.muted) }
+    v.on_click(msg)
+    v.describe(0u8, label)
+}
+
+priv fn toggle(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
+    let on = a.prefs.flag(o) ?? false
+    line(a, mut v, "$o", title, note) { mut v =>
+        let st = v.style(ui.Style { radius: 11.0, animate: a.prefs.motion, bg: .Some(ink(if on { a.look.button } else { a.look.selected })), hover_bg: .Some(ink(if on { a.look.button_hot } else { a.look.pressed })) })
+        v.row("s", ui.Box { style: st, w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: if on { .End } else { .Start }, pad: ui.Insets.xy(3.0, 0.0) }) { mut v =>
+            let knob = v.style(ui.Style { radius: 8.0, animate: a.prefs.motion, bg: .Some(ink(if on { a.look.on_button } else { a.look.muted })) })
+            v.rect("k", ui.Box { style: knob, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } })
+        }
+        v.on_click(.Step(o, 1))
+        v.describe(0u8, title)
+    }
+}
+
+/// Pocas opciones, todas a la vista.
+priv fn segments(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
+    let now = a.prefs.choice(o)
+    line(a, mut v, "$o", title, note) { mut v =>
+        let bar = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)) })
+        v.row("s", ui.Box { style: bar, w: .Hug, h: .Fixed { pt: CONTROL_H }, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0) }) { mut v =>
+            let list = a.options(o)
+            for i in 0..list.len() {
+                let on = list[i].0 == now
+                let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: if on { .Some(ink(a.look.selected)) } else { .None }, hover_bg: .Some(ink(a.look.selected)) })
+                v.row_at("o", i, ui.Box { style: st, w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
+                    let t = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_UI, UI_REGULAR)
+                    v.text("t", list[i].1, t)
+                }
+                v.on_click(.Choose(o, i))
+                v.describe(0u8, list[i].1)
+            }
+        }
+    }
+}
+
+/// Un campo que muestra su valor y se escribe al hacerle clic.
+priv fn text_box(a: App, mut v: ui.View<Msg>, key: str, field: Field, shown: str, hint: str, w: f32) {
+    let on = a.field == .Some(field)
+    let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(if on { a.look.selected } else { a.look.control })), hover_bg: .Some(ink(a.look.selected)), clip_children: true })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: CONTROL_H }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        if on { draw_input(a, mut v, a.query, hint, FONT_UI, w - 24.0) } else {
+            let t = txt(mut v, if shown.is_empty() { a.look.faint } else { a.look.text }, FONT_UI, UI_REGULAR)
+            v.text("t", clip(mut v, if shown.is_empty() { hint } else { shown }, ui.Font.sized(FONT_UI, UI_REGULAR), w - 20.0), t)
+        }
+    }
+    v.on_click(.Edit(field))
+    v.describe(0u8, if shown.is_empty() { hint } else { shown })
+}
+
+/// Letra: las flechas recorren las instaladas y el nombre también se escribe.
+priv fn font_line(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
+    line(a, mut v, "$o", title, note) { mut v =>
+        step_button(a, mut v, "prev", "chevron.left", a.t("Previous font"), .Step(o, -1))
+        text_box(a, mut v, "name", .Choice(o), a.prefs.choice(o), a.t("Font name"), 178.0)
+        step_button(a, mut v, "next", "chevron.right", a.t("Next font"), .Step(o, 1))
+    }
+}
+
+priv fn draw_appearance(a: App, mut v: ui.View<Msg>, w: f32) {
+    draw_themes(a, mut v, w)
+    segments(a, mut v, .Language, a.t("Language"), "")
+    stepper(a, mut v, .Zoom, a.t("Interface size"), a.t("Scales the whole window"), "%")
+    stepper(a, mut v, .Roundness, a.t("Rounded corners"), "", "%")
+    stepper(a, mut v, .SidebarWidth, a.t("Sidebar width"), "", "")
+    font_line(a, mut v, .UiFont, a.t("Interface font"), "")
+    toggle(a, mut v, .Motion, a.t("Animations"), "")
+}
+
+priv fn draw_themes(a: App, mut v: ui.View<Msg>, w: f32) {
+    let list = presets()
+    let per: u64 = if w >= 560.0 { 4 } else { 3 }
+    let cw = std.f32.floor((w - 10.0 * (per - 1).to_f32()) / per.to_f32())
+    v.col("themes", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 12.0 } }) { mut v =>
+        for r in 0..(list.len() + per - 1) / per {
+            v.row_at("r", r, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                for i in r * per..std.num.min(list.len(), (r + 1) * per) { draw_theme(a, mut v, list[i], i, cw) }
+            }
+        }
+    }
+}
+
+priv fn draw_theme(a: App, mut v: ui.View<Msg>, p: Preset, i: u64, w: f32) {
+    let on = a.prefs.theme == p.name
+    // El marco de la elegida es el acento; el de las demás apenas las separa del fondo.
+    let frame = v.style(ui.Style { radius: a.look.r_small * 1.5, bg: .Some(ink(if on { a.look.accent } else { a.look.control })), hover_bg: .Some(ink(if on { a.look.accent } else { a.look.pressed })) })
+    v.col_at("theme", i, ui.Box { style: frame, w: .Fixed { pt: w }, h: .Fixed { pt: THEME_H }, pad: ui.Insets.all(2.0) }) { mut v =>
+        let st = v.style(ui.Style { radius: std.f32.max(0.0, a.look.r_small * 1.5 - 2.0), bg: .Some(ink(p.bg)) })
+        v.col("in", ui.Box { style: st, w: .Fill, h: .Fill, pad: ui.Insets.all(11.0) }) { mut v =>
+            let t = txt(mut v, p.fg, FONT_UI, UI_MEDIUM)
+            v.text("t", clip(mut v, p.name, ui.Font.sized(FONT_UI, UI_MEDIUM), w - 26.0), t)
+            v.space()
+            v.row("dots", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                for c in 0u64..7u64 {
+                    let dot = v.style(ui.Style { radius: 5.0, bg: .Some(ink(if c == 0 { p.accent } else { p.ansi[c] })) })
+                    v.rect("d$c", ui.Box { style: dot, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 } })
+                }
+            }
+        }
+    }
+    v.on_click(.Theme(i))
+    v.describe(0u8, p.name)
+}
+
+/// Unas líneas de ejemplo con la letra y los colores de la terminal.
+priv fn draw_sample(a: App, mut v: ui.View<Msg>, w: f32) {
+    let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
+    let frame = v.style(ui.Style { radius: a.look.r_small * 1.5, bg: .Some(ink(a.look.surface)), clip_children: true })
+    let rows: [[(str, u32); 3]; 4] = [
+        [("~/bloodyterm", p.ansi[4]), (" > ", p.accent), ("git status", p.fg)],
+        [("modified:   ", p.ansi[1]), ("src/theme.blood  ", p.ansi[3]), ("+182", p.ansi[2])],
+        [("if", p.ansi[5]), (" a != b && c >= d => ", p.fg), ("\"ok\"", p.ansi[6])],
+        [("0123456789  ", p.fg), ("Il1| O0  ", p.ansi[7]), ("bright", p.ansi[12])],
+    ]
+    v.col("sample", ui.Box { style: frame, w: .Fixed { pt: w }, h: .Hug, pad: ui.Insets.all(4.0) }) { mut v =>
+        let st = v.style(ui.Style { radius: std.f32.max(0.0, a.look.r_small * 1.5 - 3.0), bg: .Some(ink(p.bg)), clip_children: true })
+        v.col("in", ui.Box { style: st, w: .Fill, h: .Hug, pad: ui.Insets.xy(14.0, 11.0) }) { mut v =>
+            for r in 0u64..4u64 {
+                v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: a.metrics.cell_h }, align: .Center }) { mut v =>
+                    for c in 0u64..3u64 {
+                        let t = txt(mut v, rows[r][c].1, a.font, a.faces.mono)
+                        v.row_ix(c, ui.Box { w: .Hug, h: .Hug }) { mut v => v.text("t", rows[r][c].0, t) }
+                    }
+                }
+            }
+        }
+    }
+    v.decorative()
+}
+
+priv fn draw_colors(a: App, mut v: ui.View<Msg>, w: f32) {
+    draw_sample(a, mut v, w)
+    let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
+    let half = std.f32.floor((w - 24.0) / 2.0)
+    let note = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+    v.row("note", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center }) { mut v => v.text("t", a.t("Click a color to type another one. Leave it empty to use the theme's."), note) }
+    for r in 0u64..11u64 {
+        v.row_at("cr", r, ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, gap: 24.0 }) { mut v =>
+            for c in 0u64..2u64 {
+                // Los once primeros a la izquierda y el resto a la derecha.
+                let i = r + c * 11
+                if i < SLOTS { draw_slot(a, mut v, p, i, half) }
+            }
+        }
+    }
+}
+
+priv fn draw_slot(a: App, mut v: ui.View<Msg>, p: Preset, i: u64, w: f32) {
+    let own = i < a.prefs.colors.len() && !a.prefs.colors[i].is_empty()
+    v.row_at("slot", i, ui.Box { w: .Fixed { pt: w }, h: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+        let ring = v.style(ui.Style { radius: 7.0, bg: .Some(ink(a.look.pressed)) })
+        v.col("ring", ui.Box { style: ring, w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, pad: ui.Insets.all(1.5) }) { mut v =>
+            let st = v.style(ui.Style { radius: 5.5, bg: .Some(ink(p.slot(i))) })
+            v.rect("c", ui.Box { style: st, w: .Fill, h: .Fill })
+        }
+        v.on_click(.Edit(.Color(i)))
+        let t = txt(mut v, if own { a.look.text } else { a.look.muted }, FONT_UI, if own { UI_MEDIUM } else { UI_REGULAR })
+        v.text("n", a.t(SLOT_NAMES[i]), t)
+        v.space()
+        text_box(a, mut v, "v", .Color(i), hex(p.slot(i)), "#RRGGBB", 104.0)
+    }
+}
+
+priv fn draw_terminal(a: App, mut v: ui.View<Msg>, w: f32) {
+    draw_sample(a, mut v, w)
+    v.spacer("s", .Fill, .Fixed { pt: 6.0 })
+    font_line(a, mut v, .Font, a.t("Font"), a.t("Any installed monospace font works"))
+    stepper(a, mut v, .FontSize, a.t("Text size"), "", " pt")
+    stepper(a, mut v, .LineHeight, a.t("Line height"), "", "%")
+    toggle(a, mut v, .Ligatures, a.t("Ligatures"), a.t("Joins signs like != and => in Maple Mono. Other fonts keep their own."))
+    stepper(a, mut v, .Padding, a.t("Margin"), "", " pt")
+    segments(a, mut v, .Cursor, a.t("Cursor"), "")
+    toggle(a, mut v, .CursorBlink, a.t("Blinking cursor"), "")
+    stepper(a, mut v, .DimInactive, a.t("Dim the other panes"), "", "%")
+    stepper(a, mut v, .Scrollback, a.t("Lines to remember"), a.t("For new panes"), "")
+    segments(a, mut v, .Shell, a.t("Shell for new tabs"), a.t("Automatic keeps the one in use"))
+    line(a, mut v, "folder", a.t("Folder for new tabs"), a.t("Empty keeps the one in use")) { mut v =>
+        text_box(a, mut v, "v", .Choice(.StartFolder), short_path(a.prefs.start_folder, a.home, 30), a.t("The one in use"), 246.0)
+    }
+}
+
+priv fn draw_behavior(a: App, mut v: ui.View<Msg>) {
+    toggle(a, mut v, .RestoreSession, a.t("Restore tabs when opening"), a.t("Brings back folders, names and splits"))
+    if !std.os.windows() { toggle(a, mut v, .Reconnect, a.t("Reconnect sessions that drop"), a.t("Never after logging out or a rejected password")) }
+    toggle(a, mut v, .LogSsh, a.t("Record every remote session"), a.t("Saves as text what appears in the terminal, private data included"))
+    line(a, mut v, "logs", a.t("Folder for recordings"), a.t("Empty keeps them with the app data")) { mut v =>
+        text_box(a, mut v, "v", .Choice(.LogFolder), short_path(a.prefs.log_folder, a.home, 30), a.t("App data"), 246.0)
+    }
+    toggle(a, mut v, .ConfirmClose, a.t("Ask before closing something that is running"), "")
+    toggle(a, mut v, .ConfirmPaste, a.t("Ask before pasting several lines"), a.t("Only in shells that would run them one by one"))
+    toggle(a, mut v, .CopyOnSelect, a.t("Copy when selecting"), "")
+    toggle(a, mut v, .RightClickPaste, a.t("Right click copies or pastes"), "")
+    if std.os.windows() {
+        toggle(a, mut v, .Suggestions, a.t("PowerShell suggestions"), a.t("Use local history in new panes. Accept with Tab or Right"))
+    }
+}
+
+priv fn draw_shortcuts(a: App, mut v: ui.View<Msg>) {
+    let note = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+    v.row("note", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v => v.text("t", a.t("Click one and press the new keys. Backspace removes it and Esc cancels."), note) }
+    for i in 0..a.commands.len() {
+        let c = a.commands[i]
+        let on = a.capture == .Some(i)
+        v.row_at("k", i, ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, align: .Center }) { mut v =>
+            let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
+            v.text("t", c.title, t)
+            v.space()
+            let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(if on { a.look.picked } else { a.look.control })), hover_bg: .Some(ink(if on { a.look.picked } else { a.look.selected })) })
+            v.row("b", ui.Box { style: st, w: .Hug, h: .Fixed { pt: 28.0 }, min_w: 128.0, align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                let k = txt(mut v, if on { a.look.accent_text } else if c.keys.is_empty() { a.look.faint } else { a.look.muted }, FONT_UI, UI_REGULAR)
+                v.text("t", if on { a.t("Press the keys") } else if c.keys.is_empty() { a.t("None") } else { c.keys.clone() }, k)
+            }
+            v.on_click(.Capture(i))
+            v.describe(0u8, c.title)
+        }
+    }
+}

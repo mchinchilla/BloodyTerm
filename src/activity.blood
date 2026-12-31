@@ -1,0 +1,114 @@
+/// Estado de cada panel a partir de lo que pasa de verdad en su proceso: marcas de la shell,
+/// salida, título y avisos. Nada de esto se guarda ni sale de la máquina.
+namespace bloodyterm
+
+@derive(Copy, Eq, Show)
+pub enum Pulse {
+    /// La shell está en el prompt.
+    Idle,
+    /// Hay un comando corriendo.
+    Working,
+    /// Un programa espera una respuesta.
+    Waiting,
+    /// El proceso terminó.
+    Ended,
+}
+
+/// Lo que dice el título del programa: los agentes ponen ahí si trabajan o esperan.
+@derive(Copy, Eq, Show)
+pub enum Hint { None, Busy, Ready }
+
+priv const MS: u64 = 1_000_000
+/// Un comando más corto que esto no llega a mostrarse como trabajo.
+pub const SETTLE_NS: u64 = 200 * MS
+/// Una app con interfaz propia que no dibuja en este tiempo está esperando.
+pub const QUIET_NS: u64 = 4_000 * MS
+
+@derive(Copy, Eq, Show)
+pub struct Activity {
+    pub running: bool = false,
+    pub since_ns: u64 = 0,
+    pub last_out_ns: u64 = 0,
+    pub attention: bool = false,
+    pub hint: Hint = .None,
+    pub full_screen: bool = false,
+    /// El programa escondió el cursor: dibuja su propia interfaz aunque no use la pantalla alterna.
+    pub own_ui: bool = false,
+    pub ended: bool = false,
+    pub code: Option<i32> = .None,
+    pub took_ns: u64 = 0,
+    /// Terminó un comando que nadie estaba mirando.
+    pub unseen: bool = false,
+}
+
+pub fn elapsed(from: u64, to: u64) -> u64 { if to > from { to - from } else { 0 } }
+
+pub fn Activity.on_mark(mut a: Activity, mark: Mark, now: u64) {
+    match mark {
+        .Start => a.begin(now),
+        .Prompt => a.finish(.None, now),
+        .End(code) => a.finish(code, now),
+    }
+}
+
+pub fn Activity.begin(mut a: Activity, now: u64) {
+    if a.running { return }
+    a.running = true
+    a.since_ns = now
+    a.last_out_ns = now
+    a.attention = false
+    a.hint = .None
+    a.unseen = false
+}
+
+priv fn Activity.finish(mut a: Activity, code: Option<i32>, now: u64) {
+    if !a.running { return }
+    a.running = false
+    a.code = code
+    a.took_ns = elapsed(a.since_ns, now)
+    a.unseen = a.took_ns > SETTLE_NS
+    a.attention = false
+    a.hint = .None
+}
+
+/// El usuario escribió en el panel: ya vio lo que hubiera que ver.
+pub fn Activity.on_input(mut a: Activity) {
+    a.attention = false
+    a.unseen = false
+}
+
+/// Campana o notificación del programa. En el prompt no significa nada (autocompletado).
+pub fn Activity.on_notice(mut a: Activity) { if a.running { a.attention = true } }
+
+pub fn Activity.pulse(a: Activity, now: u64) -> Pulse {
+    if a.ended { return .Ended }
+    if !a.running || elapsed(a.since_ns, now) < SETTLE_NS { return .Idle }
+    if a.hint is .Busy { return .Working }
+    if a.attention || a.hint is .Ready { return .Waiting }
+    if (a.full_screen || a.own_ui) && elapsed(a.last_out_ns, now) > QUIET_NS { return .Waiting }
+    .Working
+}
+
+/// Claude Code antepone un giro braille al título mientras trabaja y `✳` cuando espera.
+pub fn title_hint(title: str) -> Hint {
+    if title.len() < 3 { return .None }
+    let (a, b, c) = (title.byte(0), title.byte(1), title.byte(2))
+    if a == 0xE2 && b >= 0xA0 && b <= 0xA3 { return .Busy }
+    if a == 0xE2 && b == 0x9C && c == 0xB3 { return .Ready }
+    .None
+}
+
+/// Título de un programa listo para mostrar, o "" si solo repite el nombre de la consola.
+pub fn clean_title(title: str) -> str {
+    let t: str = title.trim()
+    if !(title_hint(t) is .None) { t = t[3..t.len()].trim() }
+    let low = t.lower()
+    if low.contains(".exe") || low == "windows powershell" || low.starts_with("administrador") { return "" }
+    t
+}
+
+/// "4 s", "2 min", "1 h".
+pub fn brief(ns: u64) -> str {
+    let s = ns / 1_000_000_000
+    if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min" } else { "${s / 3600} h" }
+}

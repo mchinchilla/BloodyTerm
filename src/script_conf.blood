@@ -1,0 +1,246 @@
+/// Las sesiones guardadas vistas por un script, con los nombres de opción de SecureCRT. Python traduce los nombres;
+/// acá se decide qué se guarda. Ningún pedido trae ni lleva una contraseña.
+namespace bloodyterm
+
+/// Lo que cambió el script. `set` nombra los campos que valen: el resto queda como está.
+@derive(std.Json)
+pub struct ConfPatch {
+    pub set: Vec<str> = [],
+    pub kind: str = "",
+    pub host: str = "",
+    pub user: str = "",
+    pub port: u64 = 0,
+    pub key: str = "",
+    pub speed: u64 = 0,
+    pub frame: str = "",
+    pub flow: str = "",
+    pub script: str = "",
+    pub lines: u64 = 0,
+    pub log_on: bool = false,
+    pub log_name: str = "",
+    pub log_raw: bool = false,
+    pub log_line: str = "",
+    pub log_daily: bool = false,
+    pub crt: str = "",
+}
+
+/// Las opciones que solo se guardan no pueden hacer crecer el archivo sin límite.
+priv const CONF_MAX: u64 = 65_536
+
+/// Dónde termina lo guardado. `Draft` todavía no tiene equipo: el importador crea la sesión primero y la completa después.
+pub enum ConfEnd { Default(Host), Draft(Host), Session(Host) }
+
+pub fn conf_default_path(data: str) -> str { std.path.join(data, "default_session.json") }
+
+/// La plantilla `Default`. Solo la usan los scripts.
+pub fn load_default(data: str) -> Host needs { std.sys.Fs } {
+    let blank = Host { id: 0, name: "Default", host: "" }
+    let .Some(text) = (try std.sys.Fs.read_text(conf_default_path(data))).ok() else { return blank }
+    let .Some(h) = (try std.json.decode<Host>(text)).ok() else { return blank }
+    if h.host.is_empty() || h.problem().is_empty() { h } else { blank }
+}
+
+/// `Carpeta/Nombre`, como la nombra SecureCRT. Sin nombre es la dirección, y entonces cambia con ella.
+pub fn conf_path(h: Host) -> str { conf_norm(if h.folder.is_empty() { h.title() } else { "${h.folder}/${h.title()}" }) }
+
+pub fn conf_norm(path: str) -> str {
+    let s: str = std.text.replace(path.trim(), "\\", "/").clone()
+    while s.starts_with("/") { s = s[1..s.len()].clone() }
+    s
+}
+
+/// La sesión con esa ruta entera. No alcanza con el nombre suelto: un script pregunta así si ya existe.
+pub fn conf_find(hosts: [Host], drafts: [Host], def: Host, path: str) -> Result<Host, str> {
+    let want: str = conf_norm(path).lower().clone()
+    if want == "default" { return .Ok(def.clone()) }
+    for d in drafts { if conf_path(d).lower() == want { return .Ok(d.clone()) } }
+    let hit: Option<Host> = .None
+    for h in hosts {
+        if conf_path(h).lower() == want {
+            if hit is .Some(_) { return .Err("There are several sessions with that name and folder") }
+            hit = .Some(h.clone())
+        }
+    }
+    let .Some(h) = hit else { return .Err("There is no saved session with that name") }
+    if h.ftp() { .Err("That session has no terminal") } else { .Ok(h.clone()) }
+}
+
+pub fn conf_apply(src: Host, p: ConfPatch) -> Host {
+    let h = src.clone()
+    for f in p.set {
+        match f {
+            "kind" => h.kind = p.kind.clone(),
+            "host" => h.host = p.host.trim().clone(),
+            "user" => h.user = p.user.trim().clone(),
+            "port" => h.port = p.port,
+            "key" => h.key = p.key.clone(),
+            "speed" => h.speed = p.speed,
+            "frame" => h.frame = p.frame.clone(),
+            "flow" => h.flow = p.flow.clone(),
+            "script" => h.script = p.script.clone(),
+            // Los mismos límites que el formulario: si no, después no se podría guardar desde ahí.
+            "lines" => h.lines = if p.lines == 0 { 0 } else { std.num.min(std.num.max(p.lines, KEEP_MIN), KEEP_MAX) },
+            "log_on" => h.log_on = p.log_on,
+            "log_name" => h.log_name = p.log_name.trim().clone(),
+            "log_raw" => h.log_raw = p.log_raw,
+            "log_line" => h.log_line = p.log_line.clone(),
+            "log_daily" => h.log_daily = p.log_daily,
+            "crt" => h.crt = p.crt.clone(),
+            _ => {}
+        }
+    }
+    // Lo que ese protocolo no tiene, igual que al guardarla a mano.
+    if !h.ssh() { h.user = ""; h.key = ""; h.jump = ""; h.tunnels = "" }
+    if h.kind == "serial" { h.port = 0 } else { h.speed = 0; h.frame = ""; h.flow = "" }
+    h
+}
+
+priv fn conf_name_ok(path: str) -> bool {
+    if path.is_empty() || path.len() > 400 { return false }
+    for part in path.split("/") {
+        if part.trim().is_empty() || part == "." || part == ".." { return false }
+        for i in 0..part.len() { if part.byte(i) < 32 || part.byte(i) == 127 { return false } }
+    }
+    true
+}
+
+/// Lo que hay que guardar cuando el script cambia la sesión `from`. `to` es el nombre nuevo, o vacío para la misma.
+pub fn conf_save(hosts: [Host], drafts: [Host], def: Host, from: str, to: str, p: ConfPatch) -> Result<ConfEnd, str> {
+    if p.crt.len() > CONF_MAX { return .Err("Those options are too long") }
+    let src: Host = match conf_find(hosts, drafts, def, from) { .Ok(h) => h.clone(), .Err(e) => return .Err(e) }
+    let h = conf_apply(src, p)
+    let goal: str = conf_norm(if to.is_empty() { from } else { to })
+    if !conf_name_ok(goal) { return .Err("That session name is not valid") }
+    let same = goal.lower() == conf_norm(from).lower()
+    if goal.lower() == "default" {
+        h.id = 0
+        h.name = "Default"
+        h.folder = ""
+        h.secret = false
+        let bad: str = if h.host.is_empty() { "" } else { h.problem() }
+        return if bad.is_empty() { .Ok(.Default(move h)) } else { .Err(bad) }
+    }
+    // Con ese nombre ya hay una: se cambia esa en vez de repetirla.
+    let old: Option<Host> = .None
+    for x in hosts { if conf_path(x).lower() == goal.lower() { if old is .Some(_) { return .Err("There are several sessions with that name and folder") }; old = .Some(x.clone()) } }
+    if old is .Some(o) {
+        if o.ftp() { return .Err("That session has no terminal") }
+        h.id = o.id
+        h.name = o.name.clone()
+        h.folder = o.folder.clone()
+    } else {
+        h.id = 0
+        if !same {
+            let cut: Option<u64> = .None
+            for i in 0..goal.len() { if goal.byte(i) == '/' { cut = .Some(i) } }
+            h.folder = if cut is .Some(c) { goal[0..c].clone() } else { "" }
+            h.name = if cut is .Some(c) { goal[c + 1..goal.len()].clone() } else { goal.clone() }
+        }
+    }
+    // La contraseña es de una dirección: si cambia, no va con la sesión. Mandarla a otro equipo sería regalarla.
+    let kept = src.secret && src.vault_key() == h.vault_key() || old is .Some(o) && o.secret && o.vault_key() == h.vault_key()
+    h.secret = h.ssh() && kept
+    let whole = same && old is .Some(o) && o == src
+    if h.host.is_empty() && !whole { return .Ok(.Draft(move h)) }
+    let bad = h.problem()
+    if bad.is_empty() { .Ok(.Session(move h)) } else { .Err(bad) }
+}
+
+/// El archivo de un script para correr al conectar. Solo los de la carpeta: en la sesión nunca queda un camino.
+priv fn App.conf_script(mut a: App, asked: str) -> Option<str> needs { Sys } {
+    if asked.is_empty() { return .Some("") }
+    a.refresh_scripts()
+    let file: str = (try std.path.file_name(asked)).ok() ?? ""
+    if asked != file && asked != std.path.join(scripts_dir(a.data), file) { return .None }
+    let got = a.script_named(file)
+    if got.is_empty() { .None } else { .Some(got) }
+}
+
+/// Guarda `h` en la lista, nueva o en lugar de la que tenía su número, y lo que dependía de la anterior.
+pub fn store_host(mut a: App, r: Rig, given: Host, old: Option<Host>) -> Host needs { Sys } {
+    let h = given.clone()
+    if a.host_ix(h.id) is .Some(i) {
+        a.hosts[i] = h.clone()
+        for p in 0..a.panes.len() { if a.panes[p].host_id() == h.id { a.panes[p].host = .Some(h.clone()) } }
+    } else {
+        for x in a.hosts { h.id = std.num.max(h.id, x.id) }
+        h.id += 1
+        a.hosts.push(h.clone())
+    }
+    if old is .Some(o) { drop_secret(a, o) }
+    keep_hosts(mut a, r)
+    h
+}
+
+priv fn App.conf_reply(a: App, h: Host, path: str, can: bool) -> ScriptReply {
+    ScriptReply { data: std.json.encode(h), text: path.clone(), title: scripts_dir(a.data), up: can, n: a.prefs.scrollback }
+}
+
+priv fn conf_no(a: App, why: str) -> ScriptReply { ScriptReply { why: "no", text: a.t(why) } }
+
+/// Atiende los pedidos de `Config`.
+pub fn serve_conf(mut a: App, r: Rig, q: ScriptAsk) -> ScriptReply needs { Sys } {
+    match q.op {
+        "conf" => {
+            if q.kind_of == "tab" {
+                let .Some(i) = a.pane_ix(a.script.pane_of(q.pane)) else { return ScriptReply { why: "closed" } }
+                let .Some(h) = a.panes[i].host.clone() else { return ScriptReply { title: scripts_dir(a.data), n: a.prefs.scrollback } }
+                if a.host_ix(h.id) is .Some(k) { return a.conf_reply(a.hosts[k], conf_path(a.hosts[k]), true) }
+                return a.conf_reply(h, h.title(), false)
+            }
+            let got = conf_find(a.hosts.view_of(), a.script.drafts.view_of(), load_default(a.data), q.value)
+            match got {
+                .Ok(h) => { return a.conf_reply(h, conf_path(h), true) }
+                .Err(e) => { return conf_no(a, e) }
+            }
+        }
+        "confs" => {
+            // De a dos: la ruta y la sesión.
+            let rows: Vec<str> = ["Default", std.json.encode(load_default(a.data))]
+            for h in a.hosts { if !h.ftp() { rows.push(conf_path(h)); rows.push(std.json.encode(h)) } }
+            ScriptReply { rows: move rows, text: std.path.join(a.data, "securecrt") }
+        }
+        "confno" => conf_no(a, if q.value == "pass" { "Passwords do not go in the script: save it in the session" } else { "That tab does not come from a saved session" }),
+        "confsave" => {
+            let .Some(p) = (try std.json.decode<ConfPatch>(q.data)).ok() else { return conf_no(a, "Those options are not valid") }
+            if p.set.contains("script") {
+                let .Some(file) = a.conf_script(p.script) else { return conf_no(a, "Only scripts in the BloodyTerm folder can run on connect") }
+                p.script = file
+            }
+            let end = match conf_save(a.hosts.view_of(), a.script.drafts.view_of(), load_default(a.data), q.value, q.text, p) { .Ok(x) => x, .Err(e) => return conf_no(a, e) }
+            let lost = false
+            let now: str = ""
+            match end {
+                .Default(h) => { now = "Default"; if (try store(conf_default_path(a.data), std.json.encode_pretty(h))).ok() is .None { return conf_no(a, "Could not save the sessions") } }
+                .Draft(h) => { now = conf_path(h); a.drop_draft(conf_path(h)); a.script.drafts.push(h.clone()) }
+                .Session(h) => {
+                    now = conf_path(h)
+                    let old: Option<Host> = if a.host_ix(h.id) is .Some(i) { .Some(a.hosts[i].clone()) } else { .None }
+                    if !(old is .Some(o) && o == h) {
+                        lost = old is .Some(o) && o.secret && !h.secret
+                        let _ = store_host(mut a, r, h, old)
+                        if lost {
+                            // Pesa más que el otro aviso.
+                            a.script.lost = true
+                            a.script.told = a.t("The address changed: type the password again")
+                            toast(mut a, a.script.told)
+                        }
+                    }
+                    a.drop_draft(conf_path(h))
+                }
+            }
+            if !lost && !a.script.lost && !q.title.is_empty() && a.script.told.is_empty() {
+                a.script.told = a.t1("Saved, but BloodyTerm does not use: {}", wrap_rows(q.title, 60, 1)[0])
+                toast(mut a, a.script.told)
+            }
+            ScriptReply { text: now }
+        }
+        _ => ScriptReply { why: "unknown" },
+    }
+}
+
+priv fn App.drop_draft(mut a: App, path: str) {
+    let left: Vec<Host> = []
+    for d in a.script.drafts { if conf_path(d).lower() != path.lower() { left.push(d.clone()) } }
+    a.script.drafts = move left
+}

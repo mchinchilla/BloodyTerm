@@ -1,0 +1,123 @@
+namespace bloodyterm
+
+priv fn filled() -> Files {
+    let f = Files { ready: true }
+    f.near.fill("/casa", [Entry { name: "carpeta", dir: true }, Entry { name: "a.txt", dir: false }], 0)
+    f.far.fill("/srv", [Entry { name: "b.txt", dir: false }, Entry { name: "c.txt", dir: false }], 0)
+    f
+}
+
+test "copiar arma las rutas de los dos lados y las carpetas van enteras" {
+    let f = filled()
+    f.near.toggle(0)
+    f.near.toggle(1)
+    assert f.copy_from(.Local) == 2
+    assert f.queue[0] == .PutTree { from: "/casa/carpeta", to: "/srv/carpeta" }
+    assert f.queue[1] == .Put { from: "/casa/a.txt", to: "/srv/a.txt", replace: false }
+    f.far.toggle(0)
+    f.far.toggle(1)
+    f.far.toggle(0)
+    assert f.copy_from(.Remote) == 1
+    assert f.queue[2] == .Get { from: "/srv/c.txt", to: "/casa/c.txt", replace: false }
+    assert f.near.picked.is_empty() && f.far.picked.is_empty() && f.copies() == 3
+}
+
+test "un archivo repetido espera una decisión y no pierde el resto" {
+    let f = filled()
+    f.now = .Some(.Get { from: "/srv/b.txt", to: "/casa/b.txt", replace: false })
+    f.queue.push(.Get { from: "/srv/c.txt", to: "/casa/c.txt", replace: false })
+    assert f.on_news(.Failed(.Exists)) is .Nothing
+    assert f.clashes.len() == 1 && f.clashes[0].name() == "b.txt"
+    // Todavía puede aparecer otro repetido: se pregunta al final.
+    assert !f.should_ask()
+    assert f.queue.len() == 1 && f.now is .None && f.copies() == 2
+}
+
+test "si se corta la conexión se vacía la cola y queda el motivo" {
+    let f = filled()
+    f.now = .Some(.List("/srv"))
+    f.queue.push(.MakeDir("/srv/x"))
+    let _ = f.on_news(.Failed(.Lost("Permission denied")))
+    assert !f.ready && f.trouble == "Permission denied" && f.queue.is_empty() && f.now is .None
+}
+
+test "se actualiza una sola vez, después de la última copia" {
+    let f = filled()
+    f.now = .Some(.MakeDir("/srv/x"))
+    f.queue.push(.Put { from: "/casa/a.txt", to: "/srv/a.txt", replace: false })
+    assert f.on_news(.Done) is .Nothing
+    f.now = .Some(f.queue[0].clone())
+    f.queue = []
+    assert f.on_news(.Done) is .Reload
+}
+
+test "la rueda no pasa de los extremos" {
+    let s = FileSide {}
+    let many: Vec<Entry> = []
+    for i in 0..50 { many.push(Entry { name: "$i", dir: false }) }
+    s.fill("/", move many, 0)
+    s.scroll(-3.0, 10.0)
+    assert s.top == 0.0
+    s.scroll(1000.0, 10.0)
+    assert s.top == 40.0
+    s.scroll(5.0, 80.0)
+    assert s.top == 0.0
+}
+
+test "tamaños" {
+    assert size_text(999, false) == "999 B" && size_text(1000, false) == "1.0 kB" && size_text(999_949, false) == "999.9 kB"
+    assert size_text(1_440_000, true) == "1,4 MB" && size_text(2_000_000_000, false) == "2.0 GB"
+}
+
+/// Espera la próxima novedad que no sea de progreso.
+priv fn next_news(news: std.sync.Channel<News>) -> Option<News> {
+    while true {
+        match news.recv_timeout(10_000_000_000) { .Ok(n) => { if !(n is .Moving { .. }) { return .Some(n) } }, .Err(_) => return .None }
+    }
+    .None
+}
+
+test "el hilo informa el error de ssh y termina al cerrar el canal" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        let stop = std.sync.Atomic.new<bool>(false)
+        let pid = std.sync.Atomic.new<u64>(0)
+        scope {
+            let t = fork { file_worker(jobs, news, stop, pid) }
+            let _ = jobs.send(.List("/"))
+            assert next_news(news) is .Some(.Failed(.Lost(_)))
+            // El puerto 1 de este equipo rechaza la conexión sin salir a la red.
+            let _ = jobs.send(.Open { host: Host { id: 0, name: "", host: "127.0.0.1", port: 1 }, home: "/nonexistent", dir: "", env: [] })
+            assert next_news(news) is .Some(.Failed(.Lost(why))) && why.contains("refused")
+            std.sync.Channel.close(jobs)
+            std.tasks.Task.join_ok(move t)
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move news)
+    }
+}
+
+/// Lo que muestra el servidor del sistema al pedirle `dir`, hablando por el hilo de verdad.
+priv fn first_listing(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
+    let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+    let stop = std.sync.Atomic.new<bool>(false)
+    std.sync.Channel.close(jobs)
+    let out: Option<str> = .None
+    if (try dial()) is .Ok(s) {
+        let link = move s
+        let _ = serve(mut link, dir, jobs, news, stop)
+        Sftp.abort(move link)
+        if news.try_recv() is .Ok(.Listed { dir: got, .. }) { out = .Some(got.clone()) }
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move news)
+    out
+}
+
+test "si la carpeta pedida no existe se abre otra en la misma conexión" {
+    provide { std.sys.Host } {
+        assert first_listing("/no/existe/esto") is .Some(d) && d.starts_with("/") && d != "/no/existe/esto"
+    }
+}

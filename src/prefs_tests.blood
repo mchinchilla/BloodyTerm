@@ -1,0 +1,38 @@
+namespace bloodyterm
+
+test "los números suben y bajan dentro de su rango" {
+    let p = Prefs {}
+    p.step(.LineHeight, true)
+    assert p.line_height == 110
+    p.line_height = 107
+    p.step(.LineHeight, false)
+    assert p.line_height == 105
+    p.roundness = 0
+    p.step(.Roundness, false)
+    assert p.roundness == 0
+    p.font_size = 32
+    p.step(.FontSize, true)
+    assert p.font_size == 32
+}
+
+test "un archivo a medias completa lo que falta y corrige lo imposible" {
+    let p = std.json.decode<Prefs>("{\"theme\":\"Nord\",\"font_size\":900,\"cursor\":\"gato\"}")?
+    p.tidy()
+    assert p.theme == "Nord" && p.font_size == 32 && p.cursor == "block"
+    assert p.language == "en" && p.restore_session
+    assert p.suggestions
+    p.flip(.Suggestions)
+    let saved = std.json.decode<Prefs>(std.json.encode_pretty(p))?
+    assert saved.flag(.Suggestions) == .Some(false)
+}
+
+test "colores y atajos a mano" {
+    let p = Prefs {}
+    p.set_color(2, "#FFFFFF")
+    assert p.colors.len() == 3
+    p.set_color(2, "")
+    assert p.colors.is_empty()
+    p.set_keys("find", "Ctrl+F")
+    p.set_keys("find", "")
+    assert p.shortcuts.len() == 1 && p.shortcuts[0].keys.is_empty()
+}

@@ -1,0 +1,65 @@
+namespace bloodyterm
+
+test "los parámetros del puerto van todos explícitos" {
+    let a = stty_args("/dev/cu.x", 0, "", "", false)
+    assert a[0] == "-f" && a[1] == "/dev/cu.x" && a.contains("9600") && a.contains("cs8") && a.contains("-parenb") && a.contains("-cstopb") && a.contains("-crtscts") && a.contains("-ixon")
+    let b = stty_args("/dev/ttyUSB0", 115200, "7O2", "xonxoff", true)
+    assert b[0] == "-F" && b.contains("115200") && b.contains("cs7") && b.contains("parenb") && b.contains("parodd") && b.contains("cstopb") && b.contains("ixon") && b.contains("ixoff")
+    assert stty_args("/dev/x", 9600, "8E1", "rtscts", true).contains("crtscts")
+}
+
+test "telnet y serie se escriben a mano" {
+    assert parse_target("telnet router") is .Some(h) && h.kind == "telnet" && h.host == "router" && h.port == 0
+    assert parse_target("telnet 10.0.0.1 2001") is .Some(h) && h.port == 2001 && h.address() == "10.0.0.1:2001"
+    assert parse_target("telnet ::1 23") is .Some(h) && h.host == "::1" && h.port == 23
+    assert parse_target("telnet://sw:23/") is .Some(h) && h.kind == "telnet" && h.host == "sw"
+    assert parse_target("/dev/cu.usb-1 115200") is .Some(h) && h.kind == "serial" && h.speed == 115200
+    assert parse_target("ana@web") is .Some(h) && h.ssh() && h.user == "ana"
+    for bad in ["telnet ana@web", "telnet a 0", "telnet -x", "telnet a b c", "/dev/../etc/passwd", "/dev/", "/dev/cu.x 0", "/dev/cu.x abc", "/dev/-x"] { assert parse_target(bad) is .None }
+}
+
+test "una sesión serie o telnet rechaza lo que no va" {
+    let s = Host { id: 1, name: "", host: "/dev/cu.x", kind: "serial" }
+    assert s.problem().is_empty() && s.address() == "/dev/cu.x 9600"
+    assert !Host { frame: "9N1", ..s.clone() }.problem().is_empty() && !Host { frame: "8N3", ..s.clone() }.problem().is_empty()
+    assert !Host { speed: 7, ..s.clone() }.problem().is_empty() && !Host { flow: "x", ..s.clone() }.problem().is_empty()
+    assert !Host { host: "/etc/passwd", ..s.clone() }.problem().is_empty() && !Host { kind: "x", ..s.clone() }.problem().is_empty()
+}
+
+test "editar una sesión de cada tipo la deja igual" {
+    let s = Host { id: 4, name: "consola", folder: "Red", host: "/dev/cu.x", kind: "serial", speed: 115200, frame: "7E1", flow: "rtscts" }
+    assert form_of(s).read() is .Ok(back) && back == s
+    let t = Host { id: 5, name: "sw", host: "10.0.0.2", port: 2001, kind: "telnet" }
+    assert form_of(t).read() is .Ok(back) && back == t
+}
+
+test "al pasar una sesión SSH a telnet no queda nada de SSH" {
+    let f = form_of(Host { id: 5, name: "sw", host: "sw", user: "ana", key: "~/.ssh/k", jump: "salto", tunnels: "D1080", secret: true })
+    f.kind = "telnet"
+    assert f.read() is .Ok(h) && h == Host { id: 5, name: "sw", host: "sw", kind: "telnet" }
+}
+
+test "una lista de sesiones vieja sigue siendo SSH" {
+    let h = std.json.decode<Host>("{\"id\":1,\"name\":\"a\",\"host\":\"web\"}")?
+    assert h.ssh() && h.problem().is_empty()
+}
+
+test "telnet y serie reintentan un corte y no un cierre" {
+    let lost = Retry { up: true, up_ns: 1 }
+    assert lost.line_ended(255, 5, 0) && lost.tries == 1 && lost.line_ended(254, 5, 0) && lost.tries == 2
+    let closed = Retry { up: true, up_ns: 1 }
+    assert !closed.line_ended(1, 5, 0)
+    // Nunca llegó a abrirse.
+    let never = Retry {}
+    assert !never.line_ended(254, 5, 0) && !never.line_ended(255, 5, 0)
+    let r = Retry {}
+    r.hear(std.bytes.of_str(LINE_UP).view_of())
+    assert r.line_up()
+}
+
+test "el pedido de Break sale del medio y lo demás pasa igual" {
+    let (keys, on) = cut_break(std.bytes.of_str("ab${LINE_BREAK}c").view_of())
+    assert on && keys == ['a', 'b', 'c']
+    let (rest, off) = cut_break(std.bytes.of_str("\x1b]7788;x").view_of())
+    assert !off && rest.len() == 8
+}

@@ -1,0 +1,170 @@
+/// Configuración: todo lo que se puede cambiar, sus límites y el archivo donde vive.
+namespace bloodyterm
+
+/// Un atajo cambiado a mano. `keys` vacío deja la acción sin atajo.
+@derive(std.Json, Eq, Show)
+pub struct Bind { pub action: str, pub keys: str }
+
+pub const FONT_BUNDLED: str = "Maple Mono"
+pub const UI_BUNDLED: str = "Vein Sans"
+
+@derive(std.Json, Eq, Show)
+pub struct Prefs {
+    /// "en" o "es".
+    pub language: str = "en",
+    pub theme: str = "Vein",
+    /// Colores cambiados a mano, en el orden de `SLOTS`. Vacío usa el del tema.
+    pub colors: Vec<str> = [],
+    pub roundness: u64 = 100,
+    pub zoom: u64 = 100,
+    pub ui_font: str = "Vein Sans",
+    pub sidebar_width: u64 = 288,
+    pub motion: bool = true,
+    pub font: str = "Maple Mono",
+    pub font_size: u64 = 14,
+    pub line_height: u64 = 107,
+    pub ligatures: bool = true,
+    pub padding: u64 = 14,
+    /// "block", "bar" o "underline".
+    pub cursor: str = "block",
+    pub cursor_blink: bool = true,
+    pub dim_inactive: u64 = 45,
+    pub scrollback: u64 = 20000,
+    /// Etiqueta de la shell para las venas nuevas. Vacío usa la primera encontrada.
+    pub shell: str = "",
+    pub start_folder: str = "",
+    pub restore_session: bool = true,
+    /// Volver a conectar sola una sesión SSH que se cortó.
+    pub reconnect: bool = true,
+    /// Grabar todas las sesiones SSH desde que se abren.
+    pub log_ssh: bool = false,
+    /// Dónde quedan los registros. Vacío usa la carpeta de datos.
+    pub log_folder: str = "",
+    /// Mostrar la barra de botones, cuando hay alguno.
+    pub button_bar: bool = true,
+    /// Mostrar la ventana de comandos.
+    pub command_window: bool = false,
+    pub confirm_close: bool = true,
+    pub confirm_paste: bool = true,
+    pub copy_on_select: bool = false,
+    pub right_click_paste: bool = true,
+    pub suggestions: bool = true,
+    pub shortcuts: Vec<Bind> = [],
+}
+
+/// Una opción con control propio en la pantalla de configuración.
+@derive(Copy, Eq, Show)
+pub enum Opt {
+    Language, Roundness, Zoom, UiFont, SidebarWidth, Motion,
+    Font, FontSize, LineHeight, Ligatures, Padding, Cursor, CursorBlink, DimInactive, Scrollback, Shell, StartFolder,
+    RestoreSession, Reconnect, LogSsh, LogFolder, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste, Suggestions,
+}
+
+/// Rango y paso de las opciones numéricas.
+pub fn Opt.range(o: Opt) -> Option<(u64, u64, u64)> {
+    match o {
+        .Roundness => .Some((0, 150, 25)),
+        .Zoom => .Some((80, 150, 5)),
+        .SidebarWidth => .Some((220, 420, 20)),
+        .FontSize => .Some((8, 32, 1)),
+        .LineHeight => .Some((90, 180, 5)),
+        .Padding => .Some((4, 40, 2)),
+        .DimInactive => .Some((0, 80, 5)),
+        .Scrollback => .Some((1000, 100000, 5000)),
+        _ => .None,
+    }
+}
+
+pub fn Prefs.number(p: Prefs, o: Opt) -> u64 {
+    match o {
+        .Roundness => p.roundness, .Zoom => p.zoom, .SidebarWidth => p.sidebar_width, .FontSize => p.font_size,
+        .LineHeight => p.line_height, .Padding => p.padding, .DimInactive => p.dim_inactive, .Scrollback => p.scrollback, _ => 0,
+    }
+}
+
+priv fn Prefs.set_number(mut p: Prefs, o: Opt, n: u64) {
+    match o {
+        .Roundness => p.roundness = n, .Zoom => p.zoom = n, .SidebarWidth => p.sidebar_width = n, .FontSize => p.font_size = n,
+        .LineHeight => p.line_height = n, .Padding => p.padding = n, .DimInactive => p.dim_inactive = n, .Scrollback => p.scrollback = n, _ => {}
+    }
+}
+
+/// Sube o baja un paso. Cae siempre en un múltiplo del paso, aunque el archivo traiga otro número.
+pub fn Prefs.step(mut p: Prefs, o: Opt, up: bool) {
+    let .Some((lo, hi, by)) = o.range() else { return }
+    let n = std.num.max(lo, std.num.min(hi, p.number(o)))
+    let above = (n + by - 1) / by * by
+    let next = if up { (n / by + 1) * by } else if above >= by { above - by } else { 0 }
+    p.set_number(o, std.num.max(lo, std.num.min(hi, next)))
+}
+
+pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
+    match o {
+        .Motion => .Some(p.motion), .Ligatures => .Some(p.ligatures), .CursorBlink => .Some(p.cursor_blink),
+        .RestoreSession => .Some(p.restore_session), .Reconnect => .Some(p.reconnect), .LogSsh => .Some(p.log_ssh), .ConfirmClose => .Some(p.confirm_close), .ConfirmPaste => .Some(p.confirm_paste),
+        .CopyOnSelect => .Some(p.copy_on_select), .RightClickPaste => .Some(p.right_click_paste),
+        .Suggestions => .Some(p.suggestions), _ => .None,
+    }
+}
+
+pub fn Prefs.flip(mut p: Prefs, o: Opt) {
+    match o {
+        .Motion => p.motion = !p.motion, .Ligatures => p.ligatures = !p.ligatures,
+        .CursorBlink => p.cursor_blink = !p.cursor_blink, .RestoreSession => p.restore_session = !p.restore_session, .Reconnect => p.reconnect = !p.reconnect, .LogSsh => p.log_ssh = !p.log_ssh,
+        .ConfirmClose => p.confirm_close = !p.confirm_close, .ConfirmPaste => p.confirm_paste = !p.confirm_paste,
+        .CopyOnSelect => p.copy_on_select = !p.copy_on_select, .RightClickPaste => p.right_click_paste = !p.right_click_paste,
+        .Suggestions => p.suggestions = !p.suggestions, _ => {}
+    }
+}
+
+/// Opciones que se eligen de una lista: el texto guardado hoy.
+pub fn Prefs.choice(p: Prefs, o: Opt) -> str {
+    match o {
+        .Language => p.language.clone(), .Font => p.font.clone(), .UiFont => p.ui_font.clone(), .Cursor => p.cursor.clone(),
+        .Shell => p.shell.clone(), .StartFolder => p.start_folder.clone(), .LogFolder => p.log_folder.clone(), _ => "",
+    }
+}
+
+pub fn Prefs.choose(mut p: Prefs, o: Opt, v: str) {
+    match o {
+        .Language => p.language = v.clone(), .Font => p.font = v.clone(), .UiFont => p.ui_font = v.clone(), .Cursor => p.cursor = v.clone(),
+        .Shell => p.shell = v.clone(), .StartFolder => p.start_folder = v.clone(), .LogFolder => p.log_folder = v.clone(), _ => {}
+    }
+}
+
+/// Guarda un color a mano; vacío vuelve al del tema.
+pub fn Prefs.set_color(mut p: Prefs, slot: u64, text: str) {
+    while p.colors.len() <= slot { p.colors.push("") }
+    p.colors[slot] = text.clone()
+    while p.colors.len() > 0 && p.colors[p.colors.len() - 1].is_empty() { let _ = try p.colors.pop() }
+}
+
+pub fn Prefs.set_keys(mut p: Prefs, action: str, keys: str) {
+    for i in 0..p.shortcuts.len() {
+        if p.shortcuts[i].action == action { p.shortcuts[i].keys = keys.clone(); return }
+    }
+    p.shortcuts.push(Bind { action: action.clone(), keys: keys.clone() })
+}
+
+/// Vuelve el archivo a algo usable: números dentro de su rango y textos conocidos.
+pub fn Prefs.tidy(mut p: Prefs) {
+    for o in [Opt.Roundness, .Zoom, .SidebarWidth, .FontSize, .LineHeight, .Padding, .DimInactive, .Scrollback] {
+        if o.range() is .Some((lo, hi, _)) { p.set_number(o, std.num.max(lo, std.num.min(hi, p.number(o)))) }
+    }
+    if p.language != "es" { p.language = "en" }
+    if p.cursor != "bar" && p.cursor != "underline" { p.cursor = "block" }
+    if p.font.trim().is_empty() { p.font = FONT_BUNDLED }
+    if p.ui_font.trim().is_empty() { p.ui_font = UI_BUNDLED }
+}
+
+/// Lee la configuración. Sin archivo son los valores de fábrica. Un archivo roto se aparta, para no pisarlo, y avisa.
+pub fn load_prefs(path: str) -> (Prefs, bool) needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return (Prefs {}, true) }
+    let .Some(p) = (try std.json.decode<Prefs>(text)).ok() else {
+        let _ = try std.sys.Fs.rename(path, "$path.broken")
+        return (Prefs {}, false)
+    }
+    let out = move p
+    out.tidy()
+    (move out, true)
+}

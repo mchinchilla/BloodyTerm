@@ -1,0 +1,73 @@
+namespace bloodyterm
+
+priv const S1: u64 = 1_000_000_000
+
+test "el script de la sesión arranca cuando queda quieta" {
+    let up = 100 * S1
+    // Recién entró, sigue escribiendo, y ya quieta con su prompt.
+    assert boot_step(false, up, up, true, false, up + S1 / 10) == .Wait
+    assert boot_step(false, up, up + S1, true, false, up + S1 + S1 / 10) == .Wait
+    assert boot_step(false, up, up + S1, true, false, up + 2 * S1) == .Start
+    // Sin prompt espera un poco más, y con una sesión que no para, tampoco para siempre.
+    assert boot_step(false, up, 0, false, false, up + S1) == .Wait && boot_step(false, up, 0, false, false, up + 3 * S1) == .Start
+    assert boot_step(false, up, up + 11 * S1, true, false, up + 11 * S1) == .Start
+    // Con otro corriendo hace cola; si alguien ya escribe, no corre.
+    assert boot_step(false, up, up, true, true, up + S1) == .Queue && boot_step(true, up, up, true, true, up + S1) == .Drop
+}
+
+test "la contraseña escrita a mano no frena el script, y lo demás sí" {
+    let b = Boot {}
+    b.keys(std.bytes.of_str("cla").view_of(), false)
+    assert b.typed
+    b.keys(std.bytes.of_str("ve\r").view_of(), false)
+    assert !b.typed
+    b.keys(std.bytes.of_str("\r").view_of(), true)
+    assert b.typed
+}
+
+test "no se repite solo si la conexión se cortó enseguida o con el script a medias" {
+    let b = Boot {}
+    b.ended(true, 100 * S1, false, 110 * S1)
+    assert b.cut
+    // Los intentos que no llegan a entrar no lo olvidan; conectar a mano, sí.
+    b.begin(true)
+    b.ended(false, 0, false, 112 * S1)
+    assert b.cut
+    b.begin(false)
+    assert !b.cut
+    b.ended(true, 100 * S1, false, 200 * S1)
+    assert !b.cut
+    b.ended(true, 100 * S1, true, 200 * S1)
+    assert b.cut
+    // No había llegado a arrancar: la próxima corre.
+    let w = Boot { due: true }
+    w.ended(true, 100 * S1, false, 101 * S1)
+    assert !w.cut && !w.due
+}
+
+test "la sesión guarda su script, menos en FTP, y las de antes se siguen leyendo" {
+    let old = std.json.decode<HostBook>("{\"version\":1,\"hosts\":[{\"id\":1,\"name\":\"a\",\"host\":\"web\"}]}")?
+    assert old.hosts[0].script.is_empty()
+    for h in [Host { id: 1, name: "a", host: "web", script: "entrar.py" }, Host { id: 1, name: "a", host: "web", kind: "telnet", script: "entrar.py" }, Host { id: 1, name: "a", host: "/dev/cu.usb", kind: "serial", script: "entrar.py" }] {
+        assert form_of(h).vals[ON_CONNECT] == "entrar" && form_fields(h.kind, true).contains(ON_CONNECT)
+        assert std.json.decode<Host>(std.json.encode(h))? == h
+    }
+    assert !form_fields("ftp", true).contains(ON_CONNECT)
+}
+
+test "el prompt que ya estaba solo lo ve un script que empieza esperando" {
+    let s = Script.start("x", 4, "web$$ ")
+    s.hear(4, std.bytes.of_str("mas").view_of())
+    s.ears[0].before_send()
+    s.until = .Some(100)
+    s.settle(50)
+    assert s.answers[0].data == hex_of(std.bytes.of_str("mas").view_of())
+    let w = Script.start("x", 4, "web$$ ")
+    w.until = .Some(100)
+    w.settle(50)
+    assert w.answers[0].data == hex_of(std.bytes.of_str("web$$ ").view_of())
+    // Ya leído, mandar no descarta lo que llegue después.
+    w.hear(4, std.bytes.of_str("nuevo").view_of())
+    w.ears[0].before_send()
+    assert w.ears[0].heard.len() == 5
+}

@@ -1,0 +1,37 @@
+namespace bloodyterm
+
+test "el formulario separa la dirección pegada en el campo del equipo" {
+    let f = HostForm {}
+    f.vals[2] = "ana@web:2222"
+    assert f.read() is .Ok(h) && h.host == "web" && h.user == "ana" && h.port == 2222
+    f.vals[3] = "root"
+    f.vals[4] = "22"
+    assert f.read() is .Ok(h) && h.user == "root" && h.port == 22
+}
+
+test "el formulario rechaza lo que ssh tomaría por una opción" {
+    let f = HostForm {}
+    assert f.read() is .Err(_)
+    f.vals[2] = "-oProxyCommand=id"
+    assert f.read() is .Err(_)
+    f.vals[2] = "web"
+    f.vals[4] = "0"
+    assert f.read() is .Err(_)
+}
+
+test "editar una sesión y guardarla sin cambios la deja igual" {
+    let h = Host { id: 4, name: "web", folder: "Trabajo", host: "web.lan", user: "ana", port: 2200, key: "~/.ssh/k", jump: "salto", tunnels: "D1080" }
+    assert form_of(h).read() is .Ok(back) && back == h
+}
+
+test "un panel vuelve a la sesión guardada, a la dirección escrita o a ninguna" {
+    let hosts: Vec<Host> = [Host { id: 4, name: "nuevo", host: "web2" }]
+    let old = Host { id: 4, name: "viejo", host: "web1" }
+    assert SavedPane { id: 1, shell: "zsh", cwd: "/", host: 4, to: .Some(old) }.target(hosts.view_of()) is .Some(h) && h.host == "web2"
+    let typed = Host { id: 0, name: "", host: "otro" }
+    assert SavedPane { id: 1, shell: "zsh", cwd: "/", to: .Some(typed) }.target(hosts.view_of()) is .Some(h) && h.host == "otro"
+    let bad = Host { id: 0, name: "", host: "-oProxyCommand=id" }
+    assert SavedPane { id: 1, shell: "zsh", cwd: "/", to: .Some(bad) }.target(hosts.view_of()) is .None
+    let saved = std.json.decode<SavedPane>("{\"id\":1,\"shell\":\"zsh\",\"cwd\":\"/\"}")?
+    assert saved.target(hosts.view_of()) is .None
+}

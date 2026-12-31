@@ -1,0 +1,88 @@
+/// Trae las sesiones SSH guardadas en SecureCRT. Solo lee su carpeta: nunca escribe en ella.
+namespace bloodyterm
+
+pub struct CrtScan {
+    pub hosts: Vec<Host> = [],
+    /// Sesiones que no son SSH: serie, telnet, shell local.
+    pub other: u64 = 0,
+    /// Sin equipo, o con algo que no se entiende.
+    pub bad: u64 = 0,
+}
+
+/// Dónde guarda SecureCRT sus sesiones.
+pub fn crt_dir(home: str) -> str needs { std.sys.Env } {
+    match std.os.target() {
+        .MacOs => "$home/Library/Application Support/VanDyke/SecureCRT/Config/Sessions",
+        .Windows => "${std.sys.Env.var("APPDATA") ?? home}\\VanDyke\\Config\\Sessions",
+        _ => "$home/.vandyke/SecureCRT/Config/Sessions",
+    }
+}
+
+/// Valor de una línea como `S:"Hostname"=web` o `D:"[SSH2] Port"=00000016`.
+priv fn crt_value(text: str, key: str) -> str {
+    let head = "$key="
+    for line in text.lines() { if line.starts_with(head) { return line[head.len()..line.len()].trim().clone() } }
+    ""
+}
+
+/// La sesión de un archivo. `.Ok(.None)` si no es SSH.
+pub fn crt_host(raw: str, name: str, folder: str) -> Result<Option<Host>, str> {
+    // SecureCRT pone una marca invisible al principio, pegada al primer campo.
+    let text: str = if raw.starts_with("\u{feff}") { raw[3..raw.len()].clone() } else { raw.clone() }
+    let kind = crt_value(text, "S:\"Protocol Name\"")
+    if kind.is_empty() { return .Err("Write a valid host") }
+    if kind != "SSH2" { return .Ok(.None) }
+    let h = Host { id: 0, name: name.clone(), folder: folder.clone(), host: crt_value(text, "S:\"Hostname\""), user: crt_value(text, "S:\"Username\"") }
+    let port = crt_value(text, "D:\"[SSH2] Port\"")
+    if !port.is_empty() {
+        // Los números van en hexadecimal.
+        let .Some(n) = (try std.num.parse_u64_radix(port, 16)).ok() else { return .Err("The port goes from 1 to 65535") }
+        h.port = n
+    }
+    let why = h.problem()
+    if why.is_empty() { .Ok(.Some(move h)) } else { .Err(why) }
+}
+
+priv fn scan_into(mut out: CrtScan, root: str, rel: str, depth: u64) needs { std.sys.Fs } {
+    let dir: str = if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }
+    let .Some(list) = (try list_local(dir)).ok() else { out.bad += 1; return }
+    for e in list {
+        if e.dir {
+            if depth < 16 { scan_into(mut out, root, if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }, depth + 1) }
+            continue
+        }
+        // `Default` es la plantilla de las sesiones nuevas y `__FolderData__` el orden de cada carpeta.
+        if !e.name.lower().ends_with(".ini") || e.name == "__FolderData__.ini" || rel.is_empty() && e.name == "Default.ini" { continue }
+        let .Some(text) = (try std.sys.Fs.read_text(std.path.join(dir, e.name))).ok() else { out.bad += 1; continue }
+        let title: str = e.name[0..e.name.len() - 4].clone()
+        match crt_host(text, title, rel) {
+            .Ok(.Some(h)) => out.hosts.push(h.clone()),
+            .Ok(.None) => out.other += 1,
+            .Err(_) => out.bad += 1,
+        }
+    }
+}
+
+/// Lee todas las sesiones de `root` y sus carpetas.
+pub fn scan_crt(root: str) -> CrtScan needs { std.sys.Fs } {
+    let out = CrtScan {}
+    scan_into(mut out, root, "", 0)
+    out
+}
+
+/// Las de `found` cuya dirección todavía no está en `mine`. Así importar dos veces no repite nada,
+/// aunque entretanto se les haya cambiado el nombre o la carpeta.
+pub fn only_new(found: [Host], mine: [Host]) -> Vec<Host> {
+    let out: Vec<Host> = []
+    for f in found {
+        let known = false
+        for m in mine { if same_place(f, m) { known = true; break } }
+        if !known { out.push(f.clone()) }
+    }
+    out
+}
+
+priv fn same_place(a: Host, b: Host) -> bool {
+    let (p, q): (u64, u64) = (if a.port == 0 { 22 } else { a.port }, if b.port == 0 { 22 } else { b.port })
+    a.kind == b.kind && a.host.lower() == b.host.lower() && a.user == b.user && p == q
+}

@@ -1,0 +1,86 @@
+/// El titilar del cursor: se desvanece y vuelve de a poco. Blood solo sabe mostrarlo o esconderlo,
+/// así que se mezcla su color con el de la celda justo antes de dibujar y se devuelve después.
+namespace bloodyterm
+
+priv const HOLD_NS: u64 = 340_000_000
+priv const FADE_NS: u64 = 230_000_000
+priv const GONE_NS: u64 = 260_000_000
+priv const CYCLE_NS: u64 = 1_060_000_000
+/// Tras este rato sin actividad queda encendido, para no gastar en una ventana que nadie usa.
+priv const REST_NS: u64 = 60_000_000_000
+/// Pasos entre apagado y encendido: solo se redibuja cuando cambia de paso.
+pub const BLINK_STEPS: u64 = 12
+
+priv fn smooth(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+
+/// Cuánto se ve el cursor, de 0 a `BLINK_STEPS`. `epoch` es la última tecla y `active` la última actividad.
+pub fn blink_step(now: u64, epoch: u64, active: u64) -> u64 {
+    if now <= epoch { return BLINK_STEPS }
+    let run = now - epoch
+    let rest = std.num.max<u64>(active, epoch) - epoch + REST_NS
+    // Se detiene al empezar un ciclo, cuando ya está encendido: no pega un salto.
+    if run >= (rest / CYCLE_NS + 1) * CYCLE_NS { return BLINK_STEPS }
+    let t = run % CYCLE_NS
+    let k: f32 = if t < HOLD_NS { 1.0 }
+        else if t < HOLD_NS + FADE_NS { 1.0 - (t - HOLD_NS).to_f32() / FADE_NS.to_f32() }
+        else if t < HOLD_NS + FADE_NS + GONE_NS { 0.0 }
+        else { (t - HOLD_NS - FADE_NS - GONE_NS).to_f32() / FADE_NS.to_f32() }
+    std.f32.round(smooth(std.f32.min(1.0, k)) * BLINK_STEPS.to_f32()).to_u64()
+}
+
+/// Panel cuyo cursor se está desvaneciendo y en qué paso va. Nada si no titila o no hay animaciones.
+pub fn App.blinking(a: App) -> Option<(u64, u64)> {
+    if !a.prefs.motion || !a.prefs.cursor_blink { return .None }
+    let i = a.focus_ix()?
+    let s = a.panes[i].state
+    if !s.focused { return .None }
+    if s.snap.cursor is .Visible { blink, .. } && blink { .Some((i, blink_step(a.now, s.blink_epoch_ns, s.last_activity_ns))) } else { .None }
+}
+
+/// Lo que había en el panel antes de mezclar el cursor.
+pub struct Undimmed { on: bool, cursor: Option<vt.Rgb>, text: vt.Rgb }
+
+priv fn blend_part(x: u8, y: u8, k: f32) -> u8 { std.f32.round(x.to_f32() + (y.to_f32() - x.to_f32()) * k).to_u8() }
+
+priv fn blend(from: vt.Rgb, to: vt.Rgb, k: f32) -> vt.Rgb {
+    vt.Rgb.new(blend_part(from.r, to.r, k), blend_part(from.g, to.g, k), blend_part(from.b, to.b, k))
+}
+
+priv fn paint_of(p: vt.Palette, c: vt.Color, base: vt.Rgb) -> vt.Rgb {
+    match c { .Default => base, .Indexed(n) => p.get(.Palette(n)), .Rgb { r, g, b } => vt.Rgb.new(r, g, b) }
+}
+
+/// Letra y fondo de la celda donde está el cursor.
+priv fn under(s: ui.terminal.PaneState) -> (vt.Rgb, vt.Rgb) {
+    let p = s.snap_palette
+    let (fg, bg) = if s.snap_reverse_video { (p.get(.Background), p.get(.Foreground)) } else { (p.get(.Foreground), p.get(.Background)) }
+    let .Visible { row, col, .. } = s.snap.cursor else { return (fg, bg) }
+    if row >= s.snap.rows.len() { return (fg, bg) }
+    let (ink, back) = (fg, bg)
+    for b in s.snap.rows[row].bg_spans { if col >= b.start_col && col < b.end_col { back = paint_of(p, b.color, bg) } }
+    for r in s.snap.rows[row].runs {
+        if col < r.start_col || col >= r.end_col { continue }
+        let (f, g) = (paint_of(p, r.style.fg(), fg), paint_of(p, r.style.bg(), bg))
+        if r.style.has_attr(vt.ATTR_REVERSE) { ink = g; back = f } else { ink = f; back = g }
+    }
+    (ink, back)
+}
+
+/// Deja el cursor en el paso `step` para dibujarlo. Hay que deshacerlo con `undim` apenas se dibuja.
+pub fn dim(mut s: ui.terminal.PaneState, step: u64) -> Undimmed {
+    let was = Undimmed { on: s.cursor_blink_on, cursor: s.snap_palette.cursor_override, text: s.snap_theme.cursor_text }
+    // Si el programa cambió el fondo, Blood no deja elegir la letra de abajo: ahí prende y apaga.
+    let k: f32 = if s.snap_palette.bg_override is .Some(_) { if step * 2 >= BLINK_STEPS { 1.0 } else { 0.0 } } else { step.to_f32() / BLINK_STEPS.to_f32() }
+    s.cursor_blink_on = k > 0.0
+    let (ink, back) = under(s)
+    s.snap_palette.cursor_override = .Some(blend(back, s.snap_palette.get(.Cursor), k))
+    let t = blend(ink, vt.Rgb.new(was.text.r, was.text.g, was.text.b), k)
+    s.snap_theme.cursor_text = vt.Rgb { r: t.r, g: t.g, b: t.b }
+    was
+}
+
+pub fn undim(mut s: ui.terminal.PaneState, was: Undimmed) {
+    s.cursor_blink_on = was.on
+    s.snap_palette.cursor_override = was.cursor
+    s.snap_theme.cursor_text = was.text
+}

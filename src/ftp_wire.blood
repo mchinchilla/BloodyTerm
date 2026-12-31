@@ -1,0 +1,193 @@
+/// FTP sin tocar la red: armar direcciones y órdenes, y entender lo que contesta el servidor.
+namespace bloodyterm
+
+/// Una cosa de una lista. `mode` lleva el tipo y los permisos como en Unix; los permisos en cero son desconocidos.
+@derive(Eq, Show)
+pub struct FtpItem { pub name: str, pub mode: u32, pub size: u64 = 0, pub mtime: u64 = 0 }
+
+pub const IS_DIR: u32 = 0x4000
+pub const IS_LINK: u32 = 0xA000
+pub const IS_FILE: u32 = 0x8000
+
+pub fn FtpItem.kind(i: FtpItem) -> u32 { i.mode & 0xF000 }
+
+/// Un camino que se puede mandar: un salto de renglón sería otra orden.
+pub fn ftp_path_ok(p: str) -> bool {
+    if !p.starts_with("/") { return false }
+    for i in 0..p.len() { if p.byte(i) < 32 || p.byte(i) == 127 { return false } }
+    true
+}
+
+priv fn percent(s: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let out: str = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '-' || b == '.' || b == '_' || b == '~' || b == '/' { out.push(s[i..i + 1]) }
+        else { let n = b.to_u64(); out.push("%"); out.push(digits[n / 16..n / 16 + 1]); out.push(digits[n % 16..n % 16 + 1]) }
+    }
+    out
+}
+
+/// Dirección de `path`, que siempre es completo. En las direcciones FTP la primera barra no cuenta, así que va escrita como `%2F`.
+pub fn ftp_url(tls: str, host: str, port: u64, path: str, dir: bool) -> str {
+    let h: str = if host.contains(":") { "[${host.replace("%", "%25")}]" } else { host.clone() }
+    let p = percent(path[1..path.len()])
+    let end = if dir && !p.is_empty() && !p.ends_with("/") { "/" } else { "" }
+    "${if tls == "implicit" { "ftps" } else { "ftp" }}://$h:$port/%2F$p$end"
+}
+
+/// Días desde 1970 de una fecha del calendario.
+priv fn days_of(y: u64, m: u64, d: u64) -> u64 {
+    let yy = if m <= 2 { y - 1 } else { y }
+    let mm = if m <= 2 { m + 9 } else { m - 3 }
+    yy * 365 + yy / 4 - yy / 100 + yy / 400 + (mm * 153 + 2) / 5 + d - 1 - 719468
+}
+
+priv fn number(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 19 { return .None }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return .None } }
+    (try std.num.parse_u64(s)).ok()
+}
+
+/// `AAAAMMDDhhmmss`, en hora universal, a segundos. Cero si no es una fecha.
+pub fn ftp_time(text: str) -> u64 {
+    let s: str = text.trim().clone()
+    if s.len() < 14 || number(s[0..14]) is .None || s.len() > 14 && s.byte(14) != '.' { return 0 }
+    let v: Vec<u64> = []
+    for (a, b) in [(0u64, 4u64), (4, 6), (6, 8), (8, 10), (10, 12), (12, 14)] { v.push(number(s[a..b]) ?? 0) }
+    if v[0] < 1970 || v[1] < 1 || v[1] > 12 || v[2] < 1 || v[2] > 31 || v[3] > 23 || v[4] > 59 || v[5] > 60 { return 0 }
+    days_of(v[0], v[1], v[2]) * 86400 + v[3] * 3600 + v[4] * 60 + v[5]
+}
+
+priv fn pad(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn ftp_stamp(secs: u64) -> str {
+    let d = std.time.utc(std.time.Timestamp { ns: secs.to_i64() * 1_000_000_000 })
+    "${d.date.year}${pad(d.date.month.to_u64())}${pad(d.date.day.to_u64())}${pad(d.time.hour.to_u64())}${pad(d.time.minute.to_u64())}${pad(d.time.second.to_u64())}"
+}
+
+/// Un renglón de MLSD o MLST: `type=file;size=5;modify=20240102030405; nombre`. `.None` si es la carpeta misma o no se entiende.
+pub fn parse_facts(line: str) -> Option<FtpItem> {
+    let .Some(cut) = (try line.find(" ")).ok() else { return .None }
+    let out = FtpItem { name: line[cut + 1..line.len()].clone(), mode: 0 }
+    let facts: str = line[0..cut].clone()
+    for f in facts.split(";") {
+        let .Some(eq) = (try f.find("=")).ok() else { continue }
+        let (k, v): (str, str) = (f[0..eq].lower(), f[eq + 1..f.len()].clone())
+        if k == "type" {
+            let t = v.lower()
+            if t == "cdir" || t == "pdir" { return .None }
+            out.mode |= if t == "dir" { IS_DIR } else if t == "file" { IS_FILE } else if t.contains("link") { IS_LINK } else { 0x1000u32 }
+        } else if k == "size" { out.size = number(v) ?? 0 }
+        else if k == "modify" { out.mtime = ftp_time(v) }
+        else if k == "unix.mode" {
+            let n: u32 = 0
+            for i in 0..v.len() { if v.byte(i) >= '0' && v.byte(i) <= '7' && n < 4096 { n = n * 8 + (v.byte(i) - '0').to_u32() } }
+            out.mode |= n & ALL_BITS
+        }
+    }
+    if out.name.is_empty() || out.mode & 0xF000 == 0 { .None } else { .Some(move out) }
+}
+
+/// Lugar de cada palabra en `s`: dónde empieza y dónde termina.
+priv fn words_at(s: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < s.len() {
+        while i < s.len() && s.byte(i) == ' ' { i += 1 }
+        let a = i
+        while i < s.len() && s.byte(i) != ' ' { i += 1 }
+        if i > a { out.push((a, i)) }
+    }
+    out
+}
+
+priv const MONTHS: str = "jan feb mar apr may jun jul aug sep oct nov dec"
+
+/// Un renglón de LIST, como `ls -l` o como el `dir` de Windows. La fecha no se usa: no dice en qué hora está.
+/// `.None` si no se entiende; quien llama tiene que contarlo, porque un archivo que no se ve parece uno que no está.
+pub fn parse_list(line: str) -> Option<FtpItem> {
+    let w = words_at(line)
+    if w.len() < 4 { return .None }
+    let first: str = line[w[0].0..w[0].1].clone()
+    if first.byte(0) >= '0' && first.byte(0) <= '9' {
+        // 01-02-24  10:00AM  <DIR>  nombre
+        if std.text.count(first, "-") != 2 { return .None }
+        let what: str = line[w[2].0..w[2].1].clone()
+        let name: str = line[w[3].0..line.len()].clone()
+        if what == "<DIR>" { return .Some(FtpItem { name, mode: IS_DIR }) }
+        if what.starts_with("<") { return .Some(FtpItem { name, mode: IS_LINK }) }
+        let .Some(n) = number(what) else { return .None }
+        return .Some(FtpItem { name, mode: IS_FILE, size: n })
+    }
+    if first.len() < 10 { return .None }
+    let mode: u32 = match first.byte(0) { 'd' => IS_DIR, '-' => IS_FILE, 'l' => IS_LINK, _ => 0x1000 }
+    for i in 1..10u64 {
+        let b = first.byte(i)
+        if b != '-' && b != 'S' && b != 'T' { mode |= 1u32 << (9 - i).to_u32() }
+        // setuid, setgid y sticky van en el lugar de cada `x`.
+        if i % 3 == 0 && (b == 's' || b == 'S' || b == 't' || b == 'T') { mode |= 1u32 << (12 - i / 3).to_u32() }
+    }
+    // El tamaño va justo antes de la fecha, y entre medio puede faltar el grupo.
+    for i in 2..w.len() {
+        let t = line[w[i].0..w[i].1].lower()
+        let ends: u64 = 0
+        if t.len() == 3 && MONTHS.contains(t) && i + 3 < w.len() && number(line[w[i + 1].0..w[i + 1].1]) is .Some(_) { ends = i + 2 }
+        else if t.len() == 10 && t.byte(4) == '-' && t.byte(7) == '-' && i + 2 < w.len() { ends = i + 1 }
+        if ends == 0 { continue }
+        let size = number(line[w[i - 1].0..w[i - 1].1])
+        if size is .None && mode & 0xF000 == IS_FILE { return .None }
+        // Un solo espacio separa la fecha del nombre: los demás son del nombre.
+        let at = w[ends].1 + 1
+        if at >= line.len() { return .None }
+        let name: str = line[at..line.len()].clone()
+        if mode & 0xF000 == IS_LINK && (try name.find(" -> ")).ok() is .Some(k) { name = name[0..k].clone() }
+        return .Some(FtpItem { name, mode, size: size ?? 0 })
+    }
+    .None
+}
+
+/// Lo que se habló con el servidor después de la orden `verb`: los renglones de su respuesta, sin la marca.
+pub fn replies_to(said: str, verb: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let on = false
+    for raw in said.split("\n") {
+        let l: str = if raw.ends_with("\r") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+        if l.starts_with(">") { on = l.starts_with(">$verb"); if on { out = [] } }
+        else if on && l.starts_with("<") { out.push(l[1..l.len()].clone()) }
+    }
+    out
+}
+
+/// Código de una respuesta; cero si no hay.
+pub fn reply_code(lines: Vec<str>) -> u64 {
+    if lines.is_empty() { return 0 }
+    let l = lines[lines.len() - 1]
+    if l.len() < 3 { 0 } else { number(l[0..3]) ?? 0 }
+}
+
+/// Lo último que dijo el servidor, sin el código.
+pub fn last_words(said: str) -> (u64, str) {
+    let out: (u64, str) = (0, "")
+    for raw in said.split("\n") {
+        if !raw.starts_with("<") || raw.len() < 5 { continue }
+        if number(raw[1..4]) is .Some(n) { out = (n, raw[4..raw.len()].trim().clone()) }
+    }
+    out
+}
+
+/// Qué sabe hacer el servidor, según FEAT.
+@derive(Copy, Eq, Show)
+pub struct FtpKnows { pub mlst: bool = false, pub mfmt: bool = false, pub mdtm: bool = false }
+
+pub fn parse_feat(lines: Vec<str>) -> FtpKnows {
+    let k = FtpKnows {}
+    for l in lines {
+        let t = l.trim().upper()
+        if t.starts_with("MLST") { k.mlst = true }
+        if t.starts_with("MFMT") { k.mfmt = true }
+        if t.starts_with("MDTM") { k.mdtm = true }
+    }
+    k
+}

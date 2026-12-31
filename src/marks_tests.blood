@@ -1,0 +1,23 @@
+namespace bloodyterm
+
+priv fn scan(parts: [str]) -> Vec<Mark> {
+    let m = MarkScan.new()
+    let out: Vec<Mark> = []
+    for p in parts { feed_marks(mut m, std.bytes.of_str(p).view_of(), mut out) }
+    out
+}
+
+test "marcas con BEL y con ST" {
+    assert scan(["\x1b]133;A\x07PS> \x1b]133;B\x07"]) == [Mark.Prompt, Mark.Prompt]
+    assert scan(["\x1b]133;C\x1b\\hola\x1b]133;D;3\x1b\\"]) == [Mark.Start, Mark.End(.Some(3))]
+    assert scan(["\x1b]133;D\x1b\\"]) == [Mark.End(.None)]
+}
+
+test "una marca partida entre lecturas" {
+    assert scan(["\x1b", "]13", "3;D;1", "\x07"]) == [Mark.End(.Some(1))]
+}
+
+test "otros OSC no generan marcas" {
+    assert scan(["\x1b]0;133;A\x07\x1b[31m133;C"]).len() == 0
+    assert scan(["\x1b]0;un titulo larguisimo que supera los treinta y dos bytes\x07\x1b]133;C\x07"]) == [Mark.Start]
+}

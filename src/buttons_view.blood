@@ -1,0 +1,158 @@
+/// La barra de botones, debajo de los paneles, y el cuadro para crearlos o cambiarlos.
+namespace bloodyterm
+
+pub const KEYS_H: f32 = 34.0
+priv const GAP: f32 = 6.0
+priv const LABEL_MAX: f32 = 180.0
+/// Renglones del comando que muestra el cuadro.
+priv const LINES_MAX: u64 = 8
+
+pub struct ButtonForm {
+    /// Cero es un botón nuevo.
+    pub id: u64 = 0,
+    pub vals: Vec<str> = ["", "", ""],
+    /// Corre un script en vez de enviar un comando.
+    pub runs: bool = false,
+    /// Campo que recibe el teclado: 0 el nombre, 1 el comando, 2 el script.
+    pub at: u64 = 0,
+    pub enter: bool = true,
+    pub ask: bool = false,
+}
+
+pub fn button_form(b: SavedButton) -> ButtonForm { ButtonForm { id: b.id, vals: [b.name.clone(), b.text.clone(), script_title(b.script)], runs: !b.script.is_empty(), at: if b.script.is_empty() { 1 } else { 2 }, enter: b.enter, ask: b.ask } }
+
+pub fn ButtonForm.read(f: ButtonForm) -> SavedButton {
+    SavedButton { id: f.id, name: f.vals[0].trim().clone(), text: if f.runs { "" } else { trim_lines(f.vals[1]) }, enter: f.enter, ask: f.ask }
+}
+
+pub fn App.bar_shown(a: App) -> bool { a.prefs.button_bar && !a.buttons.is_empty() }
+
+pub fn draw_bar(a: App, mut v: ui.View<Msg>) {
+    if !a.bar_shown() { return }
+    let body = a.body()
+    let top = body.y + body.h + (if a.cmd.room { CMD_H } else { 0.0 }) + (if a.cast.is_empty() { 0.0 } else { CAST_H })
+    let font = ui.Font.sized(FONT_SMALL, UI_REGULAR)
+    let names: Vec<str> = []
+    let widths: Vec<f32> = []
+    for b in a.buttons {
+        let name = clip(mut v, b.title(), font, LABEL_MAX)
+        widths.push(v.measure_text(name, font) + 16.0)
+        names.push(move name)
+    }
+    let more = v.measure_text("+${a.buttons.len()}", font) + 16.0
+    let n = fit_count(widths.view_of(), GAP, body.w - 20.0 - BUTTON_W * 2.0 - GAP * 2.0, more)
+    v.col("bar_at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: body.x, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ink(a.look.surface)), clip_children: true })
+        v.row("bar", ui.Box { style: st, w: .Fill, h: .Fixed { pt: KEYS_H }, align: .Center, gap: GAP, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            for i in 0..n { draw_key(a, mut v, a.buttons[i], names[i]) }
+            if n < names.len() { chip(a, mut v, "more", "+${names.len() - n}", .BtnMore) }
+            v.space()
+            v.row("tools", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                icon_button(a, mut v, "edit", if a.bar_edit { "xmark" } else { "square.and.pencil" }, a.t(if a.bar_edit { "Stop editing buttons" } else { "Edit buttons" }), .BtnMode)
+                icon_button(a, mut v, "add", "plus", a.t("New button"), .Do(.NewButton))
+            }
+        }
+    }
+}
+
+priv fn draw_key(a: App, mut v: ui.View<Msg>, b: SavedButton, name: str) {
+    let edit = a.bar_edit
+    let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(if edit { a.look.picked } else { a.look.control })), hover_bg: .Some(ink(a.look.selected)), pressed_bg: .Some(ink(a.look.pressed)) })
+    v.row_at("key", b.id, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let t = txt(mut v, a.look.text, FONT_SMALL, UI_REGULAR)
+        v.text("t", name, t)
+    }
+    v.on_click(if edit { .BtnEdit(b.id) } else { .Do(.Button(b.id)) })
+    v.describe(0u8, if edit { a.t1("Edit {}", b.title()) } else { b.title() })
+}
+
+pub fn draw_switch(a: App, mut v: ui.View<Msg>, key: str, title: str, on: bool, msg: Msg) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+        let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
+        v.text("t", title, t)
+        v.space()
+        let st = v.style(ui.Style { radius: 11.0, animate: a.prefs.motion, bg: .Some(ink(if on { a.look.button } else { a.look.selected })) })
+        v.row("s", ui.Box { style: st, w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: if on { .End } else { .Start }, pad: ui.Insets.xy(3.0, 0.0) }) { mut v =>
+            let knob = v.style(ui.Style { radius: 8.0, bg: .Some(ink(if on { a.look.on_button } else { a.look.muted })) })
+            v.rect("k", ui.Box { style: knob, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } })
+        }
+    }
+    v.on_click(msg)
+    v.describe(0u8, title)
+}
+
+pub fn draw_button_form(a: App, mut v: ui.View<Msg>, seen: f32) {
+    let w = std.f32.min(560.0, a.win_w - 32.0)
+    let f = a.bform
+    panel(a, mut v, seen, w, std.f32.min(70.0, a.win_h * 0.08)) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            v.text("h", a.t(if f.id == 0 { "New button" } else { "Edit button" }), h)
+            v.row("kind", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                pick_chip(a, mut v, 0, a.t("Command"), !f.runs, .BtnKind(false))
+                pick_chip(a, mut v, 1, a.t("Script"), f.runs, .BtnKind(true))
+            }
+            let what: u64 = if f.runs { 2 } else { 1 }
+            for i in [0u64, what] {
+                let on = f.at == i
+                v.row_at("bf", i, ui.Box { w: .Fill, h: .Hug, align: .Start }) { mut v =>
+                    let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+                    v.row("l", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fixed { pt: 34.0 }, align: .Center }) { mut v => v.text("t", a.t(if i == 0 { "Name" } else if i == 1 { "Command" } else { "Script" }), t) }
+                    let st = v.style(ui.Style { bg: .Some(ink(if on { a.look.bg } else { a.look.control })), radius: a.look.r_small, clip_children: true })
+                    v.col("f", ui.Box { style: st, w: .Fill, h: .Hug, min_h: 34.0, justify: .Center, gap: 3.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v => draw_lines(a, mut v, f.vals[i], a.t(if i == 0 { "Optional" } else if i == 1 { "What you would type in the terminal" } else { "Type part of the name" }), on, w - 170.0) }
+                    v.on_click(.BtnAt(i))
+                    v.describe(0u8, a.t(if i == 0 { "Name" } else if i == 1 { "Command" } else { "Script" }))
+                }
+            }
+            let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            if f.runs {
+                draw_script_picks(a, mut v, f.vals[2], 100.0, w - 180.0, 6, false)
+                v.text("n1", a.t(if a.scripts.is_empty() { "There are no scripts yet. You can record one from the command palette." } else { "It runs only in the pane you are using." }), n)
+            } else {
+                v.text("n1", a.t("Shift+Enter adds a line. Pasting keeps the lines."), n)
+                v.text("n2", a.t("It is saved unencrypted: do not write passwords here."), n)
+                draw_switch(a, mut v, "enter", a.t("Press Enter at the end"), f.enter, .BtnEnter)
+            }
+            draw_switch(a, mut v, "ask", a.t(if f.runs { "Ask before running" } else { "Ask before sending" }), f.ask, .BtnAsk)
+            v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                if f.id != 0 {
+                    icon_button(a, mut v, "left", "chevron.left", a.t("Move left"), .BtnMove(-1))
+                    icon_button(a, mut v, "right", "chevron.right", a.t("Move right"), .BtnMove(1))
+                    chip(a, mut v, "drop", a.t("Delete button"), .BtnDrop)
+                }
+                v.space()
+                button(a, mut v, "no", a.t("Cancel"), false, .Dismiss)
+                button(a, mut v, "yes", a.t("Save"), true, .Accept)
+            }
+        }
+    }
+}
+
+/// Los scripts que tienen lo escrito en el nombre, para elegir con un clic.
+pub fn draw_script_picks(a: App, mut v: ui.View<Msg>, typed: str, left: f32, room: f32, most: u64, form: bool) {
+    let want: str = script_title(typed.trim()).lower().clone()
+    let shown: u64 = 0
+    for i in 0..a.scripts.len() {
+        if shown == most || a.scripts[i].name.lower() == want || !a.scripts[i].name.lower().contains(want) { continue }
+        shown += 1
+        v.row_at("pick_script", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let name = clip(mut v, a.scripts[i].name, ui.Font.sized(FONT_SMALL, UI_REGULAR), room)
+            chip(a, mut v, "use", name, if form { .FormScript(i) } else { .BtnScript(i) })
+        }
+    }
+}
+
+/// Un texto de varios renglones con el cursor al final. Si son muchos se ven los últimos.
+priv fn draw_lines(a: App, mut v: ui.View<Msg>, text: str, hint: str, on: bool, w: f32) {
+    let rows: Vec<str> = []
+    for l in text.split("\n") { rows.push(l.clone()) }
+    let first: u64 = if rows.len() > LINES_MAX { rows.len() - LINES_MAX } else { 0 }
+    for i in first..rows.len() {
+        v.row_at("ln", i, ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
+            if on && i + 1 == rows.len() { draw_input(a, mut v, rows[i], if text.is_empty() { hint } else { "" }, 13.0, w) } else {
+                let t = txt(mut v, if text.is_empty() { a.look.faint } else { a.look.text }, 13.0, UI_REGULAR)
+                v.text("t", clip(mut v, if text.is_empty() { hint } else { rows[i] }, ui.Font.sized(13.0, UI_REGULAR), w), t)
+            }
+        }
+    }
+}

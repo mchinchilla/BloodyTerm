@@ -1,0 +1,257 @@
+/// Permisos: qué se ve de lo marcado, qué se pide cambiar y cómo se cambia.
+/// Se guarda qué poner y qué sacar, no el resultado: así cada archivo conserva lo que no se tocó.
+namespace bloodyterm
+
+/// Los nueve de siempre: leer, escribir y entrar, para el dueño, el grupo y los demás.
+pub const RWX: u32 = 0x1FF
+/// También los especiales (setuid, setgid y sticky), que no se ofrecen pero se conservan.
+pub const ALL_BITS: u32 = 0xFFF
+
+@derive(Copy, Eq, Show)
+pub enum Tick { On, Off, Mixed }
+
+/// Lo que se está eligiendo en el cuadro.
+@derive(std.Default, Eq, Show)
+pub struct ModeForm {
+    /// Permisos que tienen todos, y los que tiene alguno.
+    pub every: u32 = 0,
+    pub some: u32 = 0,
+    /// Cuántos se van a cambiar, de cuántos no se saben los permisos y cuántos son enlaces.
+    pub n: u64 = 0,
+    pub blank: u64 = 0,
+    pub links: u64 = 0,
+    pub dirs: u64 = 0,
+    pub put: u32 = 0,
+    pub drop: u32 = 0,
+    /// También lo de adentro, y a qué.
+    pub deep: bool = false,
+    pub scope: Scope = .All,
+}
+
+/// Permisos de algo de la lista. Un servidor FTP que no los dice manda ceros, y eso no es "nadie puede nada".
+pub fn known_mode(mode: u32, ftp: bool) -> Option<u32> {
+    if mode & 0xF000 == 0 || ftp && mode & RWX == 0 { .None } else { .Some(mode & ALL_BITS) }
+}
+
+pub fn mode_form(list: Vec<Entry>, picked: Vec<u64>, ftp: bool) -> ModeForm {
+    let m = ModeForm { every: RWX }
+    for i in picked {
+        if i >= list.len() || !plain_name(list[i].name) { continue }
+        if list[i].link { m.links += 1; continue }
+        m.n += 1
+        if list[i].dir { m.dirs += 1 }
+        match known_mode(list[i].mode, ftp) {
+            .Some(x) => { m.every = m.every & x; m.some = m.some | x & RWX }
+            .None => { m.blank += 1 }
+        }
+    }
+    if m.n == m.blank { m.every = 0 }
+    m
+}
+
+/// Cómo va una casilla: `bit` va de 0 (entrar, los demás) a 8 (leer, el dueño).
+pub fn ModeForm.tick(m: ModeForm, bit: u32) -> Tick {
+    let b = 1u32 << bit
+    if m.put & b != 0 { .On } else if m.drop & b != 0 { .Off }
+    // De lo de adentro no se sabe cómo está.
+    else if m.blank > 0 || m.deep { .Mixed } else if m.every & b != 0 { .On } else if m.some & b == 0 { .Off } else { .Mixed }
+}
+
+pub fn ModeForm.flip(mut m: ModeForm, bit: u32) {
+    if bit > 8 { return }
+    let b = 1u32 << bit
+    if m.tick(bit) is .On { m.put = m.put & (RWX - b); m.drop = m.drop | b } else { m.drop = m.drop & (RWX - b); m.put = m.put | b }
+}
+
+/// Con lo elegido, el dueño no podría entrar en las carpetas.
+pub fn ModeForm.shuts(m: ModeForm) -> bool { m.dirs > 0 && !(m.deep && m.scope is .Files) && m.drop & 0x40 != 0 }
+
+/// Los tres números, si todas las casillas están decididas.
+pub fn ModeForm.octal(m: ModeForm) -> str {
+    let n: u32 = 0
+    for bit in 0..9u32 { match m.tick(bit) { .On => { n += 1u32 << bit }, .Off => {}, .Mixed => return "" } }
+    octal3(n)
+}
+
+/// Lo escrito como número. Hasta tener los tres no vale nada.
+pub fn ModeForm.typed(mut m: ModeForm, text: str) {
+    m.put = 0
+    m.drop = 0
+    if text.len() != 3 { return }
+    let n: u32 = 0
+    for i in 0..3u64 { let c = text.byte(i); if c < '0' || c > '7' { return }; n = n * 8 + (c - '0').to_u32() }
+    m.put = n
+    m.drop = RWX - n
+}
+
+/// Si hay algo para cambiar. Sin saber los permisos de alguno hay que decidirlos todos: no se puede conservar lo que no se ve.
+pub fn ModeForm.ready(m: ModeForm) -> bool { m.n > 0 && (m.put | m.drop) != 0 && (m.deep || m.blank == 0 || m.put | m.drop == RWX) }
+
+pub fn octal3(n: u32) -> str { "${n / 64 % 8}${n / 8 % 8}${n % 8}" }
+
+/// Cuatro números solo si hay especiales: algunos servidores no entienden más de tres.
+pub fn octal_of(n: u32) -> str { if n & ALL_BITS > RWX { "${n / 512 % 8}${octal3(n)}" } else { octal3(n) } }
+
+/// Como en `ls -l`, con los especiales.
+pub fn mode_text(n: u32) -> str {
+    let out: str = ""
+    for who in 0..3u32 {
+        let at = 6 - who * 3
+        out.push(if n >> at & 4 != 0 { "r" } else { "-" })
+        out.push(if n >> at & 2 != 0 { "w" } else { "-" })
+        let x = n >> at & 1 != 0
+        let extra = n >> (11 - who) & 1 != 0
+        out.push(if extra { if who == 2 { if x { "t" } else { "T" } } else if x { "s" } else { "S" } } else if x { "x" } else { "-" })
+    }
+    out
+}
+
+pub fn new_mode(old: u32, put: u32, drop: u32) -> u32 { old & ALL_BITS & (ALL_BITS - (drop & RWX)) | put & RWX }
+
+/// Cambia los permisos en el servidor, de a uno. Los enlaces se saltean: el servidor cambiaría lo que apuntan.
+pub fn Sftp.change_modes(mut s: Sftp, paths: Vec<str>, put: u32, drop: u32, say: (move News) -> (), go: () -> bool) needs { std.sys.Clock } fails { Fault } {
+    for i in 0..paths.len() {
+        if !go() { fail .Cancelled }
+        let name = base_name(paths[i])
+        say(.Moving { done: i, total: paths.len(), left: paths.len() - i, name: name.clone() })
+        let r: Result<str, Fault> = try s.change_mode(paths[i], put, drop)
+        match r {
+            .Ok(why) => if !why.is_empty() { say(.Skipped { what: name, why, n: 1 }) },
+            .Err(.Lost(t)) => fail Fault.Lost(t),
+            .Err(f) => say(.Skipped { what: name, why: f.text(), n: 1 }),
+        }
+    }
+}
+
+/// Devuelve por qué no se cambió, o vacío.
+priv fn Sftp.change_mode(mut s: Sftp, path: str, put: u32, drop: u32) -> str needs { std.sys.Clock } fails { Fault } {
+    let .Some(a) = s.lstat(path)? else { return "No such file" }
+    if a.is_link() { return "Links are left as they are" }
+    let old = known_mode(a.mode, s.over_ftp())
+    if old is .None && put | drop != RWX { return "The server does not say what permissions it has" }
+    let want = new_mode(old ?? 0, put, drop)
+    if old is .Some(o) && o == want { return "" }
+    s.set_mode(path, want)?
+    // Hay servidores que dicen que sí y no lo hacen, o que sacan los permisos especiales.
+    let .Some(b) = s.lstat(path)? else { return "" }
+    if known_mode(b.mode, s.over_ftp()) is .Some(now) && now != want { return "The server left it with other permissions" }
+    ""
+}
+
+/// Lo mismo en este equipo. Devuelve cuántos no se pudieron.
+pub fn change_local(paths: Vec<str>, put: u32, drop: u32) -> u64 needs { std.sys.Fs, std.sys.Process } {
+    let bad: u64 = 0
+    // Los que terminan igual van en una sola orden.
+    let groups: Vec<(u32, Vec<str>)> = []
+    for x in paths {
+        let .Some(st) = (try std.sys.Fs.lstat(x)).ok() else { bad += 1; continue }
+        if st.kind is .Symlink { continue }
+        let old = st.mode.to_u32() & ALL_BITS
+        let want = new_mode(old, put, drop)
+        if want == old { continue }
+        let at = groups.len()
+        for i in 0..groups.len() { if groups[i].0 == want && groups[i].1.len() < 100 { at = i } }
+        if at == groups.len() { groups.push((want, [])) }
+        groups[at].1.push(x.clone())
+    }
+    for (mode, some) in groups {
+        let cmd = std.sys.command("/bin/chmod")
+        std.sys.arg(mut cmd, octal_of(mode))
+        for x in some { std.sys.arg(mut cmd, x) }
+        let _ = (try std.sys.Process.run(cmd)).ok()
+        // Se cuenta mirando cómo quedaron: con varios, el error no dice cuáles.
+        for x in some { if (try std.sys.Fs.lstat(x)).ok() is .Some(st) && st.mode.to_u32() & ALL_BITS == mode {} else { bad += 1 } }
+    }
+    bad
+}
+
+/// Cambia lo elegido en el cuadro.
+pub fn apply_modes(mut a: App, p: Place, paths: Vec<str>) needs { Sys } {
+    let (put, drop) = (a.modes.put, a.modes.drop)
+    if paths.is_empty() || put | drop == 0 { return }
+    a.files.fresh_start()
+    if a.modes.deep {
+        let scope = a.modes.scope
+        a.files.queue.push(if p is .Remote { .ChmodTree { paths: paths.clone(), put, drop, scope } } else { .ChmodHere { paths: paths.clone(), put, drop, scope } })
+        return
+    }
+    if p is .Remote { a.files.queue.push(.Chmod { paths: paths.clone(), put, drop }); return }
+    let bad = change_local(paths, put, drop)
+    if bad > 0 { toast(mut a, a.t1("Could not change the permissions of {}", "$bad")) }
+    show_local(mut a, a.files.near.dir.clone())
+}
+
+pub const SCOPES: [Scope; 3] = [.All, .Folders, .Files]
+priv const SCOPE_NAMES: [str; 3] = ["Everything", "Only folders", "Only files"]
+
+pub fn draw_modes(a: App, mut v: ui.View<Msg>, seen: f32, paths: Vec<str>) {
+    let w = std.f32.min(440.0, a.win_w - 32.0)
+    let m = a.modes
+    panel(a, mut v, seen, w, a.win_h * 0.18) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            let b = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+            let e = txt(mut v, a.look.accent_text, FONT_UI, UI_REGULAR)
+            v.text("h", a.t("Permissions"), h)
+            let what: str = if paths.len() == 1 { base_name(paths[0]) } else { a.t1("{} selected", "${m.n + m.links}") }
+            v.text("w", clip(mut v, what, ui.Font.sized(FONT_UI, UI_REGULAR), w - 44.0), b)
+            if m.n > 0 {
+                v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+                    v.row("x", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fill }) { mut _v => }
+                    for i in 0..3u64 { v.col_ix(i, ui.Box { w: .Fixed { pt: 96.0 }, h: .Hug }) { mut v => v.text("t", a.t(["Read", "Write", if m.dirs == m.n && !m.deep || m.deep && m.scope is .Folders { "Enter" } else { "Run" }][i]), b) } }
+                }
+                for who in 0..3u64 {
+                    v.row_at("who", who, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+                        let label = a.t(["Owner", "Group", "Others"][who])
+                        v.row("l", ui.Box { w: .Fixed { pt: 100.0 }, h: .Hug }) { mut v => v.text("t", label, b) }
+                        for i in 0..3u64 {
+                            let bit = 8 - who * 3 - i
+                            let t = m.tick(bit.to_u32())
+                            v.row_at("b", i, ui.Box { w: .Fixed { pt: 96.0 }, h: .Fill, align: .Center }) { mut v =>
+                                let edge = v.style(ui.Style { bg: .Some(ink(if t is .On { a.look.accent } else { a.look.selected })), radius: 4.0 })
+                                v.row("k", ui.Box { style: edge, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
+                                    if t is .Mixed {
+                                        let dash = v.style(ui.Style { bg: .Some(ink(a.look.muted)), radius: 1.0 })
+                                        v.rect("d", ui.Box { style: dash, w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 2.0 } })
+                                    }
+                                }
+                            }
+                            v.on_click(.ModeFlip(bit))
+                            v.describe(0u8, "$label: ${a.t(["Read", "Write", "Run"][i])}")
+                        }
+                    }
+                }
+                v.row("num", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center }) { mut v =>
+                    v.row("l", ui.Box { w: .Fixed { pt: 100.0 }, h: .Hug }) { mut v => v.text("t", a.t("As a number"), b) }
+                    let box = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radius: a.look.r_small, clip_children: true })
+                    v.row("f", ui.Box { style: box, w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 32.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => draw_input(a, mut v, a.query, "", 13.0, 66.0) }
+                }
+            }
+            if m.dirs > 0 {
+                v.row("deep", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                    let edge = v.style(ui.Style { bg: .Some(ink(if m.deep { a.look.accent } else { a.look.selected })), radius: 4.0 })
+                    v.rect("b", ui.Box { style: edge, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } })
+                    v.text("t", a.t("Also everything inside"), txt(mut v, a.look.text, FONT_UI, UI_REGULAR))
+                }
+                v.on_click(.ModeDeep)
+                v.describe(0u8, a.t("Also everything inside"))
+            }
+            if m.deep {
+                v.row("scope", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    for i in 0..SCOPES.len { pick_chip(a, mut v, i, a.t(SCOPE_NAMES[i]), m.scope == SCOPES[i], .ModeScope(i)) }
+                }
+                if m.scope is .All { v.text("x", a.t("Files only get Run if somebody could already run them."), b) }
+            }
+            if m.shuts() { v.text("shuts", a.t("Without Enter, the owner cannot open the folders."), e) }
+            if m.blank > 0 && !m.deep { v.text("blank", a.t("The server does not say what permissions it has now: choose all nine."), e) }
+            else if m.deep && m.put | m.drop != RWX { v.text("mix", a.t("What has a dash stays as it is in each one."), b) }
+            else if m.n > 1 && m.every != m.some { v.text("mix", a.t("A dash means some have it and some do not. It stays as it is."), b) }
+            if m.links > 0 { v.text("links", a.t1("Links are left as they are: {}", "${m.links}"), b) }
+            if m.dirs > 0 && !m.deep { v.text("dirs", a.t("Only the folder itself changes, not what is inside."), b) }
+            v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                button(a, mut v, "no", a.t("Cancel"), false, .Dismiss)
+                if m.ready() { button(a, mut v, "yes", a.t("Change"), true, .Accept) }
+            }
+        }
+    }
+}

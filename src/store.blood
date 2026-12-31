@@ -1,0 +1,160 @@
+/// Sesión guardada: venas, divisiones y carpetas. Nunca guarda la salida ni los comandos.
+namespace bloodyterm
+
+@derive(std.Json, Eq, Show)
+pub struct SavedPane {
+    pub id: u64,
+    pub shell: str,
+    pub cwd: str,
+    /// Sesión guardada a la que estaba conectado, o cero.
+    pub host: u64 = 0,
+    /// Dirección completa, para las conexiones que no están guardadas.
+    pub to: Option<Host> = .None,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct SavedNode {
+    /// "panel", "derecha" o "abajo".
+    pub kind: str,
+    pub pane: u64,
+    pub ratio: f64,
+    pub a: u64,
+    pub b: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct SavedVein { pub id: u64, pub name: str, pub focus: u64, pub root: u64, pub nodes: Vec<SavedNode> }
+
+/// Una vena que se cerró: alcanza para volver a abrirla.
+@derive(std.Json, Eq, Show)
+pub struct Closed { pub title: str, pub vein: SavedVein, pub panes: Vec<SavedPane> }
+
+priv const CLOSED_MAX: u64 = 20
+
+@derive(std.Json, Eq, Show)
+pub struct Saved {
+    pub version: u64,
+    pub active: u64,
+    pub sidebar: bool,
+    pub font: f64,
+    pub width: f64,
+    pub height: f64,
+    pub veins: Vec<SavedVein>,
+    pub panes: Vec<SavedPane>,
+    pub closed: Vec<Closed> = [],
+}
+
+priv fn save_node(n: Node) -> SavedNode {
+    match n {
+        .Leaf(pane) => SavedNode { kind: "panel", pane, ratio: 0.0, a: 0, b: 0 },
+        .Split { dir, ratio, a, b } => SavedNode {
+            kind: if dir is .Right { "derecha" } else { "abajo" }, pane: 0, ratio: ratio.to_f64(), a, b,
+        },
+    }
+}
+
+priv fn save_vein(v: Vein) -> SavedVein {
+    let nodes: Vec<SavedNode> = []
+    for n in v.tree.nodes { nodes.push(save_node(n)) }
+    SavedVein { id: v.id, name: v.name.clone(), focus: v.focus, root: v.tree.root, nodes: move nodes }
+}
+
+/// Una pestaña SFTP depende de la conexión de otra, así que no se guarda para la próxima vez.
+priv fn App.only_sftp(a: App, v: Vein) -> bool {
+    for id in v.tree.leaves() { if !(a.pane_ix(id) is .Some(i) && a.panes[i].host is .Some(h) && h.sftp()) { return false } }
+    true
+}
+
+/// Guarda una vena que se está por cerrar; quedan las últimas.
+pub fn App.remember(mut a: App, at: u64) {
+    if a.only_sftp(a.veins[at]) { return }
+    let v = a.veins[at]
+    let panes: Vec<SavedPane> = []
+    for id in v.tree.leaves() {
+        if a.pane_ix(id) is .Some(i) { panes.push(SavedPane { id, shell: a.panes[i].shell.tag(), cwd: a.panes[i].cwd.clone(), host: a.panes[i].host_id(), to: a.panes[i].host.clone() }) }
+    }
+    let one = Closed { title: a.vein_title(v), vein: save_vein(v), panes: move panes }
+    let list: Vec<Closed> = [move one]
+    for c in a.closed { if list.len() < CLOSED_MAX { list.push(c.clone()) } }
+    a.closed = move list
+}
+
+pub fn snapshot(a: App) -> Saved {
+    let veins: Vec<SavedVein> = []
+    let active: u64 = 0
+    for i in 0..a.veins.len() {
+        if a.only_sftp(a.veins[i]) { continue }
+        if i <= a.active { active = veins.len() }
+        veins.push(save_vein(a.veins[i]))
+    }
+    let panes: Vec<SavedPane> = []
+    for p in a.panes { panes.push(SavedPane { id: p.id, shell: p.shell.tag(), cwd: p.cwd.clone(), host: p.host_id(), to: p.host.clone() }) }
+    Saved {
+        version: 1, active, sidebar: a.sidebar, font: a.font.to_f64(),
+        width: a.win_w.to_f64(), height: a.win_h.to_f64(), veins: move veins, panes: move panes, closed: a.closed.clone(),
+    }
+}
+
+/// Arma el árbol de una vena guardada. `.None` si el archivo está roto o apunta a algo que no existe.
+pub fn load_tree(v: SavedVein, panes: [SavedPane]) -> Option<Tree> {
+    let nodes: Vec<Node> = []
+    for n in v.nodes {
+        if n.kind == "panel" { nodes.push(.Leaf(n.pane)); continue }
+        if n.kind != "derecha" && n.kind != "abajo" { return .None }
+        if n.a >= v.nodes.len() || n.b >= v.nodes.len() { return .None }
+        if !(n.ratio >= 0.05 && n.ratio <= 0.95) { return .None }
+        nodes.push(.Split { dir: if n.kind == "derecha" { .Right } else { .Down }, ratio: n.ratio.to_f32(), a: n.a, b: n.b })
+    }
+    // Recorre el árbol contando: si visita más nodos de los que hay, tiene un ciclo.
+    if v.root >= nodes.len() { return .None }
+    let left: Vec<u64> = [v.root]
+    let seen: Vec<u64> = []
+    let steps: u64 = 0
+    while (try left.pop()).ok() is .Some(at) {
+        steps += 1
+        if steps > nodes.len() { return .None }
+        match nodes[at] {
+            .Leaf(pane) => {
+                let known = false
+                for p in panes { if p.id == pane { known = true } }
+                if !known || seen.contains(pane) { return .None }
+                seen.push(pane)
+            }
+            .Split { a, b, .. } => { left.push(a); left.push(b) }
+        }
+    }
+    if !seen.contains(v.focus) { return .None }
+    .Some(Tree { nodes: move nodes, root: v.root })
+}
+
+pub fn load(path: str) -> Option<Saved> needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return .None }
+    let .Some(s) = (try std.json.decode<Saved>(text)).ok() else { return .None }
+    if s.version != 1 || s.veins.is_empty() { return .None }
+    .Some(move s)
+}
+
+/// Escribe en un archivo aparte y lo renombra, así un corte no deja la sesión por la mitad.
+pub fn store(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$path.tmp", std.bytes.of_str(text))?
+    std.sys.Fs.rename("$path.tmp", path)?
+}
+
+/// Como `store`, pero solo el usuario puede leer el archivo.
+pub fn store_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = try std.sys.Fs.remove("$path.tmp")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$path.tmp"), .CreateNew, 0x180)?
+    let ok = (try std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())).ok() is .Some(_)
+    std.sys.Fs.close(move fd)?
+    if !ok { fail std.sys.IoError { kind: .Other { code: 0 }, path: path.clone() } }
+    std.sys.Fs.rename("$path.tmp", path)?
+}
+
+pub fn Pane.host_id(p: Pane) -> u64 { if p.host is .Some(h) { h.id } else { 0 } }
+
+/// A dónde vuelve a conectarse un panel guardado: manda la sesión guardada, que pudo cambiar después.
+pub fn SavedPane.target(p: SavedPane, hosts: [Host]) -> Option<Host> {
+    if p.host != 0 { for h in hosts { if h.id == p.host { return .Some(h.clone()) } } }
+    if p.to is .Some(h) && h.problem().is_empty() { return .Some(h.clone()) }
+    .None
+}

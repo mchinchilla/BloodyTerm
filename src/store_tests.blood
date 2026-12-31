@@ -1,0 +1,53 @@
+namespace bloodyterm
+
+priv fn saved_vein() -> SavedVein {
+    SavedVein { id: 1, name: "repo", focus: 8, root: 2, nodes: [
+        SavedNode { kind: "panel", pane: 7, ratio: 0.0, a: 0, b: 0 },
+        SavedNode { kind: "panel", pane: 8, ratio: 0.0, a: 0, b: 0 },
+        SavedNode { kind: "derecha", pane: 0, ratio: 0.4, a: 0, b: 1 },
+    ] }
+}
+
+priv fn saved_panes() -> Vec<SavedPane> {
+    [SavedPane { id: 7, shell: "powershell", cwd: "C:\\" }, SavedPane { id: 8, shell: "cmd", cwd: "E:\\Dev" }]
+}
+
+test "una vena guardada vuelve con su división" {
+    let panes = saved_panes()
+    let t = load_tree(saved_vein(), panes.view_of())
+    assert t is .Some(_)
+    if t is .Some(tree) { assert tree.leaves() == [7u64, 8] }
+}
+
+test "un árbol roto no se carga" {
+    let panes = saved_panes()
+    let loop_back = saved_vein()
+    loop_back.nodes[2].a = 2
+    assert load_tree(loop_back, panes.view_of()) is .None
+    let twice = saved_vein()
+    twice.nodes[2].b = 0
+    assert load_tree(twice, panes.view_of()) is .None
+    let missing = saved_vein()
+    missing.nodes[1].pane = 99
+    assert load_tree(missing, panes.view_of()) is .None
+    let outside = saved_vein()
+    outside.root = 12
+    assert load_tree(outside, panes.view_of()) is .None
+}
+
+test "guardar y leer la sesión" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vein")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/sesion.json"
+        let s = Saved { version: 1, active: 0, sidebar: true, font: 13.0, width: 900.0, height: 600.0, veins: [saved_vein()], panes: saved_panes(), closed: [Closed { title: "repo", vein: saved_vein(), panes: saved_panes() }] }
+        store(path, std.json.encode_pretty(s))?
+        assert load(path) == .Some(s.clone())
+        // Un archivo de antes de que existieran las cerradas.
+        store(path, "{\"version\":1,\"active\":0,\"sidebar\":true,\"font\":13,\"width\":900,\"height\":600,\"veins\":[{\"id\":1,\"name\":\"\",\"focus\":7,\"root\":0,\"nodes\":[]}],\"panes\":[]}")?
+        assert load(path) is .Some(x) && x.closed.is_empty()
+        store(path, "{\"version\": 1, ")?
+        assert load(path) is .None
+        assert load("$path.otra") is .None
+    }
+}

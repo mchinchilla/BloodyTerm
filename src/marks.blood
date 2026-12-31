@@ -1,0 +1,93 @@
+/// Lee las marcas OSC 133 que emite la integración de shell, byte a byte y entre lecturas.
+namespace bloodyterm
+
+@derive(Copy, Eq, Show)
+pub enum Mark {
+    /// Hay un prompt en pantalla.
+    Prompt,
+    /// Se lanzó un comando.
+    Start,
+    /// Terminó un comando, con su código si la shell lo informa.
+    End(Option<i32>),
+}
+
+@derive(Copy, Eq, Show)
+priv enum Scan { Ground, Esc, Osc, OscEsc }
+
+/// Alcanza para `133;D;<código>`; el resto de los OSC se ignora entero.
+priv const OSC_KEEP: u64 = 32
+
+pub struct MarkScan {
+    priv st: Scan,
+    priv body: std.bytes.Bytes,
+    priv long: bool,
+}
+
+pub fn MarkScan.new() -> MarkScan {
+    MarkScan { st: .Ground, body: std.bytes.Bytes.with_capacity(OSC_KEEP), long: false }
+}
+
+priv fn parse_code(s: str) -> Option<i32> {
+    let n: i64 = 0
+    let neg = false
+    let any = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if i == 0 && c == '-' { neg = true; continue }
+        if c < '0' || c > '9' { break }
+        any = true
+        n = n * 10 + (c - '0').to_i64()
+        if n > 2_147_483_647 { return .None }
+    }
+    if !any { return .None }
+    .Some((if neg { -n } else { n }).to_i32())
+}
+
+priv fn parse_mark(body: str) -> Option<Mark> {
+    if !body.starts_with("133;") || body.len() < 5 { return .None }
+    let kind = body.byte(4)
+    if kind == 'A' || kind == 'B' { return .Some(.Prompt) }
+    if kind == 'C' { return .Some(.Start) }
+    if kind == 'D' {
+        let code: Option<i32> = if body.len() > 6 { parse_code(body[6..body.len()]) } else { .None }
+        return .Some(.End(code))
+    }
+    .None
+}
+
+/// Procesa `data` y agrega a `out` cada marca encontrada, en orden.
+pub fn feed_marks(mut m: MarkScan, data: [u8], mut out: Vec<Mark>) {
+    for i in 0..data.len() {
+        let c = data[i]
+        match m.st {
+            .Ground => { if c == 27 { m.st = .Esc } }
+            .Esc => {
+                if c == ']' {
+                    m.st = .Osc
+                    m.body.clear()
+                    m.long = false
+                } else if c != 27 {
+                    m.st = .Ground
+                }
+            }
+            .Osc | .OscEsc => {
+                let closed = c == 7 || (m.st is .OscEsc && c == '\\')
+                if closed {
+                    if !m.long {
+                        let text = m.body.to_str() ?? ""
+                        if parse_mark(text) is .Some(mark) { out.push(mark) }
+                    }
+                    m.st = .Ground
+                } else if c == 27 {
+                    m.st = .OscEsc
+                } else if m.st is .OscEsc {
+                    m.st = .Ground
+                } else if m.body.len() < OSC_KEEP {
+                    m.body.push_byte(c)
+                } else {
+                    m.long = true
+                }
+            }
+        }
+    }
+}

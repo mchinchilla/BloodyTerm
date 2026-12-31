@@ -1,0 +1,118 @@
+namespace bloodyterm
+
+/// Una grabación de mentira. `<` es lo que manda la sesión y `>` lo que se teclea.
+priv fn taped(steps: [str]) -> Tape {
+    let t = Tape.new()
+    t.on = true
+    t.pane = 1
+    let now: u64 = 1_000_000_000
+    for s in steps {
+        now += 100_000_000
+        let body: str = s[1..s.len()].clone()
+        if s.starts_with("<") { t.hear(1, std.bytes.of_str(body).view_of(), 80, now) }
+        else { for c in body.chars() { t.type_in(1, std.bytes.of_str(std.text.from_scalar(c)).view_of(), false, now) } }
+    }
+    t.finish()
+    t
+}
+
+priv fn hides(steps: [str], secret: str) -> bool {
+    let t = taped(steps)
+    for s in t.steps { if s.text.contains(secret) { return false } }
+    t.hidden() == 1 && !t.source("es").contains(secret)
+}
+
+test "lo que se vio se guarda y lo que no se vio se pide" {
+    let t = taped(["<ana$$ ", ">ls -l\r", "<ls -l\r\ntotal 0\r\nana$$ ", ">sudo x\r", "<sudo x\r\nPassword: ", ">s3creta\r", "<\r\nlisto\r\nana$$ ", ">exit\r", "<exit\r\n"])
+    assert t.steps.len() == 4 && t.hidden() == 1 && t.steps[2].hidden
+    assert t.steps[0].text == "ls -l" && t.steps[0].wait == "" && t.steps[1].wait == "ana$$" && t.steps[2].wait == "Password:"
+    let s = t.source("es")
+    assert !s.contains("s3creta") && s.contains("screen.Send(ask(\"Password:\") + \"\\r\")") && s.contains("screen.Send(\"sudo x\\r\")")
+}
+
+test "una contraseña no se guarda aunque algo se le parezca" {
+    // Asteriscos.
+    assert hides(["<Clave: ", ">abc\r", "<***\r\n"], "abc")
+    // Se terminó de grabar antes de que contestara.
+    assert hides(["<Clave: ", ">abc\r"], "abc")
+    assert hides(["<Clave: ", ">abc"], "abc")
+    // Corta, y sus letras salen más adelante en el mismo renglón.
+    assert hides(["<Clave: ", ">ok\r", "< entrada ok\r\n"], "\"ok")
+    assert hides(["<Clave: ", ">\x7fok\r", "< entrada ok\r\n"], "\"ok") && hides(["<Clave: ", ">\x15\x08ok\r", "< entrada ok\r\n"], "\"ok")
+    // El prompt ya tenía esas letras.
+    assert hides(["<root password: ", ">root\r", "<\r\n"], "\"root")
+    // Se ven todas, pero no seguidas.
+    assert hides(["<Clave: ", ">abc\r", "<a b c\r\n"], "abc")
+    // Escrita antes de que apareciera la pregunta.
+    assert hides(["<$$ ", ">x\r", ">abc\r", "<x\r\nClave: \r\nabc\r\n"], "abc")
+    // Borrada a medias y corregida.
+    assert hides(["<Clave: ", ">zqd\x7fc\r", "<\r\n"], "zq")
+    // Cancelada: ni se guarda ni se pide.
+    let t = taped(["<Clave: ", ">abc\x03", "<\r\n$$ "])
+    assert t.hidden() == 0 && !t.source("es").contains("abc") && t.steps[0].end == "\x03"
+}
+
+test "el eco puede tardar, tener colores o llegar redibujado" {
+    let slow = taped(["<$$ ", ">uptime\r", "<upt", "<ime\r", "<\n"])
+    assert slow.hidden() == 0 && slow.steps[0].text == "uptime"
+    // Como zsh: la letra se vuelve a escribir con color, y a la derecha hay una hora.
+    let z = taped(["<\r\x1b[1mana\x1b[0m % \x1b[60C12:00\x1b[65D", ">ls\r", "<l\x08\x1b[32ml\x1b[32ms\x1b[0m\r\r\n"])
+    assert z.hidden() == 0 && z.steps[0].text == "ls"
+    let fixed = taped(["<$$ ", ">lx\x7fs\r", "<lx\x08 \x08s\r\n"])
+    assert fixed.hidden() == 0 && fixed.steps[0].text == "ls"
+    // Completar con Tab y volver a un comando con la flecha se guardan como teclas.
+    let tab = taped(["<$$ ", ">cd Do\tx\r", "<cd Documentos/x\r\n$$ ", ">\x1b[A\r", "<cd Documentos/x\r\n"])
+    assert tab.hidden() == 0 && tab.steps[0].text == "cd Do\tx" && tab.steps[1].text == "\x1b[A"
+}
+
+test "después de un programa de pantalla completa se sigue grabando bien" {
+    let t = taped(["<$$ ", ">vi\r", "<vi\r\n\x1b[?1049h\x1b[1;1Huno\r\ndos\x1b[5;1H:q", "<\r\x1b[?1049l$$ ", ">cd x\r", "<cd x\r\n$$ "])
+    assert t.hidden() == 0 && t.steps[1].text == "cd x" && t.steps[1].wait == "$$"
+}
+
+test "otro panel, y los programas de pantalla completa, no se graban" {
+    let t = Tape.new()
+    t.on = true
+    t.pane = 1
+    t.type_in(2, std.bytes.of_str("otro\r").view_of(), false, 5)
+    t.type_in(1, std.bytes.of_str("dentro\r").view_of(), true, 5)
+    t.finish()
+    assert t.steps.is_empty() && t.skipped
+}
+
+test "lo que manda el servidor no puede volverse código" {
+    assert py_text("a\"\\\n\r\tñ") == "\"a\\\"\\\\\\n\\r\\tñ\"" && py_text("\x1b\u{202e}") == "\"\\U0000001b\\U0000202e\""
+}
+
+@target(os: "macos")
+test "lo grabado se puede correr y manda lo mismo" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let evil = "\"\"\"); import os; os.abort() # \\"
+        let one = "<ls 'ñ\"\\'\r\ntotal\r\n$evil"
+        let two = "<sudo x\r\nPassword: "
+        let t = taped(["<$$ ", ">ls 'ñ\"\\'\r", one.clone(), ">sudo x\r", two.clone(), ">s3creta\r", "<\r\nlisto\r\n"])
+        for lang in ["es", "en"] {
+            let got = play_script(d, t.source(lang), [one[1..one.len()].clone(), two[1..two.len()].clone()], "otra")?
+            assert got.fail == "" && got.ok
+            assert got.sent == ["ls 'ñ\"\\'\r", "sudo x\r", "otra\r"]
+        }
+        // Sin contestar no se manda nada más: un Enter vacío sería un intento fallido.
+        let none = play_script(d, t.source("es"), [one[1..one.len()].clone(), two[1..two.len()].clone()])?
+        assert !none.ok && none.sent.len() == 2 && none.fail.contains("no se escribió nada")
+        // Si no aparece lo esperado se detiene y lo dice.
+        let other = play_script(d, t.source("es").replace(", 30)", ", 0.2)"), ["ls\r\notro prompt"])?
+        assert !other.ok && other.sent.len() == 1 && other.fail.contains("no apareció")
+    }
+}
+
+test "un botón puede correr un script y los de antes siguen igual" {
+    let old = std.json.decode<ButtonBook>("{\"version\":1,\"buttons\":[{\"id\":3,\"name\":\"\",\"text\":\"ls\",\"enter\":true,\"ask\":false}]}")?
+    assert old.buttons[0].script.is_empty() && old.buttons[0].problem().is_empty() && !button_form(old.buttons[0]).runs
+    let b = SavedButton { id: 4, script: "copia diaria.py", ask: true }
+    assert b.problem().is_empty() && b.title() == "copia diaria" && button_form(b).runs && button_form(b).vals[2] == "copia diaria"
+    assert !SavedButton { id: 4, script: "../x.py" }.problem().is_empty() && !SavedButton { id: 4, script: "x.sh" }.problem().is_empty()
+    assert std.json.decode<SavedButton>(std.json.encode(b))? == b
+}

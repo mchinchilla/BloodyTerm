@@ -1,0 +1,93 @@
+namespace bloodyterm
+
+test "la dirección lleva el camino entero y escapado" {
+    assert ftp_url("explicit", "web", 21, "/", true) == "ftp://web:21/%2F"
+    assert ftp_url("implicit", "::1", 990, "/a b/ñ#?%", false) == "ftps://[::1]:990/%2Fa%20b/%C3%B1%23%3F%25"
+    assert ftp_url("none", "web", 21, "/x", true) == "ftp://web:21/%2Fx/"
+    // Un salto de renglón en un nombre sería otra orden.
+    assert !ftp_path_ok("/a\r\nDELE /b") && !ftp_path_ok("a") && ftp_path_ok("/a -> b")
+}
+
+test "fechas de FTP" {
+    assert ftp_time("19700101000000") == 0 && ftp_time("20200229123456") == 1582979696 && ftp_time(" 20240102030405.123") == 1704164645
+    assert ftp_time("2020") == 0 && ftp_time("20201301000000") == 0 && ftp_time("2020010100000x") == 0
+    for t in [1u64, 951782400, 1582979696, 1798640776, 4107542399] { assert ftp_time(ftp_stamp(t)) == t }
+}
+
+test "MLSD" {
+    assert parse_facts("type=file;size=5;modify=20240102030405;UNIX.mode=0755; a b.txt") == .Some(FtpItem { name: "a b.txt", mode: IS_FILE | 0x1ED, size: 5, mtime: 1704164645 })
+    assert parse_facts("Type=dir;Modify=20240102030405;  con espacio") is .Some(d) && d.kind() == IS_DIR && d.name == " con espacio"
+    assert parse_facts("type=OS.unix=slink:/etc; e") is .Some(l) && l.kind() == IS_LINK
+    assert parse_facts("type=cdir; .") is .None && parse_facts("nada") is .None && parse_facts("size=1; x") is .None
+}
+
+test "LIST de Unix y de Windows" {
+    assert parse_list("-rw-r--r--    1 1000     1000            5 Jan 02 03:04  hola  mundo.txt") == .Some(FtpItem { name: " hola  mundo.txt", mode: IS_FILE | 0x1A4, size: 5 })
+    assert parse_list("drwxr-xr-x 2 ana ana 4096 Dec 30 2025 may") == .Some(FtpItem { name: "may", mode: IS_DIR | 0x1ED, size: 4096 })
+    assert parse_list("lrwxrwxrwx 1 ana ana 7 Dec 30 2025 e -> /etc/x") is .Some(l) && l.kind() == IS_LINK && l.name == "e"
+    // Sin grupo, y con la fecha a la ISO.
+    assert parse_list("-rwx------ 1 ana 12 Mar 1 10:00 x") is .Some(a) && a.size == 12 && a.mode & 0x1FF == 0x1C0
+    assert parse_list("-rw-r--r-- 1 ana ana 12 2024-01-02 10:00 x y") is .Some(b) && b.name == "x y"
+    assert parse_list("prw-r--r-- 1 a a 0 Jan 02 03:04 tubo") is .Some(p) && p.kind() == 0x1000
+    assert parse_list("01-02-24  10:00AM       <DIR>          Mis cosas") == .Some(FtpItem { name: "Mis cosas", mode: IS_DIR })
+    assert parse_list("01-02-24  10:00AM                 1234 a.txt") == .Some(FtpItem { name: "a.txt", mode: IS_FILE, size: 1234 })
+    for bad in ["", "total 4", "hola", "-rw-r--r-- 1 a a cinco Jan 02 03:04 x", "-rw-r--r-- 1 a a 5 ene 02 03:04 x", "01-02-24 10:00AM x"] { assert parse_list(bad) is .None }
+}
+
+test "bytes al azar nunca rompen el lector de listas" {
+    let x: u64 = 3
+    let nameless: u64 = 0
+    let alphabet = "d-rwxl 0129JanDec:<>/=;ñ"
+    for _ in 0..4000 {
+        let l: str = ""
+        for _ in 0..30 { x = (x * 1103515245 + 12345) % 2147483648; let i = x / 65536 % 22; l.push(alphabet[i..i + 1]) }
+        if parse_list(l) is .Some(i) && i.name.is_empty() { nameless += 1 }
+        if parse_facts(l) is .Some(i) && i.name.is_empty() { nameless += 1 }
+    }
+    assert nameless == 0
+}
+
+test "respuestas y motivos" {
+    let talk = "<220 hola\r\n>FEAT\r\n<211-Features:\r\n< MDTM\r\n< MLST type*;size*;\r\n<211 End\r\n>MLST /a\r\n<550 No such file\r\n"
+    assert reply_code(replies_to(talk, "MLST")) == 550 && last_words(talk) == (550, "No such file")
+    assert parse_feat(replies_to(talk, "FEAT")) == FtpKnows { mlst: true, mdtm: true }
+    // Un rechazo deja seguir; un corte no; y un usuario mal puesto nunca parece un problema de red.
+    assert ftp_reason(9, 550, "Permission denied") == (false, "Permission denied")
+    assert ftp_reason(56, 0, "") == (true, FTP_DOWN) && ftp_reason(18, 226, "ok") == (true, FTP_DOWN)
+    assert ftp_reason(67, 530, "Login incorrect.").1 != FTP_DOWN && ftp_reason(67, 530, "Must use encryption").1 == "This server only accepts encrypted connections"
+}
+
+test "sesiones FTP escritas a mano y guardadas" {
+    assert parse_target("ftp://ana@web:2121/") is .Some(h) && h.ftp() && h.tls == "none" && h.user == "ana" && h.port == 2121
+    assert parse_target("ftps://web") is .Some(h) && h.ftp_tls() == "explicit" && h.ftp_port() == 21
+    assert parse_target("ftps://web:990") is .Some(h) && h.tls == "implicit"
+    assert parse_target("ftp://") is .None && parse_target("ftp://a b") is .None
+    let h = Host { id: 1, name: "", host: "web", user: "ana", kind: "ftp" }
+    let clear = h.clone()
+    clear.tls = "none"
+    let ssh = h.clone()
+    ssh.kind = "ssh"
+    // Cambiar a algo sin cifrar no puede reusar la contraseña guardada para algo cifrado.
+    assert h.vault_key() != clear.vault_key() && h.vault_key() != ssh.vault_key() && clear.vault_key() != ssh.vault_key()
+    let bad = h.clone()
+    bad.cert = "x"
+    assert h.problem().is_empty() && !bad.problem().is_empty()
+}
+
+test "el formulario de FTP" {
+    let f = HostForm { kind: "ftp" }
+    f.vals[2] = "ana@web:2121"
+    f.vals[PASSWORD] = "x"
+    assert f.read() is .Ok(h) && h.ftp() && h.user == "ana" && h.port == 2121 && h.secret && h.cert.is_empty()
+    let saved = Host { id: 3, name: "", host: "web", user: "ana", kind: "ftp", secret: true, cert: "sha256//FDZycPWZ8B4GaHdbORA61liecgO2CR6gFL7q977YqeA=" }
+    let e = form_of(saved)
+    assert e.read() == .Ok(saved.clone())
+    // La huella aceptada es de una dirección: con otra hay que volver a mirarla.
+    e.vals[4] = "2121"
+    assert e.read() is .Ok(h) && h.cert.is_empty()
+    e.vals[4] = ""
+    e.vals[3] = ""
+    e.vals[PASSWORD] = "x"
+    assert e.read() == .Err("A password needs a user")
+    assert shown_pin("$FTP_CERT${saved.cert}") == .Some(saved.cert.clone()) && shown_pin(FTP_DOWN) is .None
+}

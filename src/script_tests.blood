@@ -1,0 +1,187 @@
+namespace bloodyterm
+
+/// Lo que hizo un script de prueba.
+priv struct Played { sent: Vec<str>, said: Vec<str>, fail: str, kind: str, line: u64, ok: bool }
+
+/// Corre `code` con el puente de verdad. Cada vez que pide datos recibe el próximo de `chunks`, y al final nada.
+priv fn play_script(dir: str, code: str, chunks: Vec<str>, answer: str = "") -> Played needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "guion.py")
+    std.sys.write_text(path, code)?
+    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let out = Played { sent: [], said: [], fail: "", kind: "", line: 0, ok: false }
+    let i: u64 = 0
+    let since = std.sys.Clock.now()
+    while elapsed(since, std.sys.Clock.now()) < 20_000_000_000 {
+        let .Some(n) = p.next(50_000_000) else { continue }
+        match n {
+            .Ended { ok, .. } => { out.ok = ok; break }
+            .Ask(q) => {
+                let back = ScriptReply {}
+                if q.op == "send" { out.sent.push(q.data.clone()) }
+                if q.op == "say" || q.op == "ask" { out.said.push(q.text.clone()); back.n = 6; back.data = answer.clone() }
+                if q.op == "fail" { out.fail = q.text.clone(); out.kind = q.kind_of.clone(); out.line = q.line }
+                if q.op == "screen" { back.rows = ["uno  ", "dos  ", "tres "] }
+                if q.op == "read" && i < chunks.len() {
+                    if chunks[i] == "FIN" { back.why = "closed" } else { back.data = hex_of(std.bytes.of_str(chunks[i]).view_of()) }
+                    i += 1
+                }
+                // Sin datos, la app contesta recién cuando se vence lo pedido.
+                if q.op == "read" && back.data.is_empty() && back.why.is_empty() { let _ = p.next(q.ms * 1_000_000) }
+                p.reply(std.json.encode(back))
+            }
+        }
+    }
+    ScriptProc.abort(move p)
+    out
+}
+
+@target(os: "macos")
+test "un script espera, lee y contesta con lo de SecureCRT" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let code = r##"# $language = "Python3"
+# $interface = "1.0"
+import SecureCRT
+print("esto no molesta" * 9000)
+def main():
+    t = crt.GetScriptTab()
+    s = t.Screen
+    s.Synchronous = True
+    s.IgnoreEscape = True
+    s.Send("a\r")
+    assert s.WaitForString("listo")
+    # Partido en dos lecturas y con un color en el medio.
+    assert s.WaitForStrings(["nunca", "verde"], 5) == 2 and s.MatchIndex == 2
+    assert s.WaitForStrings("x1", "ñandú") == 2
+    # Lo de antes de la última coincidencia ya pasó.
+    assert s.WaitForString("listo", 0.1) is False
+    assert s.ReadString(["#", "$ "], 5) == "uno\r\ndos " and s.MatchIndex == 2
+    assert s.WaitForString("ROUTER", 5, True)
+    assert s.ReadString("nada", 0.2) == "resto" and s.MatchIndex == 0
+    assert s.Get(1, 2, 2, 3) == "no  dos" and s.Get2(2, 1, 3, 4) == "dos  \r\ntres"
+    assert crt.Dialog.MessageBox("¿seguir?", "T", 4) == 6
+    s.Send(crt.Dialog.Prompt("clave", "", "", True))
+main()
+"##
+        let got = play_script(d, code, ["prompt lis", "to ve\x1b[3", "2mrd\x1b[0me", " ñan", "dú", "", "uno\r\ndos $$ Rou", "ter", "resto"], " con espacios ")?
+        assert got.fail == "" && got.ok
+        assert got.sent == ["a\r", " con espacios "] && got.said == ["¿seguir?", "clave"]
+    }
+}
+
+@target(os: "macos")
+test "un script que falla dice dónde y no manda nada" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let a = play_script(d, "crt.Screen.Send('x')\nif True\n", [])?
+        assert !a.ok && a.sent.is_empty() && a.line == 2
+        let b = play_script(d, "crt.Screen.Send('x')\ncrt.Screen.Print()\n", [])?
+        assert !b.ok && b.kind == "missing" && b.fail == "crt.Screen.Print" && b.line == 2 && b.sent == ["x"]
+        let c = play_script(d, "crt.Screen.Syncronous = True\n", [])?
+        assert c.kind == "missing" && c.fail == "crt.Screen.Syncronous"
+        let e = play_script(d, "\ncrt.Screen.WaitForString('x')\n", ["FIN"])?
+        assert e.kind == "closed" && e.line == 2
+        let f = play_script(d, "import sys\nsys.exit()\n", [])?
+        assert f.ok
+    }
+}
+
+test "lo que llega para el script no se pierde ni se mezcla" {
+    let s = Script.start("x", 4, "")
+    s.hear(5, std.bytes.of_str("otro").view_of())
+    s.until = .Some(100)
+    s.settle(50)
+    assert s.answers.is_empty()
+    s.hear(4, std.bytes.of_str("hola").view_of())
+    // Lo último que mandó la sesión llega antes que el aviso de que se cerró.
+    s.ears[0].closed = true
+    s.settle(50)
+    assert s.answers.len() == 1 && s.answers[0].data == "686f6c61" && s.until is .None
+    s.until = .Some(100)
+    s.settle(50)
+    assert s.answers[1].why == "closed"
+    s.ears[0].closed = false
+    s.until = .Some(100)
+    s.settle(100)
+    assert s.answers[2].why == "" && s.answers[2].data == ""
+}
+
+test "los botones de un aviso se numeran como en SecureCRT" {
+    assert say_buttons(4) == [(7, "No"), (6, "Yes")] && say_default(4) == 1 && say_default(4 + 256) == 0 && say_escape(4) == 7
+    assert say_escape(3) == 2 && say_escape(0) == 1 && say_default(0) == 0
+    // El icono viene sumado al número.
+    assert say_buttons(1 + 64).len() == 2 && say_buttons(36).len() == 2
+}
+
+test "un aviso largo se reparte y se corta" {
+    assert wrap_rows("abcde\nf\r\n", 3, 9) == ["abc", "de", "f", ""]
+    assert wrap_rows("abcdef", 4, 1) == ["abcd…"] && wrap_rows("abcd", 4, 1) == ["abcd"] && wrap_rows("a\nb", 4, 1) == ["a…"]
+    assert wrap_rows("a\nb\nc\nd", 9, 3) == ["a", "b", "…"]
+    assert script_id("a.py") != script_id("b.py") && script_id("a.py") == script_id("a.py")
+}
+
+@target(os: "macos")
+test "el ejemplo que viene anda tal cual" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let a = play_script(d, SAMPLE_ES, ["echo hola; echo LISTO\r\nhola\r\n", "LISTO\r\n"])?
+        assert a.ok && a.sent == ["echo hola; echo LISTO\r"] && a.said == ["El comando terminó."]
+        let b = play_script(d, SAMPLE_EN, ["echo hello; echo READY\r\nhello\r\nREADY\r\n"])?
+        assert b.ok && b.said == ["The command finished."]
+    }
+}
+
+test "una captura larga va en partes, y si no entra se dice" {
+    let s = Script.start("x", 4, "")
+    let big: str = ""
+    for _ in 0..50_000 { big.push("eñe ") }
+    s.hear(4, std.bytes.of_str(big).view_of())
+    let got: str = ""
+    let n: u64 = 0
+    while s.ears[0].heard.len() > 0 { s.until = .Some(9); s.settle(1); got.push(s.answers[n].data); n += 1 }
+    assert n == 2 && got == hex_of(std.bytes.of_str(big).view_of())
+    s.ears[0].lost = true
+    s.until = .Some(9)
+    s.settle(1)
+    assert s.answers[n].why == "lost"
+}
+
+test "el atajo de un script lo sigue por su nombre" {
+    let p = Prefs {}
+    let one = Command { action: .Script(script_id("a.py")), title: "Script: a", keys: "" }
+    let list: Vec<Command> = [one]
+    rebind(mut p, list.view_of(), 0, "⌃⌘J")
+    assert p.shortcuts.len() == 1 && p.shortcuts[0].action == script_action(script_id("a.py")) && p.shortcuts[0].keys == "⌃⌘J"
+}
+
+@target(os: "macos")
+test "lo que un script solo muestra no se manda, y ConnectSftp abre otra pestaña" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        assert play_tabs(d, "s = crt.GetScriptTab().ConnectSftp()\ns.Screen.Send('rm -rf x\\r', True)\ns.Screen.Send('pwd', False)\n")? == ["sftp 0", "draw 0 rm -rf x", "send 0 pwd", "fin"]
+    }
+}
+
+test "la pestaña SFTP usa la misma conexión y sus propias letras" {
+    let h = Host { id: 3, name: "web", host: "web1", user: "ana", port: 2200, key: "~/.ssh/k", jump: "salto", script: "x.py", tunnels: "D1080" }
+    let s = sftp_side(h)
+    assert s.sftp() && !s.ssh() && s.script.is_empty() && s.id == 0 && s.title() == "SFTP web" && s.address() == h.address()
+    let a = sftp_tab_args(s, "/h")
+    let b = shell_args(h, "/h")
+    assert !a.contains("-l") && !a.contains("-p") && !a.contains("ControlMaster=auto") && !a.contains("D1080") && a.contains("BatchMode=yes")
+    assert a[0] == "-S" && a[1] == "ssh" && a[2] == "-o" && a[3] == b[1] && b[1].starts_with("ControlPath=")
+    assert a.contains("-P") && a.contains("2200") && a.contains("User=ana") && a.contains("/h/.ssh/k") && a.contains("salto") && a[a.len() - 1] == "web1"
+    let six = sftp_tab_args(sftp_side(Host { id: 0, name: "", host: "fe80::1" }), "/h")
+    assert six[six.len() - 1] == "[fe80::1]"
+    assert sftp_gone(std.bytes.of_str("sftp> \rConnection closed.  \r\n").view_of()) && !sftp_gone(std.bytes.of_str("Connection closed.txt\r\nsftp> ").view_of())
+    // Guardada no vuelve a abrirse como si fuera una sesión.
+    assert !s.problem().is_empty()
+}

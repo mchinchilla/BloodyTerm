@@ -1,0 +1,78 @@
+namespace bloodyterm
+
+/// El cuerpo de un pedido, sin los cuatro bytes del largo.
+priv fn body(move a: Ask) -> Vec<u8> {
+    let b = Ask.finish(move a)
+    b.view_range(4, b.len()).to_vec()
+}
+
+priv fn name_reply(names: [str]) -> Vec<u8> {
+    let a = Ask.new(FXP_NAME, 7)
+    a.word(names.len().to_u32())
+    for n in names { a.text(n); a.text("-rw-r--r-- $n"); a.word(13); a.long(42); a.word(0x81A4); a.word(1); a.word(99) }
+    body(move a)
+}
+
+test "un pedido lleva su largo adelante" {
+    let a = Ask.new(FXP_OPENDIR, 258)
+    a.text("/x")
+    let b = Ask.finish(move a)
+    assert b.view_of().to_vec() == [0u8, 0, 0, 11, 11, 0, 0, 1, 2, 0, 0, 0, 2, '/', 'x']
+}
+
+test "una lista de archivos" {
+    let names: [str; 3] = [".", "..", "notas.txt"]
+    let (id, r) = parse_reply(name_reply(names[0..3]))?
+    assert id == 7
+    assert r is .Names { list, hidden } && hidden == 0 && list == [Entry { name: "notas.txt", dir: false, size: 42, mtime: 99, mode: 0x81A4 }]
+}
+
+test "un nombre que se escapa de la carpeta no se muestra" {
+    let names: [str; 4] = ["../../.zshrc", "/etc/passwd", "a\nb", "bien"]
+    let (_, r) = parse_reply(name_reply(names[0..4]))?
+    assert r is .Names { list, hidden } && hidden == 3 && list.len() == 1 && list[0].name == "bien"
+}
+
+test "un paquete cortado en cualquier punto falla sin romper nada" {
+    let names: [str; 2] = ["uno", "dos"]
+    let whole = name_reply(names[0..2])
+    for n in 0..whole.len() { assert (try parse_reply(whole.slice(0, n))) is .Err(_) }
+}
+
+test "un largo mentiroso no lee de más" {
+    let a = Ask.new(FXP_DATA, 1)
+    a.word(0xFFFF_FFFF)
+    a.word(1)
+    assert (try parse_reply(body(move a))) is .Err(_)
+}
+
+test "bytes al azar nunca rompen el lector" (seed: u64, mut t: std.Tape) {
+    let raw: Vec<u8> = []
+    for _ in 0..t.pick(80) { raw.push(t.pick(256).to_u8()) }
+    // Que empiece como una respuesta conocida, para llegar más adentro.
+    if raw.len() > 0 { raw[0] = (101 + t.pick(5)).to_u8() }
+    let _ = try parse_reply(move raw)
+}
+
+test "la versión dice si se puede reemplazar al renombrar" {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(FXP_VERSION)
+    b.push_u32_be(3)
+    assert parse_version(b.view_of().to_vec())? == (false, false)
+    b.push_u32_be(POSIX_RENAME.len().to_u32())
+    b.push_str(POSIX_RENAME)
+    b.push_u32_be(1)
+    b.push_str("1")
+    assert parse_version(b.view_of().to_vec())? == (true, false)
+}
+
+test "rutas remotas" {
+    assert remote_join("/", "a") == "/a" && remote_join("/x", "a") == "/x/a"
+    assert remote_parent("/x/y") == "/x" && remote_parent("/x/") == "/" && remote_parent("/x") == "/" && remote_parent("/") == "/"
+}
+
+test "las carpetas van primero" {
+    let l: Vec<Entry> = [Entry { name: "b", dir: false }, Entry { name: "Z", dir: true }, Entry { name: "A", dir: false }]
+    sort_entries(mut l)
+    assert l[0].name == "Z" && l[1].name == "A" && l[2].name == "b"
+}

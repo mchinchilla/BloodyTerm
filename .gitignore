@@ -1,0 +1,23 @@
+# privado / referencias ajenas
+PROMPT.md
+CLAUDE.md
+ROADMAP_*.md
+refs/
+logos/
+.env*
+*.db
+
+# bocetos del logo
+brand/[1-4]-*.svg
+brand/cursor/
+
+# salidas
+build/
+out/
+*.exe
+*.pdb
+*.log
+shots/
+
+# marca de Vein, que BloodyTerm no usa
+brand/vein*

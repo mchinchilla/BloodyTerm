@@ -1,0 +1,585 @@
+/// El puente que corre los scripts: les da el objeto `crt` de SecureCRT y le pide a BloodyTerm, un renglón JSON por vez,
+/// lo que haya que hacer en la sesión. Las esperas y las comparaciones se resuelven acá. Probado con Python 3.9.
+namespace bloodyterm
+
+pub const CRT_PY: str = r#"import sys
+if sys.path and sys.path[0] == '': del sys.path[0]
+import os, json, codecs, re, time, types, threading
+
+# Lo que el script imprima no puede mezclarse con los pedidos, ni lo que lance leer las respuestas.
+_out = os.fdopen(os.dup(1), 'wb', 0)
+_in = os.fdopen(os.dup(0), 'rb')
+os.dup2(2, 1)
+_nul = os.open(os.devnull, os.O_RDONLY)
+os.dup2(_nul, 0)
+_lock = threading.Lock()
+
+class ScriptError(Exception): pass
+class SessionClosed(ScriptError): pass
+class Missing(ScriptError): pass
+class Lost(ScriptError): pass
+
+def _call(op, **kw):
+    kw['op'] = op
+    with _lock:
+        _out.write(json.dumps(kw).encode('ascii') + b'\n')
+        line = _in.readline()
+    if not line: os._exit(1)
+    r = json.loads(line.decode('utf-8'))
+    if r['why'] == 'closed': raise SessionClosed('closed')
+    if r['why'] == 'lost': raise Lost('lost')
+    if r['why'] == 'no': raise ScriptError(r['text'])
+    if r['why'] == 'missing': raise Missing(r['text'])
+    if r['why']: raise ScriptError(r['why'])
+    return r
+
+_ESC = re.compile('\x1b(?:\\[[0-?]*[ -/]*[@-~]|[\\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\\\)|[ -/]+[0-~]|[0-OQ-WYZ\\\\`-~])|[\x00-\x07\x0e-\x1a]')
+_CUT = re.compile('\x1b(?:\\[[0-?]*[ -/]*|[\\]PX^_][^\x07\x1b]*\x1b?|[ -/]*)$')
+
+class _Strict(object):
+    # Lo que no está se dice por su nombre: un script no puede seguir como si hubiera andado.
+    _name = 'crt'
+    _own = ()
+    def __getattr__(self, k):
+        if k.startswith('__'): raise AttributeError(k)
+        raise Missing(self._name + '.' + k)
+    def __setattr__(self, k, v):
+        if not k.startswith('_') and k not in self._own: raise Missing(self._name + '.' + k)
+        object.__setattr__(self, k, v)
+
+class _Screen(_Strict):
+    _name = 'crt.Screen'
+    _own = ('Synchronous', 'IgnoreEscape', 'IgnoreCase', 'MatchIndex')
+    def __init__(self, p):
+        self._p = p
+        self._clean()
+        self.Synchronous = False
+        self.IgnoreEscape = False
+        self.IgnoreCase = False
+        self.MatchIndex = 0
+    def _clean(self):
+        self._buf = ''
+        # Hasta dónde ya se sacaron los colores: limpiar todo otra vez haría lenta una captura larga.
+        self._ok = 0
+        self._dec = codecs.getincrementaldecoder('utf-8')('replace')
+    # Con el segundo aviso solo lo muestra, sin mandarlo: los scripts lo usan para sus propios mensajes.
+    def Send(self, text, screen_only=False): _call('draw' if screen_only else 'send', pane=self._p, data=str(text))
+    def SendSpecial(self, name):
+        n = str(name).upper()
+        if n == 'MENU_TAB_CLOSE':
+            # Cerrar la propia termina el script, como en SecureCRT.
+            if _call('close', pane=self._p, kind_of='own')['gone']:
+                sys.stderr.flush()
+                os._exit(0)
+        elif n == 'MENU_SCRIPT_CANCEL':
+            sys.stderr.flush()
+            os._exit(0)
+        # Esos paneles acá no existen: los scripts los muestran y ocultan solo para refrescar la ventana.
+        elif n not in ('MENU_TOGGLE_SESSION_MANAGER', 'MENU_TOGGLE_COMMAND_MANAGER', 'MENU_TOGGLE_ACTIVE_SESSIONS'):
+            raise Missing('crt.Screen.SendSpecial("%s")' % name)
+    def SendKeys(self, keys): _call('keys', pane=self._p, data=str(keys))
+    def _more(self, end):
+        ms = 5000 if end is None else max(0, min(5000, int((end - time.monotonic()) * 1000) + 1))
+        got = self._dec.decode(bytes.fromhex(_call('read', pane=self._p, ms=ms)['data']))
+        self._buf += got
+        return bool(got)
+    def _ready(self):
+        if not self.IgnoreEscape: return len(self._buf)
+        new = self._buf[self._ok:]
+        if not new: return self._ok
+        cut = _CUT.search(new, max(0, len(new) - 65536))
+        at = cut.start() if cut else len(new)
+        head = _ESC.sub('', new[:at])
+        self._buf = self._buf[:self._ok] + head + new[at:]
+        self._ok += len(head)
+        return self._ok
+    def _drop(self, n):
+        self._buf = self._buf[n:]
+        self._ok = max(0, self._ok - n)
+    def _wait(self, words, timeout, fold, keep):
+        words = [str(w) for w in words]
+        if not words or '' in words: raise ScriptError('empty')
+        pat = re.compile('|'.join('(' + re.escape(w) + ')' for w in words), re.I if fold or self.IgnoreCase else 0)
+        longest = max(len(w) for w in words)
+        end = time.monotonic() + timeout if timeout and timeout > 0 else None
+        seen = 0
+        while True:
+            n = self._ready()
+            m = pat.search(self._buf, max(0, seen - longest), n)
+            if m:
+                before = self._buf[:m.start()]
+                self._drop(m.end())
+                self.MatchIndex = m.lastindex
+                return m.lastindex, before
+            seen = n
+            # Lo que ya pasó sin coincidir no se vuelve a mirar, como en SecureCRT.
+            if not keep and n > longest:
+                self._drop(n - longest + 1)
+                seen = longest - 1
+            if end is not None and time.monotonic() >= end:
+                before = self._buf[:n]
+                if keep: self._drop(n)
+                self.MatchIndex = 0
+                return 0, before
+            self._more(end)
+    @staticmethod
+    def _args(a):
+        words, rest = [], []
+        for x in a:
+            if isinstance(x, (list, tuple)): words.extend(x)
+            elif isinstance(x, str) and not rest: words.append(x)
+            else: rest.append(x)
+        return words, (rest[0] if rest else 0), (bool(rest[1]) if len(rest) > 1 else False)
+    def WaitForString(self, text, timeout=0, bCaseInsensitive=False): return self._wait([text], timeout, bCaseInsensitive, False)[0] > 0
+    def WaitForStrings(self, *a):
+        w, t, c = self._args(a)
+        return self._wait(w, t, c, False)[0]
+    def ReadString(self, *a):
+        w, t, c = self._args(a)
+        return self._wait(w, t, c, True)[1]
+    def WaitForCursor(self, timeout=0):
+        end = time.monotonic() + timeout if timeout and timeout > 0 else None
+        while True:
+            if self._more(end): return True
+            if end is not None and time.monotonic() >= end: return False
+    def _grid(self, r1, c1, r2, c2):
+        rows = _call('screen', pane=self._p)['rows']
+        out = []
+        for r in range(max(1, r1), min(len(rows), r2) + 1):
+            out.append(rows[r - 1][(c1 - 1 if r == r1 else 0):(c2 if r == r2 else None)])
+        return out
+    def Get(self, row1, col1, row2, col2): return ''.join(self._grid(row1, col1, row2, col2))
+    def Get2(self, row1, col1, row2, col2): return '\r\n'.join(self._grid(row1, col1, row2, col2))
+    @property
+    def CurrentRow(self): return _call('info', pane=self._p)['row']
+    @property
+    def CurrentColumn(self): return _call('info', pane=self._p)['col']
+    @property
+    def Rows(self): return _call('info', pane=self._p)['height']
+    @property
+    def Columns(self): return _call('info', pane=self._p)['width']
+
+class _Session(_Strict):
+    _name = 'crt.Session'
+    _own = ('LogFileName',)
+    def __init__(self, p): self._p, self._c = p, None
+    # Lo que se cambió y no se guardó sigue ahí la próxima vez que el script escriba `Session.Config`.
+    @property
+    def Config(self):
+        n = _Config(None, self._p)
+        if self._c is None or self._c._from != n._from or self._c._h.get('host') != n._h.get('host'): self._c = n
+        else: self._c._h, self._c._o = n._h, n._o
+        return self._c
+    # Los dos avisos opcionales son los de SecureCRT: esperar a que entre, y no dar error si no se pudo.
+    def Connect(self, arg='', wait=True, silent=False):
+        _tabs.err = ''
+        try: _call('join', pane=self._p, text=str(arg or ''))
+        except ScriptError as e:
+            if isinstance(e, (Missing, SessionClosed)) or not silent: raise
+            _tabs.err = str(e)
+            return
+        _tabs.get(self._p)._s._clean()
+        if wait in (None, True): _tabs.wait(self._p, silent)
+    def ConnectInTab(self, arg='', wait=True, silent=False):
+        _tabs.err = ''
+        t = _tabs.get(_call('open', text=str(arg or ''))['n'])
+        if wait in (None, True): _tabs.wait(t._p, silent)
+        return t
+    def Disconnect(self): _call('leave', pane=self._p)
+    @property
+    def Connected(self): return _call('info', pane=self._p)['up']
+    @property
+    def RemoteAddress(self): return _call('info', pane=self._p)['host']
+    @property
+    def RemotePort(self): return _call('info', pane=self._p)['port']
+    @property
+    def Path(self): return _call('info', pane=self._p)['name']
+    @property
+    def LogFileName(self): return _call('info', pane=self._p)['log']
+    @LogFileName.setter
+    def LogFileName(self, name): _call('logname', pane=self._p, data=str(name))
+    @property
+    def Logging(self): return _call('info', pane=self._p)['logging']
+    def Log(self, start, append=False, raw=False):
+        if start: _call('log', pane=self._p, n=(1 if append else 0) + (2 if raw else 0))
+        else: _call('unlog', pane=self._p)
+    def LogUsingSessionOptions(self): _call('log', pane=self._p, n=5)
+    def SetStatusText(self, text): _call('status', text=str(text))
+
+class _Dialog(_Strict):
+    _name = 'crt.Dialog'
+    def MessageBox(self, message, title='', buttons=0): return _call('say', text=str(message), title=str(title), kind=int(buttons))['n']
+    def Prompt(self, message, title='', default='', isPassword=False):
+        return _call('ask', text=str(message), title=str(title), value=str(default), hidden=bool(isPassword))['data']
+
+    # Cancelar devuelve '', como en SecureCRT.
+    def FileOpenDialog(self, title='', buttonLabel='', defaultFilename='', filter=''):
+        return _call('pick', text=str(title), title=str(buttonLabel), value=str(defaultFilename), data=str(filter))['data']
+
+class _Clipboard(_Strict):
+    # Siempre es texto Unicode. VDS_TEXT además pasa las comillas y rayas de imprenta a las del teclado.
+    _name = 'crt.Clipboard'
+    _own = ('Text', 'Format')
+    CF_TEXT, CF_UNICODETEXT, VDS_TEXT, CF_VDS_TEXT = 'CF_TEXT', 'CF_UNICODETEXT', 'VDS_TEXT', 'VDS_TEXT'
+    DEFAULT = DEFAULTFORMAT = 'CF_UNICODETEXT'
+    _plain = {0x2018: "'", 0x2019: "'", 0x201a: "'", 0x201c: '"', 0x201d: '"', 0x201e: '"', 0x2013: '-', 0x2014: '-', 0x2026: '...', 0xa0: ' '}
+    def __init__(self): self._f = self.DEFAULT
+    @property
+    def Format(self): return self._f
+    @Format.setter
+    def Format(self, f):
+        f = 'VDS_TEXT' if f == 'CF_VDS_TEXT' else f
+        if f not in ('CF_TEXT', 'CF_UNICODETEXT', 'VDS_TEXT'): raise Missing('crt.Clipboard.Format = %s' % (f,))
+        self._f = f
+    def _fold(self, t): return t.translate(self._plain) if self._f == 'VDS_TEXT' else t
+    @property
+    def Text(self): return self._fold(_call('paste')['text'])
+    @Text.setter
+    def Text(self, text):
+        t = self._fold(str(text)).encode('utf-8', 'replace').decode('utf-8')
+        if len(json.dumps(t)) > 8000000: raise ScriptError('crt.Clipboard.Text: > 8 MB')
+        _call('copy', data=t)
+
+class _Arguments(_Strict):
+    _name = 'crt.Arguments'
+    Count = 0
+
+class _Tab(_Strict):
+    _name = 'crt.Tab'
+    _own = ('Caption',)
+    def __init__(self, p):
+        self._p, self._s, self._x = p, _Screen(p), _Session(p)
+    @property
+    def Screen(self): return self._s
+    @property
+    def Session(self): return self._x
+    @property
+    def Index(self): return _call('info', pane=self._p)['n']
+    @property
+    def Caption(self): return _call('info', pane=self._p)['title']
+    @Caption.setter
+    def Caption(self, text): _call('caption', pane=self._p, text=str(text))
+    def Activate(self): _call('show', pane=self._p)
+    def Close(self): _call('close', pane=self._p)
+    def ConnectSftp(self):
+        t = _tabs.get(_call('sftp', pane=self._p)['n'])
+        _tabs.wait(t._p, False)
+        return t
+    def Clone(self):
+        t = _tabs.get(_call('clone', pane=self._p)['n'])
+        _tabs.wait(t._p, False)
+        return t
+
+class _Tabs(object):
+    # Una pestaña es siempre el mismo objeto: ahí está lo que ya se leyó de ella.
+    def __init__(self): self.all, self.err = {}, ''
+    def get(self, p):
+        if p not in self.all: self.all[p] = _Tab(p)
+        return self.all[p]
+    def wait(self, p, silent):
+        while True:
+            r = _call('ready', pane=p)
+            if r['up']: return
+            if r['gone']:
+                self.err = r['text'] or 'closed'
+                if silent: return
+                raise ScriptError(self.err)
+            time.sleep(0.1)
+_tabs = _Tabs()
+
+_KINDS = {'ssh': 'SSH2', 'telnet': 'Telnet', 'serial': 'Serial'}
+_FLOWS = ('DSR Flow', 'DTR Flow Control', 'CTS Flow', 'RTS Flow Control', 'XON Flow')
+# Las que BloodyTerm usa, según el protocolo. El resto se guarda y se devuelve, sin efecto.
+_USED = {
+    'ssh': {'Hostname': 'host', 'Username': 'user', '[SSH2] Port': 'port', 'Identity Filename V2': 'key'},
+    'telnet': {'Hostname': 'host', 'Port': 'port'},
+    'serial': {'Com Port': 'host', 'Baud Rate': 'speed'}}
+# Lo que contesta una sesión que nunca las cambió.
+_FRESH = {
+    'Hostname': '', 'Username': '', '[SSH2] Port': 22, '[SSH1] Port': 22, 'Port': 23, 'Identity Filename V2': '',
+    'Com Port': '', 'Baud Rate': 9600, 'Data Bits': 8, 'Parity': 0, 'Stop Bits': 0,
+    'DSR Flow': 0, 'DTR Flow Control': 1, 'CTS Flow': 0, 'RTS Flow Control': 1, 'XON Flow': 0,
+    'Script Filename V2': '', 'Use Script File': False, 'Description': [], 'Upload Directory V2': '',
+    'Emulation': 'Xterm', 'ANSI Color': True, 'Scrollback': 500, 'Scroll To Clear': False, 'Trace Level': 0, 'Raw Log': False, 'Custom Log Message Each Line': '', 'New Log File At Midnight': False,
+    'Log Filename': '', 'Log Filename V2': '', 'Start Log Upon Connect': False,
+    'Use Word Delimiter Chars': False, 'Word Delimiter Chars': '', 'Keyword Set': '', 'Firewall Name': 'None',
+    'Color Scheme': '', 'Color Scheme Overrides Ansi Color': False, 'Auth Prompts In Window': True, 'Auth Prompts in Window': True}
+
+# Las que valen para cualquier protocolo.
+_TERM = {'Scrollback': 'lines', 'Start Log Upon Connect': 'log_on', 'Log Filename V2': 'log_name', 'Raw Log': 'log_raw', 'Custom Log Message Each Line': 'log_line', 'New Log File At Midnight': 'log_daily'}
+
+def _number(name, v):
+    try: return int(v)
+    except (TypeError, ValueError): raise ScriptError('%s = %r' % (name, v))
+
+class _Config(_Strict):
+    _name = 'crt.Session.Config'
+    def __init__(self, path, pane=None):
+        self._set, self._to, self._pane = {}, '', pane
+        self._from = path or ''
+        self._load()
+    def _load(self):
+        if self._pane is None: r = _call('conf', value=self._from)
+        else: r = _call('conf', kind_of='tab', pane=self._pane)
+        self._h = json.loads(r['data']) if r['data'] else {'kind': 'local'}
+        self._o = json.loads(self._h.get('crt') or '{}')
+        self._from, self._can, self._dir = r['text'], r['up'], r['title']
+        self._lines = r['n'] or 500
+        # Las guardó un script cuando todavía no tenían efecto: valen, y pasan a su lugar al guardar.
+        self._old = {k: self._o.pop(k) for k in _TERM if k in self._o}
+    def _base(self, k):
+        h = self._h
+        kind = 'ssh' if h['kind'] == 'sftp' else h['kind']
+        if k == 'Protocol Name': return _KINDS.get(kind, 'Local Shell')
+        if k == 'Session Password Saved': return bool(h.get('secret'))
+        if k in _USED.get(kind, ()): return h.get(_USED[kind][k]) or _FRESH[k]
+        if k in _TERM: return h.get(_TERM[k]) or self._old.get(k) or (self._lines if k == 'Scrollback' else _FRESH[k])
+        if k == 'Script Filename V2' and h.get('script'): return os.path.join(self._dir, h['script'])
+        if k == 'Use Script File': return bool(h.get('script'))
+        if kind == 'serial':
+            f, w = h.get('frame') or '8N1', h.get('flow') or ''
+            own = {'Data Bits': int(f[0]), 'Parity': 'NOE'.index(f[1]), 'Stop Bits': 0 if f[2] == '1' else 2}
+            own.update(zip(_FLOWS, (0, 1, int(w == 'rtscts'), 2 if w == 'rtscts' else 1, int(w == 'xonxoff'))))
+            if k in own: return own[k]
+        if k in self._o: return self._o[k]
+        if k in _FRESH: return _FRESH[k]
+        raise Missing('%s "%s"' % (self._name, k))
+    @staticmethod
+    def _name_of(k):
+        k = str(k)
+        # Las contraseñas no salen de acá ni entran por acá.
+        if k != 'Session Password Saved' and re.search('password|passphrase', k, re.I): _call('confno', value='pass')
+        return k
+    def GetOption(self, name):
+        k = self._name_of(name)
+        if k in self._set: v = self._set[k]
+        else:
+            v = self._base(k)
+            if isinstance(v, str) and '${VDS_' in v:
+                v = v.replace('${VDS_USER_DATA_PATH}', os.path.expanduser('~/Documents'))
+                if '${VDS_CONFIG_PATH}' in v: v = v.replace('${VDS_CONFIG_PATH}', _mirror.path())
+        return list(v) if isinstance(v, list) else v
+    def SetOption(self, name, value):
+        k = self._name_of(name)
+        if k == 'Session Password Saved':
+            if bool(value) != self._base(k): _call('confno', value='pass')
+            return
+        if isinstance(value, float) and value == int(value): value = int(value)
+        if isinstance(value, (list, tuple)): value = [str(x) for x in value]
+        elif not isinstance(value, (bool, int, str)): raise ScriptError('%s = %r' % (k, value))
+        if k == 'Description' and isinstance(value, str): value = value.splitlines()
+        if k == 'Protocol Name':
+            for x in _KINDS.values():
+                if str(value).lower() == x.lower(): value = x
+        self._set[k] = value
+    def _patch(self):
+        s, h, p, used = self._set, self._h, {}, {'Protocol Name'}
+        proto = self.GetOption('Protocol Name')
+        kind = next((a for a, b in _KINDS.items() if b == proto), None)
+        if kind is None: raise Missing('%s "Protocol Name" = %s' % (self._name, proto))
+        moved = kind != h['kind']
+        if moved: p['kind'] = kind
+        for k, f in _TERM.items():
+            used.add(k)
+            if k not in s and k not in self._old: continue
+            v = s[k] if k in s else self._base(k)
+            if f == 'lines':
+                v = _number(k, v)
+                if v < 1: raise ScriptError('%s = %s' % (k, v))
+                # La misma que la general es no haber elegido ninguna.
+                if v == self._lines: v = 0
+            else: v = str(v) if f in ('log_name', 'log_line') else str(v).lower() not in ('', '0', 'false')
+            if v != (h.get(f) or type(v)()): p[f] = v
+        for k, f in _USED[kind].items():
+            if k in s: used.add(k)
+            if not moved and k not in s: continue
+            v = s[k] if k in s else self._base(k)
+            v = _number(k, v) if f in ('port', 'speed') else str(v)
+            if f == 'key':
+                v = v.replace('${VDS_USER_DATA_PATH}', os.path.expanduser('~/Documents'))
+                if os.name != 'nt': v = v.replace('\\', '/')
+            if f == 'port' and not 1 <= v <= 65535: raise ScriptError('%s = %s' % (k, v))
+            if f == 'speed' and v < 1: raise ScriptError('%s = %s' % (k, v))
+            if moved: p[f] = 0 if f in ('port', 'speed') and v == _FRESH[k] else v
+            # Escribir el 22 donde no decía nada no es cambiar de dirección: la contraseña guardada sigue valiendo.
+            elif v != self._base(k): p[f] = v
+        if kind == 'serial':
+            n = lambda k: _number(k, s[k] if k in s else self._base(k))
+            some = {'Data Bits', 'Parity', 'Stop Bits'}
+            if moved or some & set(s):
+                bits, par, stop = n('Data Bits'), n('Parity'), n('Stop Bits')
+                if bits not in (5, 6, 7, 8) or par not in (0, 1, 2) or stop not in (0, 2): raise Missing('%s: %s/%s/%s' % (self._name, bits, par, stop))
+                p['frame'] = '%d%s%d' % (bits, 'NOE'[par], 1 if stop == 0 else 2)
+            if moved or set(_FLOWS) & set(s):
+                if n('DSR Flow') or n('CTS Flow') and n('XON Flow'): raise Missing('%s "DSR Flow"' % self._name)
+                p['flow'] = 'rtscts' if n('CTS Flow') else 'xonxoff' if n('XON Flow') else ''
+            used |= some | set(_FLOWS)
+        keep = {k: v for k, v in s.items() if k not in used}
+        if 'Script Filename V2' in s or 'Use Script File' in s:
+            keep.pop('Use Script File', None)
+            keep['Script Filename V2'] = str(self.GetOption('Script Filename V2'))
+            file = keep['Script Filename V2'] if self.GetOption('Use Script File') else ''
+            if file != (os.path.join(self._dir, h['script']) if h.get('script') else ''): p['script'] = file
+        idle = [k for k in keep if k not in ('Script Filename V2', 'Description', 'Upload Directory V2')]
+        o = dict(self._o)
+        o.update(keep)
+        if o != self._o or self._old: p['crt'] = json.dumps(o, ensure_ascii=False)
+        p['set'] = list(p)
+        return p, idle
+    def Save(self, path=''):
+        if not self._can: _call('confno', value='save')
+        self._load()
+        p, idle = self._patch()
+        to = str(path or self._to)
+        if not to and not p['set']:
+            self._set = {}
+            return
+        now = _call('confsave', value=self._from, text=to, data=json.dumps(p), title=', '.join(sorted(idle)))['text']
+        if not path:
+            self._from, self._to, self._set = now, '', {}
+            self._load()
+        _mirror.saved(now)
+
+class _Mirror(object):
+    # Muchos scripts recorren la carpeta de SecureCRT para saber qué sesiones hay. Esta es una copia para leer, sin
+    # contraseñas; nunca la carpeta de SecureCRT. Un .ini que el script deje acá vale como sesión nueva cuando la abra.
+    def __init__(self): self.root, self.wrote = '', {}
+    def _file(self, path):
+        parts = path.replace('\\', '/').strip('/').split('/')
+        if any(x.strip() in ('', '.', '..') or '\0' in x for x in parts): return None
+        return os.path.join(self.root, 'Sessions', *parts) + '.ini'
+    def _put(self, path, h):
+        k = h['kind']
+        clean = lambda v: str(v).replace('\r', ' ').replace('\n', ' ')
+        t = 'S:"Protocol Name"=%s\n' % _KINDS.get(k, 'SSH2')
+        if k == 'serial': t += 'S:"Com Port"=%s\nD:"Baud Rate"=%08x\n' % (clean(h.get('host', '')), h.get('speed') or 9600)
+        else: t += 'S:"Hostname"=%s\nS:"Username"=%s\nD:"%s"=%08x\n' % (clean(h.get('host', '')), clean(h.get('user', '')), '[SSH2] Port' if k == 'ssh' else 'Port', h.get('port') or (22 if k == 'ssh' else 23))
+        f = self._file(path)
+        if not f: return
+        try:
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f, 'w', encoding='utf-8', newline='') as o: o.write(t)
+        except OSError: return
+        self.wrote[f] = t
+    def path(self):
+        r = _call('confs')
+        first, self.root = not self.root, r['text']
+        for p, x in zip(r['rows'][::2], r['rows'][1::2]): self._put(p, json.loads(x))
+        if first:
+            for d, _, files in os.walk(os.path.join(self.root, 'Sessions')):
+                for n in files:
+                    if n.endswith('.ini') and os.path.join(d, n) not in self.wrote: os.remove(os.path.join(d, n))
+        return self.root
+    def saved(self, path):
+        if self.root:
+            r = _call('conf', value=path)
+            self._put(r['text'], json.loads(r['data']))
+    def new(self, path):
+        f = self._file(path) if self.root else None
+        try:
+            with open(f or '', encoding='utf-8', errors='replace', newline='') as i: t = i.read()
+        except OSError: return None
+        if t == self.wrote.get(f): return None
+        out = {}
+        for m in re.finditer(r'^([SD]):"([^"]+)"=([^\r\n]*)', t, re.M):
+            if m[2] in ('Protocol Name', 'Hostname', 'Username', '[SSH2] Port', 'Port', 'Com Port', 'Baud Rate'):
+                try: out[m[2]] = int(m[3], 16) if m[1] == 'D' else m[3]
+                except ValueError: pass
+        return out
+_mirror = _Mirror()
+
+class _Global(_Strict):
+    # Las opciones generales de SecureCRT. Solo las que acá ya son así: un script nunca abre un cuadro al desconectar.
+    _name = 'crt.Config'
+    def __init__(self): self._o = {'Show Confirm Disconnect Dialog': False, 'Use Dockable Session Manager': False}
+    def GetOption(self, name):
+        if name not in self._o: raise Missing('%s "%s"' % (self._name, name))
+        return self._o[name]
+    def SetOption(self, name, value):
+        self.GetOption(name)
+        self._o[name] = value
+    def Save(self): pass
+
+class _CommandWindow(_Strict):
+    _name = 'crt.CommandWindow'
+    _own = ('Text', 'Visible', 'SendToAllSessions')
+    Text = property(lambda self: _call('cmd')['text'], lambda self, v: _call('cmdset', kind_of='text', text=str(v).replace('\r\n', '\n').replace('\r', '\n')))
+    Visible = property(lambda self: _call('cmd')['up'], lambda self, v: _call('cmdset', kind_of='show', n=int(bool(v))))
+    SendToAllSessions = property(lambda self: _call('cmd')['all'], lambda self, v: _call('cmdset', kind_of='all', n=int(bool(v))))
+    def Send(self): _call('cmdsend')
+
+# Los scripts de VanDyke las usan sin definirlas.
+_names = dict(
+    ICON_STOP=16, ICON_QUESTION=32, ICON_WARN=48, ICON_INFO=64,
+    BUTTON_OK=0, BUTTON_CANCEL=1, BUTTON_ABORTRETRYIGNORE=2, BUTTON_YESNOCANCEL=3, BUTTON_YESNO=4, BUTTON_RETRYCANCEL=5,
+    DEFBUTTON1=0, DEFBUTTON2=256, DEFBUTTON3=512,
+    IDOK=1, IDCANCEL=2, IDABORT=3, IDRETRY=4, IDIGNORE=5, IDYES=6, IDNO=7)
+
+class _Crt(_Strict):
+    def __init__(self, path):
+        self._path, self._dialog, self._args = path, _Dialog(), _Arguments()
+        self._clip, self._conf = _Clipboard(), _Global()
+        self._cmd = _CommandWindow()
+        self._tab = _tabs.get(0)
+    Screen = property(lambda self: self._tab._s)
+    Session = property(lambda self: self._tab._x)
+    Dialog = property(lambda self: self._dialog)
+    Clipboard = property(lambda self: self._clip)
+    Arguments = property(lambda self: self._args)
+    Config = property(lambda self: self._conf)
+    CommandWindow = property(lambda self: self._cmd)
+    # La de SecureCRT que más se parece: los scripts la comparan para saber qué pueden usar.
+    Version = property(lambda self: '9.6.0 (BloodyTerm)')
+    def OpenSessionConfiguration(self, path='Default'):
+        path = str(path or 'Default')
+        new = _mirror.new(path)
+        if new is None: return _Config(path)
+        c = _Config('Default')
+        for k in new: c.SetOption(k, new[k])
+        c._to = path
+        return c
+    ScriptFullName = property(lambda self: self._path)
+    def GetScriptTab(self): return self._tab
+    def GetActiveTab(self): return _tabs.get(_call('tab', n=0)['n'])
+    def GetTabCount(self): return _call('tabs')['n']
+    def GetTab(self, index):
+        if int(index) < 1: raise ScriptError('GetTab(%s)' % index)
+        return _tabs.get(_call('tab', n=int(index))['n'])
+    def GetLastErrorMessage(self): return _tabs.err
+    def ClearLastError(self): _tabs.err = ''
+    def Sleep(self, ms): time.sleep(max(0, ms) / 1000.0)
+
+def _run(path):
+    def fail(line, text, kind=''):
+        try: _call('fail', line=line or 0, text=text[:400], kind_of=kind)
+        except BaseException: pass
+        sys.stderr.flush()
+        os._exit(1)
+    crt = _Crt(path)
+    mod = types.ModuleType('SecureCRT')
+    mod.crt = crt
+    sys.modules['SecureCRT'] = mod
+    sys.path.insert(0, os.path.dirname(path))
+    sys.argv = [path]
+    try:
+        with open(path, 'rb') as f: code = compile(f.read(), path, 'exec')
+        exec(code, dict(_names, __name__='__main__', __file__=path, __builtins__=__builtins__, crt=crt))
+    except SystemExit as e:
+        if e.code not in (None, 0): fail(0, str(e.code))
+    except BaseException as e:
+        line = 0
+        if isinstance(e, SyntaxError) and e.filename == path: line = e.lineno
+        t = e.__traceback__
+        while t:
+            if t.tb_frame.f_code.co_filename == path: line = t.tb_lineno
+            t = t.tb_next
+        if isinstance(e, SessionClosed): fail(line, '', 'closed')
+        if isinstance(e, Lost): fail(line, '', 'lost')
+        if isinstance(e, Missing): fail(line, str(e), 'missing')
+        if isinstance(e, SyntaxError): fail(line, e.msg or 'SyntaxError')
+        fail(line, str(e) if isinstance(e, ScriptError) else type(e).__name__ + ': ' + str(e))
+    sys.stderr.flush()
+    os._exit(0)
+
+_run(sys.argv[1])
+"#

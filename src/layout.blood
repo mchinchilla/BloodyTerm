@@ -1,0 +1,187 @@
+/// Árbol de paneles de una vena: hojas con ids de panel y divisiones con proporción.
+namespace bloodyterm
+
+pub const DIVIDER_PT: f32 = 1.0
+priv const MIN_PANE_PT: f32 = 96.0
+
+@derive(Copy, Eq, Show)
+pub enum Dir { Right, Down }
+
+@derive(Copy, Eq, Show)
+pub enum Side { Left, Right, Up, Down }
+
+@derive(Copy, Eq, Show)
+pub enum Node {
+    Leaf(u64),
+    Split { dir: Dir, ratio: f32, a: u64, b: u64 },
+}
+
+@derive(Eq, Show)
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    pub root: u64,
+}
+
+@derive(Copy)
+pub struct PaneRect { pub pane: u64, pub rect: ui.Rect }
+
+@derive(Copy)
+pub struct Divider { pub node: u64, pub dir: Dir, pub rect: ui.Rect, pub area: ui.Rect }
+
+pub struct Placed { pub panes: Vec<PaneRect>, pub dividers: Vec<Divider> }
+
+pub fn Tree.single(pane: u64) -> Tree { Tree { nodes: [.Leaf(pane)], root: 0 } }
+
+priv fn leaf_index(t: Tree, pane: u64) -> Option<u64> {
+    for i in 0..t.nodes.len() {
+        if t.nodes[i] == Node.Leaf(pane) { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Tree.contains(t: Tree, pane: u64) -> bool { leaf_index(t, pane) is .Some(_) }
+
+priv fn push_leaves(nodes: [Node], at: u64, depth: u64, mut out: Vec<u64>) {
+    if at >= nodes.len() || depth > 64 { return }
+    match nodes[at] {
+        .Leaf(p) => out.push(p),
+        .Split { a, b, .. } => {
+            push_leaves(nodes, a, depth + 1, mut out)
+            push_leaves(nodes, b, depth + 1, mut out)
+        }
+    }
+}
+
+/// Paneles en orden de lectura.
+pub fn Tree.leaves(t: Tree) -> Vec<u64> {
+    let out: Vec<u64> = []
+    push_leaves(t.nodes.view_of(), t.root, 0, mut out)
+    out
+}
+
+/// Divide `pane` y deja `fresh` a la derecha o abajo.
+pub fn Tree.split(mut t: Tree, pane: u64, dir: Dir, fresh: u64) -> bool {
+    let .Some(at) = leaf_index(t, pane) else { return false }
+    let a = t.nodes.len()
+    t.nodes.push(.Leaf(pane))
+    t.nodes.push(.Leaf(fresh))
+    t.nodes[at] = .Split { dir, ratio: 0.5, a, b: a + 1 }
+    true
+}
+
+priv fn copy_from(nodes: [Node], at: u64, depth: u64, mut out: Vec<Node>) -> u64 {
+    let here = out.len()
+    if at >= nodes.len() || depth > 64 {
+        out.push(.Leaf(0))
+        return here
+    }
+    match nodes[at] {
+        .Leaf(p) => { out.push(.Leaf(p)) }
+        .Split { dir, ratio, a, b } => {
+            out.push(.Leaf(0))
+            let na = copy_from(nodes, a, depth + 1, mut out)
+            let nb = copy_from(nodes, b, depth + 1, mut out)
+            out[here] = .Split { dir, ratio, a: na, b: nb }
+        }
+    }
+    here
+}
+
+/// Quita `pane`; su hermano ocupa el lugar. Devuelve false si era el único.
+pub fn Tree.remove(mut t: Tree, pane: u64) -> bool {
+    let .Some(at) = leaf_index(t, pane) else { return false }
+    if at == t.root { return false }
+    for i in 0..t.nodes.len() {
+        if t.nodes[i] is .Split { a, b, .. } && (a == at || b == at) {
+            let keep = if a == at { b } else { a }
+            t.nodes[i] = t.nodes[keep]
+            t.nodes[at] = .Leaf(0)
+            let fresh: Vec<Node> = []
+            let root = copy_from(t.nodes.view_of(), t.root, 0, mut fresh)
+            t.nodes = move fresh
+            t.root = root
+            return true
+        }
+    }
+    false
+}
+
+priv fn clamp_ratio(r: f32, span: f32) -> f32 {
+    let low: f32 = if span > MIN_PANE_PT * 2.0 { MIN_PANE_PT / span } else { 0.5 }
+    if !std.f32.is_finite(r) { return 0.5 }
+    if r < low { low } else if r > 1.0 - low { 1.0 - low } else { r }
+}
+
+priv fn place(nodes: [Node], at: u64, r: ui.Rect, depth: u64, mut out: Placed) {
+    if at >= nodes.len() || depth > 64 { return }
+    match nodes[at] {
+        .Leaf(pane) => out.panes.push(PaneRect { pane, rect: r }),
+        .Split { dir, ratio, a, b } => {
+            match dir {
+                .Right => {
+                    let room = std.f32.max(0.0, r.w - DIVIDER_PT)
+                    let w = std.f32.floor(room * clamp_ratio(ratio, room))
+                    place(nodes, a, ui.Rect.new(r.x, r.y, w, r.h), depth + 1, mut out)
+                    out.dividers.push(Divider { node: at, dir, rect: ui.Rect.new(r.x + w, r.y, DIVIDER_PT, r.h), area: r })
+                    place(nodes, b, ui.Rect.new(r.x + w + DIVIDER_PT, r.y, room - w, r.h), depth + 1, mut out)
+                }
+                .Down => {
+                    let room = std.f32.max(0.0, r.h - DIVIDER_PT)
+                    let h = std.f32.floor(room * clamp_ratio(ratio, room))
+                    place(nodes, a, ui.Rect.new(r.x, r.y, r.w, h), depth + 1, mut out)
+                    out.dividers.push(Divider { node: at, dir, rect: ui.Rect.new(r.x, r.y + h, r.w, DIVIDER_PT), area: r })
+                    place(nodes, b, ui.Rect.new(r.x, r.y + h + DIVIDER_PT, r.w, room - h), depth + 1, mut out)
+                }
+            }
+        }
+    }
+}
+
+/// Rectángulos de paneles y divisores dentro de `area`.
+pub fn Tree.placed(t: Tree, area: ui.Rect) -> Placed {
+    let out = Placed { panes: [], dividers: [] }
+    place(t.nodes.view_of(), t.root, area, 0, mut out)
+    out
+}
+
+/// Mueve el divisor `node` para que quede en (x, y).
+pub fn Tree.drag(mut t: Tree, d: Divider, x: f32, y: f32) {
+    if d.node >= t.nodes.len() { return }
+    if t.nodes[d.node] is .Split { dir, a, b, .. } {
+        let (pos, span) = match dir {
+            .Right => (x - d.area.x, d.area.w),
+            .Down => (y - d.area.y, d.area.h),
+        }
+        if span > 1.0 {
+            t.nodes[d.node] = .Split { dir, ratio: clamp_ratio(pos / span, span), a, b }
+        }
+    }
+}
+
+priv fn overlap(a0: f32, a1: f32, b0: f32, b1: f32) -> f32 {
+    std.f32.min(a1, b1) - std.f32.max(a0, b0)
+}
+
+/// Panel pegado a `from` hacia `side`; si hay varios, el que más lado comparte.
+pub fn neighbor(panes: [PaneRect], from: u64, side: Side) -> Option<u64> {
+    let me: Option<ui.Rect> = .None
+    for p in panes { if p.pane == from { me = .Some(p.rect) } }
+    let .Some(r) = me else { return .None }
+    let best: Option<u64> = .None
+    let best_share: f32 = 0.0
+    for p in panes {
+        if p.pane == from { continue }
+        let q = p.rect
+        let (gap, share) = match side {
+            .Left => (r.x - q.right(), overlap(r.y, r.bottom(), q.y, q.bottom())),
+            .Right => (q.x - r.right(), overlap(r.y, r.bottom(), q.y, q.bottom())),
+            .Up => (r.y - q.bottom(), overlap(r.x, r.right(), q.x, q.right())),
+            .Down => (q.y - r.bottom(), overlap(r.x, r.right(), q.x, q.right())),
+        }
+        if gap > -0.5 && gap < DIVIDER_PT + 1.0 && share > best_share {
+            best = .Some(p.pane)
+            best_share = share
+        }
+    }
+    best
+}

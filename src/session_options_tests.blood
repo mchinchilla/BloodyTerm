@@ -1,0 +1,90 @@
+/// Los renglones y el registro propios de cada sesión: el formulario, los scripts y el nombre del archivo.
+namespace bloodyterm
+
+test "una sesión recuerda sus renglones o los de la configuración" {
+    let h = Host { id: 1, name: "a", host: "web" }
+    assert lines_for(.None, 20000) == 20000 && lines_for(.Some(h.clone()), 20000) == 20000
+    h.lines = 500
+    assert lines_for(.Some(h.clone()), 20000) == 500
+    h.lines = 9_000_000
+    assert lines_for(.Some(h.clone()), 20000) == KEEP_MAX
+    let p = ui.terminal.PaneState.with_scrollback(5, 60, .Dark, 500, ui.terminal.HostPlatform.current())
+    let none: Vec<ui.terminal.PaneAction> = []
+    for i in 0..3000 { p.feed(std.bytes.of_str("renglón $i\r\n").view_of(), 1, mut none) }
+    assert p.term.scrollback_len() >= 500 && p.term.scrollback_len() < 3000
+}
+
+test "el formulario guarda los renglones y el registro sin tocar lo demás" {
+    let h = Host { id: 4, name: "a", folder: "Rack", host: "web", user: "ana", lines: 5000, log_on: true, log_name: "%F/%S.log", log_raw: true, log_line: "%h ", log_daily: true }
+    match form_of(h).read() { .Ok(x) => { assert x == h }, .Err(_) => { assert false } }
+    let f = form_of(h)
+    for bad in ["0", "99", "200001", "x", "-5"] {
+        f.vals[LINES] = bad.clone()
+        match f.read() { .Ok(_) => { assert false }, .Err(e) => { assert e == BAD_LINES } }
+    }
+    f.vals[LINES] = ""
+    match f.read() { .Ok(x) => { assert x.lines == 0 && x.log_on }, .Err(_) => { assert false } }
+    // FTP no tiene terminal.
+    f.kind = "ftp"
+    match f.read() { .Ok(x) => { assert !x.log_on && x.log_name.is_empty() }, .Err(_) => { assert false } }
+    assert !form_fields("ssh").contains(LINES) && form_fields("ssh", true).contains(LINES) && !form_fields("ssh", true).contains(LOG_NAME) && form_fields("telnet", true, true).contains(LOG_NAME)
+    f.go(LOG_NAME)
+    assert f.more
+    f.go(PASSWORD)
+    assert !f.more
+    // La pestaña SFTP de una sesión que se graba no escribe en el mismo archivo.
+    assert !sftp_side(h).log_on
+}
+
+test "el nombre del registro entiende carpeta, puerto y los caminos de SecureCRT" {
+    let w = LogNames { session: "sw 1", folder: "Casa/Rack: 2", host: "10.0.0.1", port: "2222", now: std.time.utc(std.time.Timestamp { ns: 0 }), env: [] }
+    assert log_name("%F/%S(%H-%P)-%y.log", w) == "Casa/Rack_ 2/sw 1(10.0.0.1-2222)-70.log"
+    w.folder = ""
+    // Sin carpeta no puede terminar en la raíz del disco.
+    assert log_place(log_name("%F\\%S.log", w), "/r", "/h") is .Some(p) && p.starts_with("/r/")
+    w.folder = "../.."
+    assert !log_name("%F/%S.log", w).contains("..")
+    assert log_root("$${VDS_USER_DATA_PATH}\\Logs\\%S.log", "/h", "/r") == "/h/Documents\\Logs\\%S.log"
+    // Como lo escriben los ejemplos oficiales, hasta el camino final.
+    w.folder = "Casa/Rack"
+    assert log_place(log_name(log_root("$${VDS_USER_DATA_PATH}\\Logs\\%F\\%S.log", "/h", "/r"), w), "/r", "/h") is .Some(q) && q == "/h/Documents/Logs/Casa/Rack/sw 1.log"
+    assert log_root("$${VDS_CONFIG_PATH}\\%S.log", "/h", "/r") == "/r\\%S.log"
+}
+
+test "dos paneles nunca graban en el mismo archivo" {
+    let used: Vec<str> = ["/r/a.log", "/r/a (2).log", "/r.d/b", "/r/.c"]
+    assert free_log("/r/z.log", used.view_of()) == "/r/z.log"
+    assert free_log("/r/a.log", used.view_of()) == "/r/a (3).log"
+    assert free_log("/r.d/b", used.view_of()) == "/r.d/b (2)"
+    assert free_log("/r/.c", used.view_of()) == "/r/.c (2)"
+}
+
+test "la hora va delante de cada renglón, no de cada pedazo" {
+    let l = Log { path: "/x" }
+    l.text.pre = "[1] "
+    l.hear(std.bytes.of_str("ho").view_of(), 80)
+    l.text.pre = "[2] "
+    l.hear(std.bytes.of_str("la\r\n\r\nchau").view_of(), 80)
+    l.text.finish(mut l.out)
+    assert std.bytes.of_str("[2] hola\n[2] \n[2] chau\n").view_of() == l.out.view_of()
+    let r = Log { path: "/x", raw: true }
+    r.text.pre = "[1] "
+    r.hear(std.bytes.of_str("a\r\n").view_of(), 80)
+    assert std.bytes.of_str("a\r\n").view_of() == r.out.view_of()
+}
+
+test "el archivo del día siguiente nunca es el de ayer" {
+    assert next_log("/r/a 30.log", "/r/a 31.log", 20261231) == "/r/a 31.log"
+    assert next_log("/r/a.log", "/r/a.log", 20270102) == "/r/a 2027-01-02.log"
+    assert next_log("/r.d/a", "/r.d/a", 20270102) == "/r.d/a 2027-01-02"
+}
+
+test "el formulario pone la hora sin perder la forma que eligió un script" {
+    let f = form_of(Host { id: 1, name: "a", host: "web" })
+    f.stamp = true
+    match f.read() { .Ok(x) => { assert x.log_line == LINE_STAMP }, .Err(_) => { assert false } }
+    f.log_line = "%h>"
+    match f.read() { .Ok(x) => { assert x.log_line == "%h>" }, .Err(_) => { assert false } }
+    f.stamp = false
+    match f.read() { .Ok(x) => { assert x.log_line.is_empty() }, .Err(_) => { assert false } }
+}

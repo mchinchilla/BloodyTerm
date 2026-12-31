@@ -1,0 +1,322 @@
+/// Lo que un script puede hacer con las sesiones y las pestañas: abrirlas, cerrarlas, elegir una y conectarla.
+namespace bloodyterm
+
+/// Un script que abre pestañas sin parar se detiene acá.
+priv const TABS_MAX: u64 = 100
+
+/// Lo que llega de un panel que usa el script.
+pub struct Ear {
+    pub pane: u64,
+    pub heard: std.bytes.Bytes,
+    /// Cuánto de `heard` ya estaba en la pantalla al empezar.
+    pub old: u64 = 0,
+    /// La sesión se cerró. No vuelve a abrirse aunque reconecte sola: el script ya no sabe en qué pantalla está.
+    pub closed: bool = false,
+    /// Llegó más de lo que se puede guardar sin que el script lo pidiera.
+    pub lost: bool = false,
+    /// La pestaña la abrió el script.
+    pub mine: bool = false,
+    /// El nombre que eligió el script para el registro, sin reemplazos, y el último archivo usado.
+    pub log_name: str = "",
+    pub log_path: str = "",
+}
+
+pub fn Ear.new(pane: u64) -> Ear { Ear { pane, heard: std.bytes.Bytes.new() } }
+
+/// Empieza de nuevo: lo único que se ve es `line`, el renglón en el que está.
+pub fn Ear.fresh(mut e: Ear, line: str) { e.heard.clear(); e.heard.push_str(line); e.old = e.heard.len(); e.closed = false; e.lost = false }
+
+pub fn Script.ear(s: Script, pane: u64) -> Option<u64> { for i in 0..s.ears.len() { if s.ears[i].pane == pane { return .Some(i) } }; .None }
+
+/// El panel de un pedido: cero es el del script.
+pub fn Script.pane_of(s: Script, asked: u64) -> u64 { if asked == 0 { s.pane } else { asked } }
+
+/// Lo contrario, para contestarle: su propia pestaña siempre es cero, aunque cambie de panel.
+priv fn Script.number(s: Script, pane: u64) -> u64 { if pane == s.pane { 0 } else { pane } }
+
+/// La sesión de ese panel acaba de entrar. Lo de antes no se le muestra: ahí puede haber un `Password:` ya contestado.
+pub fn Script.entered(mut s: Script, pane: u64, line: str) { if s.ear(pane) is .Some(e) && !s.ears[e].closed { s.ears[e].fresh(line) } }
+
+/// Las palabras de un argumento, con comillas para las que tienen espacios. `.None` si quedó una sin cerrar.
+priv fn arg_words(text: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let word: str = ""
+    let (quoted, any) = (false, false)
+    for c in text.chars() {
+        if c == '"' { quoted = !quoted; any = true }
+        else if (c == 32 || c == 9) && !quoted { if any { out.push(word.clone()); word = ""; any = false } }
+        else { word.push(std.text.from_scalar(c)); any = true }
+    }
+    if quoted { return .None }
+    if any { out.push(move word) }
+    .Some(move out)
+}
+
+/// Por qué no se entiende un argumento. `missing` nombra una opción que todavía no hay.
+pub struct ArgError { pub say: str = "", pub missing: str = "" }
+
+priv fn arg_say(why: str) -> Result<Host, ArgError> { .Err(ArgError { say: why.clone() }) }
+
+/// La sesión guardada con ese nombre, con su carpeta adelante o sin ella. Dos iguales no se adivinan.
+priv fn saved_named(hosts: [Host], name: str) -> Result<Host, ArgError> {
+    let want: str = std.text.replace(name, "\\", "/").lower().clone()
+    if want.starts_with("/") { want = want[1..want.len()].clone() }
+    let hit: Option<u64> = .None
+    let many = false
+    for i in 0..hosts.len {
+        let full: str = if hosts[i].folder.is_empty() { hosts[i].title() } else { "${hosts[i].folder}/${hosts[i].title()}" }
+        if full.lower() == want { return if hosts[i].ftp() { arg_say("That session has no terminal") } else { .Ok(hosts[i].clone()) } }
+        if hosts[i].title().lower() == want { many = hit is .Some(_); hit = .Some(i) }
+    }
+    if many { return arg_say("There are several sessions with that name: write the folder too, like Folder/Name") }
+    let .Some(i) = hit else { return arg_say("There is no saved session with that name") }
+    if hosts[i].ftp() { arg_say("That session has no terminal") } else { .Ok(hosts[i].clone()) }
+}
+
+/// Lee lo que recibe `Connect`, como en SecureCRT: `/S sesión`, `/SSH2 /L usuario /P puerto equipo`, `/TELNET equipo puerto`,
+/// `/SERIAL puerto /BAUD velocidad`, o solo un equipo.
+pub fn connect_arg(text: str, hosts: [Host]) -> Result<Host, ArgError> {
+    let .Some(words) = arg_words(text) else { return arg_say("There is a quote without its pair") }
+    let h = Host { id: 0, name: "", host: "" }
+    let plain: Vec<str> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let w: str = words[i].clone()
+        i += 1
+        if !w.starts_with("/") || w.starts_with("/dev/") { plain.push(w); continue }
+        let key: str = w.upper().clone()
+        match key {
+            "/SSH2" | "/SSH" | "/ACCEPTHOSTKEYS" => { continue }
+            "/TELNET" => { h.kind = "telnet"; continue }
+            "/SERIAL" => { h.kind = "serial"; continue }
+            "/PASSWORD" | "/PASSPHRASE" => return arg_say("Passwords do not go in the script: save it in the session"),
+            "/S" | "/L" | "/P" | "/I" | "/BAUD" => {}
+            _ => return .Err(ArgError { missing: "Connect $w" }),
+        }
+        if i >= words.len() { return arg_say("Something is missing after an option") }
+        let val: str = words[i].clone()
+        i += 1
+        if key == "/S" { return if words.len() == 2 { saved_named(hosts, val) } else { .Err(ArgError { missing: "Connect /S + /…" }) } }
+        if key == "/L" { h.user = move val } else if key == "/I" { h.key = move val } else {
+            let .Some(n) = (try std.num.parse_u64(val)).ok() else { return arg_say("That number is not valid") }
+            if n == 0 { return arg_say("That number is not valid") }
+            if key == "/P" { h.port = n } else { h.speed = n }
+        }
+    }
+    if h.kind == "telnet" && plain.len() == 2 && h.port == 0 {
+        let .Some(n) = (try std.num.parse_u64(plain[1])).ok() else { return arg_say("That number is not valid") }
+        h.port = n
+    } else if plain.len() != 1 { return arg_say("Write a valid host") }
+    h.host = plain[0].clone()
+    if h.ssh() {
+        let .Some(p) = parse_address(h.host) else { return arg_say("Write a valid host") }
+        h.host = p.host.clone()
+        if h.user.is_empty() { h.user = p.user.clone() }
+        if h.port == 0 { h.port = p.port }
+    } else if !h.user.is_empty() || !h.key.is_empty() { return .Err(ArgError { missing: "Connect /L, /I" }) }
+    let bad = h.problem()
+    if bad.is_empty() { .Ok(move h) } else { arg_say(bad) }
+}
+
+priv fn App.refuse(a: App, e: ArgError) -> ScriptReply {
+    if e.missing.is_empty() { ScriptReply { why: "no", text: a.t(e.say) } } else { ScriptReply { why: "missing", text: "crt.Session.${e.missing}" } }
+}
+
+/// Si se está mirando una pestaña del script. Si no, se trabaja en otra cosa y no se le cambia de lugar el teclado.
+priv fn App.watching(a: App) -> bool {
+    if a.overlay.shown() || a.active >= a.veins.len() { return false }
+    for e in a.script.ears { if a.veins[a.active].tree.contains(e.pane) { return true } }
+    false
+}
+
+/// El panel que representa a una pestaña: el del script si está ahí, si no uno que ya use, y si no el que tiene el teclado.
+priv fn App.tab_pane(a: App, v: u64) -> u64 {
+    if a.veins[v].tree.contains(a.script.pane) { return a.script.pane }
+    if a.script.ear(a.veins[v].focus) is .Some(_) { return a.veins[v].focus }
+    for e in a.script.ears { if a.veins[v].tree.contains(e.pane) { return e.pane } }
+    a.veins[v].focus
+}
+
+pub fn App.vein_of(a: App, pane: u64) -> Option<u64> { for v in 0..a.veins.len() { if a.veins[v].tree.contains(pane) { return .Some(v) } }; .None }
+
+/// Abre una pestaña para el script y devuelve su panel.
+priv fn open_for_script(mut a: App, mut r: Rig, host: Option<Host>, shell: Shell, cwd: str) -> u64 needs { Sys } {
+    let show = a.watching()
+    let pane = r.fresh_id()
+    let id = r.fresh_id()
+    spawn_pane(mut a, mut r, pane, shell, cwd, a.body(), host)
+    a.veins.push(Vein { id, name: "", tree: Tree.single(pane), focus: pane })
+    a.script.ears.push(Ear { pane, heard: std.bytes.Bytes.new(), mine: true })
+    a.script.front = pane
+    if a.pane_ix(pane) is .Some(i) {
+        // La maneja este script: el que tenga para el momento de conectar no corre.
+        a.panes[i].boot.mute = true
+        if !show { toast(mut a, a.t2("{} opened {} in another tab", a.script.name, a.pane_name(i))) }
+    }
+    if show { close_find(mut a); go_vein(mut a, mut r, a.veins.len() - 1) }
+    a.dirty = true
+    pane
+}
+
+/// Corta una sesión remota y la deja lista para volver a conectar.
+pub fn hang_up(mut a: App, mut r: Rig, i: u64) needs { Sys } {
+    if a.panes[i].act.ended { stop_waiting_here(mut a, i); return }
+    let id = a.panes[i].id
+    kill_link(mut r, id)
+    a.panes[i].act.ended = true
+    a.panes[i].retry.stop()
+    a.panes[i].boot.due = false
+    a.panes[i].log.say(a.t("The connection ended."))
+    let none: Vec<ui.terminal.PaneAction> = []
+    let alt = a.panes[i].state.term.is_alt_screen()
+    a.panes[i].state.feed(std.bytes.of_str("${calm(alt)}\r\n\x1b[31m${a.t("The connection ended.")}\x1b[0m ${a.t("Enter connects again.")}\r\n").view_of(), a.now, mut none)
+    a.dirty = true
+}
+
+priv fn stop_waiting_here(mut a: App, i: u64) { if a.panes[i].retry.at_ns > 0 { stop_retry(mut a, i) } }
+
+/// Conecta la pestaña de `q`. Una terminal de este equipo no se pisa: la sesión se abre al lado y pasa a ser la del script.
+priv fn join(mut a: App, mut r: Rig, q: ScriptAsk) -> ScriptReply needs { Sys } {
+    let pane = a.script.pane_of(q.pane)
+    let .Some(i) = a.pane_ix(pane) else { return ScriptReply { why: "closed" } }
+    let was = a.panes[i].host.clone()
+    if was is .Some(_) && !a.panes[i].act.ended { return ScriptReply { why: "no", text: a.t("This tab is already connected: use Disconnect first, or ConnectInTab") } }
+    let host: Host = if q.text.trim().is_empty() {
+        let .Some(h) = was else { return ScriptReply { why: "no", text: a.t("Write a valid host") } }
+        h.clone()
+    } else {
+        match connect_arg(q.text, a.hosts.view_of()) { .Ok(h) => h.clone(), .Err(e) => return a.refuse(e) }
+    }
+    if a.panes[i].host is .None {
+        if q.pane != 0 { return ScriptReply { why: "no", text: a.t("That tab is a terminal of this computer: use ConnectInTab") } }
+        if a.veins.len() >= TABS_MAX { return ScriptReply { why: "no", text: a.t("There are too many tabs open") } }
+        let made = open_for_script(mut a, mut r, .Some(host), a.shells[0].shell, a.home.clone())
+        // El nombre del registro pudo elegirse antes de conectar.
+        if a.script.ear(pane) is .Some(x) && a.script.ear(made) is .Some(y) { a.script.ears[y].log_name = a.script.ears[x].log_name.clone() }
+        a.script.pane = made
+        return ScriptReply {}
+    }
+    if !(was is .Some(w) && w == host) {
+        a.panes[i].project = if host.folder.is_empty() { a.t(kind_label(host.kind)) } else { host.folder.clone() }
+        a.panes[i].host = .Some(host.clone())
+        a.panes[i].far_dir = ""
+        // En el grupo se escribía para el otro equipo.
+        let keep: Vec<u64> = []
+        for x in a.cast { if x != pane { keep.push(x) } }
+        a.cast = move keep
+    }
+    // El registro era del otro equipo.
+    if !(was is .Some(w) && w == host) && (host.log_on || was is .Some(w) && w.log_on) { end_log(mut a, i) }
+    a.panes[i].retry.stop()
+    reconnect(mut a, mut r, i)
+    a.panes[i].boot.mute = true
+    if a.script.ear(pane) is .Some(e) { a.script.ears[e].fresh("") }
+    ScriptReply {}
+}
+
+/// Cierra la pestaña de `q`, si no es la del script ni tiene algo tuyo corriendo.
+priv fn close_tab(mut a: App, mut r: Rig, q: ScriptAsk) -> ScriptReply needs { Sys } {
+    let pane = a.script.pane_of(q.pane)
+    let .Some(v) = a.vein_of(pane) else { return ScriptReply {} }
+    if q.kind_of == "own" && a.veins[v].tree.contains(a.script.pane) && a.veins.len() > 1 {
+        // La suya se cierra recién cuando termina, y solo si no corta nada.
+        if running_in(a, a.veins[v].tree.leaves().view_of()) is .Some(what) { return ScriptReply { why: "no", text: a.t1("That tab was not closed because it is running {}", what) } }
+        a.script.leave = true
+        return ScriptReply { gone: true }
+    }
+    if a.veins[v].tree.contains(a.script.pane) || a.veins.len() < 2 { return ScriptReply { why: "no", text: a.t("A script cannot close its own tab") } }
+    let others: Vec<u64> = []
+    for x in a.veins[v].tree.leaves() { if !(a.script.ear(x) is .Some(e) && a.script.ears[e].mine) { others.push(x) } }
+    if running_in(a, others.view_of()) is .Some(what) { return ScriptReply { why: "no", text: a.t1("That tab was not closed because it is running {}", what) } }
+    close_vein(mut a, mut r, a.veins[v].id)
+    ScriptReply {}
+}
+
+/// La pestaña activa para el script: si estás en una que no usa, no se la da por activa, porque escribiría ahí.
+priv fn App.script_tab(a: App) -> u64 {
+    if a.watching() { return a.active }
+    match a.vein_of(a.script.front) { .Some(v) => v, .None => a.vein_of(a.script.pane) ?? a.veins.len() }
+}
+
+pub fn App.script_front(a: App) -> u64 { let v = a.script_tab(); if v < a.veins.len() { a.tab_pane(v) } else { a.script.pane } }
+
+/// Atiende un pedido sobre pestañas. `.None` es que ahora no se puede y hay que probar de nuevo.
+pub fn serve_tab(mut a: App, mut r: Rig, q: ScriptAsk) -> Option<ScriptReply> needs { Sys } {
+    let pane = a.script.pane_of(q.pane)
+    match q.op {
+        "tabs" => .Some(ScriptReply { n: a.veins.len() }),
+        "tab" => {
+            let at = if q.n > 0 { q.n - 1 } else { a.script_tab() }
+            if at >= a.veins.len() { return .Some(ScriptReply { why: "no", text: a.t("There is no tab with that number") }) }
+            let id = a.tab_pane(at)
+            if a.script.ear(id) is .None {
+                a.script.ears.push(Ear.new(id))
+                if a.pane_ix(id) is .Some(i) { let line = left_of_cursor(a, i); a.script.ears[a.script.ears.len() - 1].fresh(line) }
+            }
+            .Some(ScriptReply { n: a.script.number(id) })
+        }
+        "open" => {
+            if a.veins.len() >= TABS_MAX { return .Some(ScriptReply { why: "no", text: a.t("There are too many tabs open") }) }
+            if q.text.trim().upper() == "/LOCALSHELL" { return .Some(ScriptReply { n: open_for_script(mut a, mut r, .None, a.shells[0].shell, a.home.clone()) }) }
+            let made: u64 = match connect_arg(q.text, a.hosts.view_of()) {
+                .Ok(h) => open_for_script(mut a, mut r, .Some(h.clone()), a.shells[0].shell, a.home.clone()),
+                .Err(e) => return .Some(a.refuse(e)),
+            }
+            .Some(ScriptReply { n: made })
+        }
+        "clone" => {
+            let .Some(i) = a.pane_ix(pane) else { return .Some(ScriptReply { why: "closed" }) }
+            if a.veins.len() >= TABS_MAX { return .Some(ScriptReply { why: "no", text: a.t("There are too many tabs open") }) }
+            let host = side_host(a.panes[i].host)
+            if host is .None && a.panes[i].host is .Some(_) { return .Some(ScriptReply { why: "no", text: a.t("A serial port cannot be opened twice") }) }
+            .Some(ScriptReply { n: open_for_script(mut a, mut r, host, a.panes[i].shell, a.panes[i].cwd.clone()) })
+        }
+        "sftp" => {
+            let .Some(i) = a.pane_ix(pane) else { return .Some(ScriptReply { why: "closed" }) }
+            if !(a.panes[i].host is .Some(x) && x.ssh()) || !a.can_cast(i) { return .Some(ScriptReply { why: "no", text: a.t("ConnectSftp needs a tab with an open SSH session") }) }
+            if a.veins.len() >= TABS_MAX { return .Some(ScriptReply { why: "no", text: a.t("There are too many tabs open") }) }
+            let .Some(h) = a.panes[i].host.clone() else { return .Some(ScriptReply { why: "closed" }) }
+            .Some(ScriptReply { n: open_for_script(mut a, mut r, .Some(sftp_side(h)), a.shells[0].shell, a.home.clone()) })
+        }
+        "join" => .Some(join(mut a, mut r, q)),
+        "leave" => {
+            let .Some(i) = a.pane_ix(pane) else { return .Some(ScriptReply {}) }
+            // La que abrió él se corta al cerrarla.
+            if a.panes[i].host is .None && a.script.ear(pane) is .Some(e) && a.script.ears[e].mine { return .Some(ScriptReply {}) }
+            if a.panes[i].host is .None { return .Some(ScriptReply { why: "no", text: a.t("That tab is a terminal of this computer: there is nothing to disconnect") }) }
+            hang_up(mut a, mut r, i)
+            if a.script.ear(pane) is .Some(e) { a.script.ears[e].closed = true }
+            .Some(ScriptReply {})
+        }
+        "ready" => {
+            // Entró y quedó quieta: recién ahí el script empieza a leer, desde su prompt.
+            let .Some(i) = a.pane_ix(pane) else { return .Some(ScriptReply { gone: true }) }
+            if a.script.ear(pane) is .Some(e) && a.script.ears[e].closed || a.panes[i].act.ended {
+                let said: str = ""
+                for l in drawn(a.panes[i].retry.tail.view_of(), 1000).lines() { if !l.trim().is_empty() { said = l.trim().clone() } }
+                return .Some(ScriptReply { gone: true, text: if said.is_empty() { a.t("Could not connect") } else { wrap_rows(said, 200, 1)[0].clone() } })
+            }
+            if !a.can_cast(i) { return .Some(ScriptReply {}) }
+            let line = left_of_cursor(a, i)
+            if a.panes[i].host is .Some(_) && !(boot_step(false, a.panes[i].retry.up_ns, a.panes[i].act.last_out_ns, !line.trim().is_empty(), false, a.now) is .Start) { return .Some(ScriptReply {}) }
+            if a.script.ear(pane) is .Some(e) { a.script.ears[e].fresh(line) }
+            .Some(ScriptReply { up: true })
+        }
+        "show" => {
+            let .Some(v) = a.vein_of(pane) else { return .Some(ScriptReply { why: "closed" }) }
+            a.script.front = pane
+            if a.watching() && a.active != v { close_find(mut a); a.veins[v].focus = pane; go_vein(mut a, mut r, v) }
+            .Some(ScriptReply {})
+        }
+        "close" => {
+            // Con un cuadro abierto, cerrar la pestaña que se mira haría que lo que se acepte vaya a otra.
+            if a.overlay.shown() && a.vein_of(pane) == .Some(a.active) { return .None }
+            .Some(close_tab(mut a, mut r, q))
+        }
+        "caption" => {
+            if a.vein_of(pane) is .Some(v) { a.veins[v].name = wrap_rows(q.text, 60, 1)[0].trim().clone(); a.dirty = true }
+            .Some(ScriptReply {})
+        }
+        _ => .Some(ScriptReply { why: "unknown" }),
+    }
+}

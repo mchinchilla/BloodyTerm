@@ -1,0 +1,61 @@
+namespace bloodyterm
+
+/// Lo que recibiría el programa de un panel al apretar el botón.
+priv fn sent(b: SavedButton, before: str) -> str {
+    let p = ui.terminal.PaneState.with_scrollback(5, 60, .Dark, 100, ui.terminal.HostPlatform.current())
+    let acts: Vec<ui.terminal.PaneAction> = []
+    if !before.is_empty() { p.feed(std.bytes.of_str(before).view_of(), 1, mut acts) }
+    b.play(mut p, 2).into_str_lossy()
+}
+
+test "un renglón llega tal cual y con un solo Enter" {
+    let raw = "grep \"a\\nb\" $$HOME/ñ \\; echo 'x'"
+    assert sent(SavedButton { id: 1, text: raw.clone() }, "") == "$raw\r"
+    assert sent(SavedButton { id: 1, text: raw.clone(), enter: false }, "") == raw
+    // Con pegado protegido tampoco va envuelto: es como teclearlo.
+    assert sent(SavedButton { id: 1, text: "ls" }, "\x1b[?2004h") == "ls\r"
+}
+
+test "varios renglones van juntos y el Enter queda fuera del pegado" {
+    let b = SavedButton { id: 1, text: "uno\ndos" }
+    assert sent(b, "") == "uno\rdos\r"
+    let p = sent(b, "\x1b[?2004h")
+    assert p.starts_with("\x1b[200~uno") && p.ends_with("dos\x1b[201~\r")
+}
+
+test "lo pegado conserva los renglones y pierde las teclas" {
+    assert clean_command("a\r\nb\tc\x1b[A\x03") == "a\nb c[A"
+    assert trim_lines("ls \n\n") == "ls " && trim_lines("\n").is_empty()
+}
+
+test "un botón sin comando o con teclas ocultas no vale" {
+    assert !SavedButton { id: 1, text: " \n " }.problem().is_empty()
+    assert !SavedButton { id: 1, text: "ls\x03" }.problem().is_empty()
+    assert !SavedButton { id: 1, text: "ls\r" }.problem().is_empty()
+    assert SavedButton { id: 1, text: "ls\npwd" }.problem().is_empty()
+}
+
+test "sin nombre se muestra el primer renglón" {
+    assert SavedButton { id: 1, text: "uptime\ndf" }.title() == "uptime"
+    assert SavedButton { id: 1, name: "Disco", text: "df" }.title() == "Disco"
+}
+
+test "editar un botón y guardarlo sin cambios lo deja igual" {
+    let b = SavedButton { id: 7, name: "Reiniciar", text: " sudo reboot ", enter: false, ask: true }
+    assert button_form(b).read() == b
+    let back = std.json.decode<SavedButton>(std.json.encode_pretty(SavedButton { id: 2, text: "echo \"$$A\\ñ\"\nls" }))?
+    assert back.text == "echo \"$$A\\ñ\"\nls"
+}
+
+test "los botones que no entran dejan lugar para el aviso" {
+    let w: Vec<f32> = [40.0, 40.0, 40.0]
+    assert fit_count(w.view_of(), 5.0, 130.0, 20.0) == 3
+    assert fit_count(w.view_of(), 5.0, 129.0, 20.0) == 2
+    assert fit_count(w.view_of(), 5.0, 60.0, 20.0) == 0
+    assert fit_count([], 5.0, 0.0, 20.0) == 0
+}
+
+test "un clic derecho edita el botón y nunca lo envía" {
+    let list: Vec<Msg> = [.Accept, .Do(.Button(3)), .HostDrop(1), .BtnEdit(4)]
+    assert side_click(list.view_of(), 1) == [.Accept, .BtnEdit(3), .BtnEdit(4)]
+}

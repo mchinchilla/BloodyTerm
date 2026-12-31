@@ -1,0 +1,103 @@
+namespace bloodyterm
+
+test "ejecutar solo llega a los archivos que ya lo tenían" {
+    let (put, drop): (u32, u32) = (0x1ED, 0x12)
+    assert mode_in_tree(0x180, false, put, drop, .All) == .Some(0x1A4) && mode_in_tree(0x1C0, false, put, drop, .All) == .Some(0x1ED)
+    assert mode_in_tree(0x5F8, true, put, drop, .All) == .Some(0x5ED)
+    assert mode_in_tree(0x180, false, put, drop, .Folders) is .None && mode_in_tree(0x180, true, put, drop, .Files) is .None
+    // Si se pide solo para archivos es a propósito.
+    assert mode_in_tree(0x180, false, put, drop, .Files) == .Some(0x1ED)
+}
+
+test "el cuadro con lo de adentro no supone cómo está cada cosa" {
+    let m = mode_form([Entry { name: "d", dir: true, mode: 0x41ED }], [0], false)
+    assert m.octal() == "755" && !m.shuts()
+    m.deep = true
+    assert m.octal() == "" && !m.ready() && m.tick(6) is .Mixed
+    m.typed("644")
+    assert m.ready() && m.shuts()
+    m.scope = .Files
+    assert !m.shuts()
+}
+
+test "un cambio en este equipo sin conexión no intenta entrar" {
+    let f = Files { trouble: "Permission denied", now: .Some(.ChmodHere { paths: ["/x"], put: 1, drop: 0, scope: .All }) }
+    f.fresh_start()
+    assert f.copies() == 1 && !f.opening() && f.on_news(.DoneHere) is .Here && f.trouble == "Permission denied" && f.now is .None && f.queue.is_empty()
+}
+
+priv const PLANT: str = "mkdir -p t/a/b t/cerrada fuera/d && echo 1 > t/uno && echo 2 > t/a/prog && echo 3 > t/a/b/tres && echo 4 > t/cerrada/x && echo 5 > fuera/f && ln -s ../fuera/f t/enlace && ln -s ../fuera t/enlaced && ln -s ../../fuera/f t/a/otro && chmod 600 t/uno t/a/b/tres t/cerrada/x fuera/f && chmod 700 t/a/prog t/a t/a/b fuera fuera/d && chmod 755 t && chmod 000 t/cerrada"
+priv const CHECK: str = "m() { stat -f %Mp%Lp \"$$1\"; }; "
+
+@target(os: "macos")
+test "una carpeta entera cambia sin salir por los enlaces, y se puede deshacer" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let s = dial()?
+        defer Sftp.abort(move s)
+        for here in [false, true] {
+            let root: str = if here { "$d/h" } else { "$d/s" }
+            shell("mkdir '$root' && cd '$root' && $PLANT")?
+            for (put, drop) in [(0x1EDu32, 0x12u32), (0x180, 0x7F), (0x1ED, 0x12)] {
+                if here { change_tree_here(["$root/t"], put, drop, .All, { move n => let _ = news.send(move n) }, { => true }) }
+                else { s.change_tree(["$root/t"], put, drop, .All, { move n => let _ = news.send(move n) }, { => true })? }
+                let (_, bad) = told(news)
+                assert bad == []
+                if drop == 0x7F { shell("$CHECK [ $$(m '$root/t') = 0600 ]")? }
+                else { shell("$CHECK cd '$root/t' && [ $$(m .) = 0755 ] && [ $$(m a) = 0755 ] && [ $$(m a/b) = 0755 ] && [ $$(m cerrada) = 0755 ] && [ $$(m uno) = 0644 ] && [ $$(m a/b/tres) = 0644 ] && [ $$(m cerrada/x) = 0644 ]")? }
+                shell("$CHECK cd '$root/fuera' && [ $$(m .) = 0700 ] && [ $$(m f) = 0600 ] && [ $$(m d) = 0700 ]")?
+            }
+        }
+    }
+}
+
+@target(os: "macos")
+test "solo carpetas, solo archivos, y lo especial se conserva" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let s = dial()?
+        defer Sftp.abort(move s)
+        for here in [false, true] {
+            let root: str = if here { "$d/h" } else { "$d/s" }
+            shell("mkdir -p '$root/a' && cd '$root' && echo 1 > a/f && chmod 644 a/f && chmod 755 . && chmod 1755 a")?
+            for (put, scope) in [(0x10u32, Scope.Folders), (0x2, Scope.Files)] {
+                if here { change_tree_here([root.clone()], put, 0, scope, { move _n => }, { => true }) }
+                else { s.change_tree([root.clone()], put, 0, scope, { move _n => }, { => true })? }
+            }
+            shell("$CHECK cd '$root' && [ $$(m .) = 0775 ] && [ $$(m a) = 1775 ] && [ $$(m a/f) = 0646 ]")?
+        }
+    }
+}
+
+@target(os: "macos")
+test "detenerse a la mitad se avisa" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("mkdir -p '$d/t/a' && echo 1 > '$d/t/a/f'")?
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let s = dial()?
+        defer Sftp.abort(move s)
+        let r: Result<(), Fault> = try s.change_tree(["$d/t"], 0x1C0, 0x3F, .All, { move n => let _ = news.send(move n) }, { => false })
+        assert r is .Err(.Cancelled) && told(news).1 == ["t: $MODES_CUT"]
+        change_tree_here(["$d/t"], 0x1C0, 0x3F, .All, { move n => let _ = news.send(move n) }, { => false })
+        assert told(news).1 == ["t: $MODES_CUT"]
+    }
+}
+
+test "un cambio cortado se guarda para seguirlo, y el de este equipo queda en la cola" {
+    let far: Job = .ChmodTree { paths: ["/x"], put: 1, drop: 0, scope: .All }
+    let f = Files { ready: true, now: .Some(far), queue: [.ChmodHere { paths: ["/y"], put: 1, drop: 0, scope: .All }, .List("/")] }
+    let _ = f.on_news(.Failed(.Lost("se cortó")))
+    assert f.paused.len() == 1 && f.paused[0] is .ChmodTree { .. } && f.queue.len() == 1 && f.queue[0] is .ChmodHere { .. } && f.again
+    f.resume()
+    assert f.paused.is_empty() && f.queue.len() == 2 && f.queue[1] is .ChmodTree { .. }
+}

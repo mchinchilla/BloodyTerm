@@ -1,0 +1,20 @@
+/// Lo que BloodyTerm le pide a Windows por su cuenta: barra de título propia y que Ctrl+C funcione.
+namespace bloodyterm
+
+pub extern service Win32 {
+    @target(os: "windows")
+    priv fn find_window(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW";
+    @target(os: "windows")
+    priv fn window_process(hwnd: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId";
+    @target(os: "windows")
+    priv fn current_process() -> u32 = "GetCurrentProcessId";
+    @target(os: "windows")
+    priv fn set_attribute(hwnd: u64, attr: u32, mut value: u32, size: u32) -> i32 = "DwmSetWindowAttribute";
+    @target(os: "windows")
+    priv fn window_dpi(hwnd: u64) -> u32 = "GetDpiForWindow";
+    @target(os: "windows")
+    priv fn set_ctrl_handler(handler: u64, add: i32) -> i32 = "SetConsoleCtrlHandler";
+    /// Zonas de la barra que reciben clics, como x, y, ancho y alto. Es de `pkg/ui`.
+    @target(os: "windows")
+    priv fn set_titlebar(hwnd: u64, height: f32, flags: u32, @ptr rects: [f32], count: u32) -> u32 = "blood_win_set_titlebar";
+}

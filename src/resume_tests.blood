@@ -1,0 +1,184 @@
+/// Seguir copias cortadas, contra el `sftp-server` del sistema. Los restos se fabrican a mano.
+namespace bloodyterm
+
+priv const BIG: u64 = 3_000_017
+priv const WHEN: u64 = 1_600_000_001
+
+/// Datos sin período corto: un tramo corrido de lugar se nota.
+priv fn noise(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(n)
+    let x: u64 = 9
+    for _ in 0..n { x = (x * 1103515245 + 12345) % 2147483648; out.push((x / 65536 % 256).to_u8()) }
+    out
+}
+
+priv fn set_date(path: str, secs: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t = std.time.Timestamp { ns: secs.to_i64() * 1_000_000_000 }
+    std.sys.Fs.set_times(path, .At { value: t }, .At { value: t })?
+}
+
+/// Copia `src` a `dst` y devuelve desde dónde empezó.
+priv fn copied(mut s: Sftp, src: str, dst: str, up: bool) -> u64 needs { std.sys.Clock, std.sys.Fs } fails { Fault } {
+    let first = std.sync.Atomic.new<u64>(999_999_999)
+    if up { let _ = s.put(src, dst, false) { at, _ => { if at < first.load(.SeqCst) { first.store(at, .SeqCst) }; true } }? } else { let _ = s.get(src, dst, false) { at, _ => { if at < first.load(.SeqCst) { first.store(at, .SeqCst) }; true } }? }
+    first.load(.SeqCst)
+}
+
+test "desde dónde se sigue" {
+    assert resume_from(0, BIG) == 0 && resume_from(1_048_576 + 32_768, BIG) == 0
+    assert resume_from(BIG + 1, BIG) == 0
+    assert resume_from(BIG, BIG) == (BIG - 1_048_576) / 32_768 * 32_768
+    let (a, on) = part_name("/x/f", BIG, 7)
+    assert on && a == "/x/f.3000017-7.bloodyterm-part" && is_part(a)
+    // Sin fecha, chico, o con un nombre casi al límite, se copia entero.
+    assert !part_name("/x/f", BIG, 0).1 && !part_name("/x/f", 1000, 7).1
+    let long: str = ""
+    for _ in 0..200 { long.push("n") }
+    assert !part_name("/x/$long", BIG, 7).1
+}
+
+@target(os: "macos")
+test "una copia cortada sigue donde quedó y termina igual, con su fecha" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let data = noise(BIG)
+        std.sys.Fs.write("$d/origen", data.clone())?
+        set_date("$d/origen", WHEN)?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        let half = data.slice(0, 2_500_000)
+        // Con un hueco en el tramo que no estaba confirmado, como lo dejan varios pedidos en vuelo.
+        let holed = half.clone()
+        for i in 2_000_000u64..2_100_000u64 { holed[i] = 0 }
+        let wrong = half.clone()
+        for i in 1_000_000u64..1_500_000u64 { wrong[i] = 1 }
+        let longer = data.clone()
+        longer.push(1)
+        let good = resume_from(2_500_000, BIG)
+        for up in [true, false] {
+            for (name, rest, from) in [("sano", half.clone(), good), ("hueco", holed.clone(), good), ("ajeno", wrong.clone(), 0u64), ("largo", longer.clone(), 0u64), ("entero", data.clone(), resume_from(BIG, BIG))] {
+                let to = "$d/$name-$up"
+                let (part, _) = part_name(to, BIG, WHEN)
+                std.sys.Fs.write(part, rest.clone())?
+                // Por FTP no se puede corregir lo que el servidor ya tiene: con un hueco se empieza de nuevo.
+                assert copied(mut s, "$d/origen", to, up)? == if up && s.appends && name == "hueco" { 0u64 } else { from }
+                assert std.sys.Fs.read(to)? == data
+                assert secs_of(stat_real(to)?.modified) == WHEN
+                assert !std.sys.Fs.exists(part)?
+            }
+        }
+    }
+}
+
+@target(os: "macos")
+test "si el origen cambió no se mezclan dos versiones" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let data = noise(BIG)
+        std.sys.Fs.write("$d/origen", data.clone())?
+        set_date("$d/origen", WHEN + 60)?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        for up in [true, false] {
+            let (old, _) = part_name("$d/f$up", BIG, WHEN)
+            std.sys.Fs.write(old, data.slice(0, 2_500_000))?
+            assert copied(mut s, "$d/origen", "$d/f$up", up)? == 0
+            assert std.sys.Fs.read("$d/f$up")? == data
+        }
+        // Un enlace puesto en lugar del resto no se sigue ni se escribe por él.
+        std.sys.Fs.write("$d/ajeno", data.slice(0, 2_500_000))?
+        for up in [true, false] {
+            let (part, _) = part_name("$d/g$up", BIG, WHEN + 60)
+            std.sys.Fs.symlink("$d/ajeno", part)?
+            assert copied(mut s, "$d/origen", "$d/g$up", up)? == 0
+            assert std.sys.Fs.read("$d/ajeno")? == data.slice(0, 2_500_000)
+            assert std.sys.Fs.lstat("$d/g$up")?.kind is .File && std.sys.Fs.read("$d/g$up")? == data
+        }
+        // Tampoco con un archivo chico, que no se guarda para seguirlo.
+        std.sys.write_text("$d/chico", "nuevo")?
+        std.sys.write_text("$d/intacto", "viejo")?
+        std.sys.Fs.symlink("$d/intacto", part_name("$d/c", 5, WHEN).0)?
+        let _ = s.put("$d/chico", "$d/c", false) { _, _ => true }?
+        assert std.sys.Fs.read_text("$d/intacto")? == "viejo" && std.sys.Fs.read_text("$d/c")? == "nuevo" && std.sys.Fs.lstat("$d/c")?.kind is .File
+    }
+}
+
+/// Mata al servidor cuando ya se copiaron dos megas.
+priv fn cut(pid: u64, at: u64) -> bool needs { std.sys.Process } {
+    if at > 2_000_000 {
+        let c = std.sys.command("/bin/kill")
+        std.sys.arg(mut c, "-9")
+        std.sys.arg(mut c, "$pid")
+        let _ = (try std.sys.Process.run(c)).ok()
+    }
+    true
+}
+
+priv fn nap() -> std.sys.Command { let c = std.sys.command("/bin/sleep"); std.sys.arg(mut c, "0.05"); c }
+
+/// Corta el servidor de verdad en la mitad y sigue con otro.
+@target(os: "macos")
+test "si el servidor muere copiando queda lo hecho y otro lo termina" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        let data = noise(BIG)
+        std.sys.Fs.write("$d/origen", data.clone())?
+        set_date("$d/origen", WHEN)?
+        for up in [true, false] {
+            let s = dial()?
+            let pid = s.pid()
+            let r: Result<u64, Fault> = if up { try s.put("$d/origen", "$d/r$up", false) { at, _ => cut(pid, at) } } else { try s.get("$d/origen", "$d/r$up", false) { at, _ => cut(pid, at) } }
+            Sftp.abort(move s)
+            assert r is .Err(.Lost(_)) && !std.sys.Fs.exists("$d/r$up")?
+            // Un servidor FTP puede tardar en guardar lo que recibió, y lo que iba en camino al cortarse se pierde: a veces
+            // queda menos de lo que hace falta para seguir, y entonces corresponde empezar de nuevo.
+            let part = part_name("$d/r$up", BIG, WHEN).0
+            let since = std.sys.Clock.now()
+            while !((try stat_real(part)).ok() is .Some(st) && resume_from(st.len, BIG) > 0) && elapsed(since, std.sys.Clock.now()) < 5_000_000_000 { let _: Option<std.sys.Output> = try std.sys.Process.run(nap()) }
+            let t = dial()?
+            defer Sftp.abort(move t)
+            let kept: u64 = if (try stat_real(part)).ok() is .Some(st) { st.len } else { 0 }
+            assert (copied(mut t, "$d/origen", "$d/r$up", up)? > 0) == (resume_from(kept, BIG) > 0)
+            // Lo bajado ya estaba en este equipo: eso siempre alcanza.
+            assert up || resume_from(kept, BIG) > 0
+            assert std.sys.Fs.read("$d/r$up")? == data
+        }
+    }
+}
+
+test "al cortarse se guarda lo que faltaba y vuelve al reconectar" {
+    let f = Files { ready: true }
+    f.now = .Some(.Get { from: "/srv/a", to: "/casa/a", replace: false })
+    f.queue.push(.PutTree { from: "/casa/c", to: "/srv/c" })
+    f.queue.push(.Erase(["/srv/viejo"]))
+    f.clashes.push(.Put { from: "/casa/z", to: "/srv/z", replace: false })
+    let _ = f.on_news(.Failed(.Lost("The server stopped answering")))
+    assert f.again && f.paused.len() == 3 && f.queue.is_empty() && f.clashes.is_empty() && !f.ready
+    // Red caída: se insiste. Contraseña rechazada: no, y lo pendiente no se pierde.
+    let _ = f.on_news(.Failed(.Lost("ssh: connect to host web port 22: Connection refused")))
+    assert f.again && f.paused.len() == 3
+    let _ = f.on_news(.Listed { dir: "/srv", list: [], hidden: 0 })
+    assert f.queue.len() == 3 && f.paused.is_empty() && !f.again
+    f.now = (try f.queue.remove(0)).ok()
+    let _ = f.on_news(.Failed(.Lost(SILENT)))
+    let _ = f.on_news(.Failed(.Lost("Permission denied (publickey,password).")))
+    assert !f.again && f.paused.len() == 3
+    let _ = f.on_news(.Listed { dir: "/srv", list: [], hidden: 0 })
+    assert f.queue.is_empty() && f.paused.len() == 3
+}
+
+test "un sincronizado cortado sigue las copias y nunca los borrados" {
+    let f = Files { ready: true }
+    f.now = .Some(.Sync { plan: Plan { near: "/a", far: "/b", up: true, wipe: ["x"], wiped: 1 }, wipe: true, again: false })
+    let _ = f.on_news(.Failed(.Lost(SILENT)))
+    assert f.paused.len() == 1 && f.paused[0] is .Sync { wipe: false, again: true, .. }
+    // Y lo dice, en vez de dejar creer que se borró.
+    let _ = f.on_news(.Listed { dir: "/b", list: [], hidden: 0 })
+    assert f.queue.len() == 1 && f.skipped == 1 && f.skip_what == "b"
+}

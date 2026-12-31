@@ -1,0 +1,510 @@
+/// Estado de la ventana: venas, paneles, superposiciones y la geometría del marco.
+namespace bloodyterm
+
+pub const TOP_H: f32 = 38.0
+priv const TAB_MAX: f32 = 200.0
+priv const TAB_MIN: f32 = 92.0
+pub const BUTTON_W: f32 = 28.0
+pub const BUTTON_H: f32 = 26.0
+/// Centra los botones de arriba con los de Windows.
+pub const BUTTON_Y: f32 = 5.0
+
+pub struct Pane {
+    pub id: u64,
+    pub shell: Shell,
+    pub state: ui.terminal.PaneState,
+    pub act: Activity,
+    pub scan: MarkScan,
+    pub cwd: str,
+    /// Proyecto de `cwd`, para agrupar.
+    pub project: str,
+    /// Comando para escribir cuando aparezca el primer prompt.
+    pub launch: str,
+    /// Título que puso el programa que corre, ya limpio.
+    pub title: str,
+    /// Lo que escribió el usuario para lanzar el comando actual.
+    pub command: str,
+    /// Equipo al que está conectado; vacío en una shell de esta máquina.
+    pub host: Option<Host> = .None,
+    /// Carpeta en la que está la shell remota, si la avisa.
+    pub far_dir: str = "",
+    pub retry: Retry = Retry {},
+    pub boot: Boot = Boot {},
+    pub log: Log = Log {},
+    /// Hasta cuándo conservar el cuadro anterior si PowerShell solo adelantó el cursor.
+    pub prompt_until: u64 = 0,
+}
+
+/// Tanto tick como flush_snapshot pueden publicar el salto antes del prompt.
+pub fn Pane.awaiting_prompt(p: Pane, now: u64) -> bool {
+    now < p.prompt_until && p.state.term.cursor().col == 0 && !p.state.term.is_alt_screen()
+}
+
+pub fn changes_directory(line: str) -> bool {
+    for word in line.trim().split(" ") {
+        let cmd = word.lower()
+        return cmd == "cd" || cmd == "chdir" || cmd == "sl" || cmd == "set-location"
+            || cmd == "pushd" || cmd == "popd" || cmd == "push-location" || cmd == "pop-location"
+    }
+    false
+}
+
+pub struct Vein {
+    pub id: u64,
+    /// Nombre elegido por el usuario; vacío si nunca la renombró.
+    pub name: str,
+    pub tree: Tree,
+    pub focus: u64,
+}
+
+pub enum Overlay {
+    None,
+    Palette,
+    /// Venas cerradas que se pueden reabrir.
+    Closed,
+    /// Elegir una carpeta para una vena nueva.
+    Folder,
+    Files,
+    Settings,
+    /// Elegir una sesión o escribir una dirección.
+    Connect,
+    HostForm,
+    DropHost { id: u64, name: str },
+    ButtonForm,
+    /// Este botón pide confirmación antes de enviarse.
+    AskButton(u64),
+    DropButton(u64),
+    /// Un aviso o una pregunta del script que corre: está en `App.script.asked`.
+    ScriptSay,
+    ScriptPrompt,
+    /// Con qué nombre se guarda lo grabado.
+    ScriptName,
+    /// Sesiones de SecureCRT que se van a agregar, y qué quedó afuera.
+    Import { hosts: Vec<Host>, left: str },
+    NewFolder(Place),
+    /// Ya hay un archivo con ese nombre: el primero de `Files.clashes`.
+    Replace,
+    /// Cambiar el nombre de un archivo o carpeta.
+    Retitle { place: Place, path: str },
+    /// Borrar estos caminos, fijados al abrir el cuadro.
+    Erase { place: Place, paths: Vec<str> },
+    /// Cambiar los permisos de estos caminos. Lo que se va eligiendo está en `App.modes`.
+    Modes { place: Place, paths: Vec<str> },
+    /// Sincronizar las dos carpetas que se ven.
+    Sync,
+    /// Volver todo a los valores de fábrica.
+    Reset,
+    Rename(u64),
+    /// Pegar varias líneas en una shell que las ejecutaría de una.
+    Paste { text: str, lines: u64 },
+    ClosePane { pane: u64, running: str },
+    CloseVein { vein: u64, running: str },
+    Quit(u64),
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Do(Action),
+    Select(u64),
+    Close(u64),
+    Pick(u64),
+    HostOpen(u64),
+    HostFiles(u64),
+    HostEdit(u64),
+    HostDrop(u64),
+    FormAt(u64),
+    FormForget,
+    FormKind(u64),
+    FormFlow(u64),
+    FormTls(u64),
+    FormPort(u64),
+    FormScript(u64),
+    FormPage(bool),
+    FormLog,
+    FormRaw,
+    FormStamp,
+    FormDaily,
+    BtnAt(u64),
+    BtnEnter,
+    BtnAsk,
+    BtnEdit(u64),
+    BtnMode,
+    BtnMove(i64),
+    BtnDrop,
+    BtnMore,
+    /// El botón corre un script en vez de enviar un comando.
+    BtnKind(bool),
+    BtnScript(u64),
+    ScriptButton(u64),
+    CmdFocus,
+    CmdAll,
+    CmdSend,
+    CmdHide,
+    FilePick(Place, u64),
+    FileUp(Place),
+    FileFolder(Place),
+    FileCopy(Place),
+    FileMark(Place, u64),
+    FileAll(Place),
+    FileRename(Place),
+    FileErase(Place),
+    FileMode(Place),
+    ModeFlip(u64),
+    ModeDeep,
+    ModeScope(u64),
+    ClashAll(bool),
+    FileReload,
+    FileTerminal,
+    FileSession,
+    FileTrust,
+    FileStop,
+    FileResume,
+    FileForget,
+    SyncAsk,
+    SyncWay(bool),
+    SyncWipe,
+    Show(Filter),
+    FindStep(i64),
+    Section(Section),
+    Step(Opt, i64),
+    Choose(Opt, u64),
+    Theme(u64),
+    Edit(Field),
+    ClearColors,
+    Capture(u64),
+    ResetKeys,
+    OpenData,
+    AskReset,
+    Accept,
+    Dismiss,
+}
+
+/// Qué venas muestra la barra lateral.
+@derive(Copy, Eq, Show)
+pub enum Filter { All, Waiting, Working }
+
+pub const ALL_FILTERS: [Filter; 3] = [.All, .Waiting, .Working]
+
+pub fn Filter.label(f: Filter) -> str { match f { .All => "All", .Waiting => "Waiting", .Working => "Working" } }
+
+/// Marca en la esquina del símbolo de una vena.
+@derive(Copy, Eq, Show)
+pub enum Badge { None, Working, Waiting, Good, Bad }
+
+pub struct App {
+    pub veins: Vec<Vein>,
+    pub active: u64,
+    pub panes: Vec<Pane>,
+    pub shells: Vec<Installed>,
+    pub commands: Vec<Command>,
+    pub home: str,
+    pub mac: bool,
+    pub prefs: Prefs,
+    pub look: Look,
+    /// Familias de letra de ancho fijo que hay en el sistema.
+    pub fonts: Vec<str>,
+    pub ui_fonts: Vec<str>,
+    pub section: Section,
+    /// Campo de la configuración que se está escribiendo; el texto va en `query`.
+    pub field: Option<Field>,
+    /// Comando que espera un atajo nuevo.
+    pub capture: Option<u64>,
+    pub win_w: f32,
+    pub win_h: f32,
+    pub focused: bool,
+    pub sidebar: bool,
+    pub filter: Filter,
+    pub hosts: Vec<Host>,
+    /// Carpeta de datos del programa.
+    pub data: str,
+    /// Equipos que ya estaban en `~/.ssh/config`.
+    pub aliases: Vec<str>,
+    pub form: HostForm,
+    pub files: Files,
+    pub closed: Vec<Closed>,
+    /// Paneles que reciben a la vez lo que se escribe en uno de ellos. Vacío es apagado.
+    pub cast: Vec<u64> = [],
+    pub buttons: Vec<SavedButton> = [],
+    pub bform: ButtonForm = ButtonForm {},
+    pub scripts: Vec<ScriptFile> = [],
+    pub script: Script,
+    pub tape: Tape,
+    /// Un clic en un botón lo edita en vez de enviarlo.
+    pub bar_edit: bool = false,
+    /// Carpetas que ofrece el selector, y el texto para el que se buscaron.
+    pub dirs: Vec<str>,
+    pub dirs_for: str,
+    pub overlay: Overlay,
+    /// Última vista de ventana completa: es la que se desvanece al cerrar.
+    pub files_last: bool,
+    pub glide: Glide,
+    /// Paso del cursor en el último cuadro dibujado.
+    pub blink: u64,
+    /// Texto de la paleta o del campo de renombrar.
+    pub query: str,
+    pub picked: u64,
+    pub modes: ModeForm = ModeForm {},
+    pub cmd: CmdWindow = CmdWindow {},
+    /// Lo que cada sesión deja afuera al sincronizar.
+    pub skip_notes: Vec<SkipNote> = [],
+    pub hits: Vec<Hit>,
+    pub find: Option<str>,
+    pub font: f32,
+    pub metrics: ui.terminal.CellMetrics,
+    pub faces: Faces,
+    pub now: u64,
+    pub toast: str,
+    pub toast_until: u64,
+    pub pending: Vec<Msg>,
+    pub dirty: bool,
+}
+
+/// Una fila de la paleta: un comando, una vena abierta, una cerrada o una carpeta.
+@derive(Copy, Eq)
+pub enum Hit { Command(u64), Vein(u64), Closed(u64), Dir(u64), Host(u64), Alias(u64), Typed }
+
+pub fn App.pane_ix(a: App, id: u64) -> Option<u64> {
+    for i in 0..a.panes.len() { if a.panes[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn App.vein_ix(a: App, id: u64) -> Option<u64> {
+    for i in 0..a.veins.len() { if a.veins[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Índice del panel que recibe el teclado.
+pub fn App.focus_ix(a: App) -> Option<u64> {
+    if a.active >= a.veins.len() { return .None }
+    a.pane_ix(a.veins[a.active].focus)
+}
+
+/// Espacio de los paneles dentro de la ventana.
+pub fn App.body(a: App) -> ui.Rect {
+    let x: f32 = if a.sidebar_shown() { a.side_w() } else { 0.0 }
+    ui.Rect.new(x, TOP_H, std.f32.max(1.0, a.win_w - x), std.f32.max(1.0, a.win_h - TOP_H - (if a.cmd.room { CMD_H } else { 0.0 }) - (if a.cast.is_empty() { 0.0 } else { CAST_H }) - (if a.bar_shown() { KEYS_H } else { 0.0 })))
+}
+
+/// Lugar de cada cosa en la barra de arriba.
+@derive(Copy)
+pub struct TopBar {
+    pub toggle_x: f32,
+    pub x: f32,
+    pub tab_w: f32,
+    /// Pestañas a la vista: desde `first`, `count`.
+    pub first: u64,
+    pub count: u64,
+    pub add_x: f32,
+    pub files_x: f32,
+    pub gear_x: f32,
+    pub menu_x: f32,
+}
+
+pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
+    // Lo que ocupan los botones de la ventana a cada lado.
+    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0 * 100.0 / a.prefs.zoom.to_f32()), .MacOs => (80.0, 8.0), _ => (8.0, 8.0) }
+    let menu_x = std.f32.max(left + BUTTON_W * 3.0, a.win_w - right - BUTTON_W)
+    let gear_x = menu_x - BUTTON_W - 2.0
+    let files_x = gear_x - BUTTON_W - 2.0
+    let x = if a.sidebar_shown() { a.side_w() } else { left + BUTTON_W + 6.0 }
+    let room = std.f32.max(TAB_MIN, files_x - x - BUTTON_W - 14.0)
+    let n = std.num.max<u64>(1, a.veins.len())
+    let tab_w = std.f32.floor(std.f32.min(TAB_MAX, std.f32.max(TAB_MIN, room / n.to_f32())))
+    let count = std.num.min(n, std.num.max<u64>(1, std.f32.floor(room / tab_w + 0.01).to_u64()))
+    let first: u64 = if a.active >= count { a.active + 1 - count } else { 0 }
+    TopBar { toggle_x: left, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, files_x, gear_x, menu_x }
+}
+
+/// Partes de la barra que reciben clics; el resto mueve la ventana.
+pub fn TopBar.buttons(t: TopBar) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = [ui.Rect.new(t.x, 0.0, t.count.to_f32() * t.tab_w, TOP_H)]
+    for x in [t.toggle_x, t.add_x, t.files_x, t.gear_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
+    out
+}
+
+pub fn App.side_w(a: App) -> f32 { a.prefs.sidebar_width.to_f32() }
+
+/// En una ventana angosta la barra se esconde sola para no comerse la terminal.
+pub fn App.sidebar_shown(a: App) -> bool { a.sidebar && a.win_w >= a.side_w() + 380.0 }
+
+pub fn App.placed(a: App) -> Placed {
+    if a.active >= a.veins.len() { return Placed { panes: [], dividers: [] } }
+    a.veins[a.active].tree.placed(a.body())
+}
+
+/// Lugar de la barra de búsqueda, sobre la esquina del panel enfocado.
+pub fn App.find_rect(a: App) -> Option<ui.Rect> {
+    if a.find is .None || a.active >= a.veins.len() { return .None }
+    for p in a.placed().panes {
+        if p.pane != a.veins[a.active].focus { continue }
+        let w = std.f32.max(200.0, std.f32.min(440.0, p.rect.w - 16.0))
+        return .Some(ui.Rect.new(std.f32.max(0.0, p.rect.x + p.rect.w - 8.0 - w), p.rect.y + 8.0, w, 38.0))
+    }
+    .None
+}
+
+/// Cuadros que salen de la vista de archivos, la dejan detrás y vuelven a ella.
+pub fn Overlay.from_files(o: Overlay) -> bool { o is .NewFolder(_) | .Replace | .Retitle { .. } | .Erase { .. } | .Modes { .. } | .Sync }
+
+pub fn Overlay.shown(o: Overlay) -> bool { !(o is .None) }
+
+/// Estado de la vena: gana lo que pide atención.
+pub fn App.vein_pulse(a: App, v: Vein) -> Pulse {
+    let best: Pulse = .Ended
+    for id in v.tree.leaves() {
+        let .Some(i) = a.pane_ix(id) else { continue }
+        let p = a.panes[i].act.pulse(a.now)
+        if rank(p) > rank(best) { best = p }
+    }
+    best
+}
+
+priv fn rank(p: Pulse) -> u8 { match p { .Ended => 0, .Idle => 1, .Working => 2, .Waiting => 3 } }
+
+/// Panel que representa a la vena: el que tiene el estado que se muestra, si no el enfocado.
+pub fn App.lead_pane(a: App, v: Vein) -> Option<u64> {
+    let want = a.vein_pulse(v)
+    let focus = a.pane_ix(v.focus)
+    if focus is .Some(i) && a.panes[i].act.pulse(a.now) == want { return focus }
+    for id in v.tree.leaves() {
+        if a.pane_ix(id) is .Some(i) && a.panes[i].act.pulse(a.now) == want { return .Some(i) }
+    }
+    focus
+}
+
+/// Cómo se llama un panel suelto.
+pub fn App.pane_name(a: App, i: u64) -> str {
+    if a.panes[i].host is .Some(h) { return h.title() }
+    if !a.panes[i].cwd.is_empty() { return base_name(a.panes[i].cwd) }
+    a.panes[i].shell.label()
+}
+
+pub fn App.vein_title(a: App, v: Vein) -> str {
+    if !v.name.is_empty() { return v.name.clone() }
+    let .Some(i) = a.lead_pane(v) else { return a.t("Tab") }
+    if !a.panes[i].title.is_empty() { return a.panes[i].title.clone() }
+    if a.panes[i].host is .Some(h) { return h.title() }
+    if !a.panes[i].cwd.is_empty() { return base_name(a.panes[i].cwd) }
+    a.panes[i].shell.label()
+}
+
+/// Segunda línea de la vena: cómo está, qué corre o dónde, y su color.
+pub fn App.vein_state(a: App, v: Vein) -> (str, u32) {
+    let .Some(i) = a.lead_pane(v) else { return ("", a.look.faint) }
+    let p = a.panes[i]
+    match p.act.pulse(a.now) {
+        .Ended => (a.t(if p.retry.at_ns > 0 { "Reconnecting" } else { "Ended" }), a.look.faint),
+        .Waiting => (a.t("Needs an answer"), a.look.accent_text),
+        .Working => (if p.command.is_empty() { a.t("Running") } else { p.command.clone() }, a.look.faint),
+        .Idle => match a.vein_badge(v) {
+            .Good => (a.t("Done"), a.look.good),
+            .Bad => (a.t("Failed"), a.look.accent_text),
+            _ => (if p.host is .Some(h) { h.address() } else { short_path(p.cwd, a.home, 32) }, a.look.faint),
+        },
+    }
+}
+
+pub fn App.vein_badge(a: App, v: Vein) -> Badge {
+    let .Some(i) = a.lead_pane(v) else { return .None }
+    let act = a.panes[i].act
+    match act.pulse(a.now) {
+        .Working => .Working,
+        .Waiting => .Waiting,
+        .Ended => .None,
+        .Idle => if !act.unseen { .None } else if act.code is .Some(c) && c != 0 { .Bad } else { .Good },
+    }
+}
+
+/// Cuánto lleva, o cuánto tardó lo último que no se vio.
+pub fn App.vein_time(a: App, v: Vein) -> str {
+    let .Some(i) = a.lead_pane(v) else { return "" }
+    let act = a.panes[i].act
+    match act.pulse(a.now) {
+        .Working | .Waiting => brief(elapsed(act.since_ns, a.now)),
+        .Idle => if act.unseen { brief(act.took_ns) } else { "" },
+        .Ended => "",
+    }
+}
+
+priv fn passes(f: Filter, p: Pulse) -> bool { match f { .All => true, .Waiting => p is .Waiting, .Working => p is .Working } }
+
+pub fn App.count_in(a: App, f: Filter) -> u64 {
+    let n: u64 = 0
+    for v in a.veins { if passes(f, a.vein_pulse(v)) { n += 1 } }
+    n
+}
+
+/// Venas que pasan el filtro, juntas por proyecto y en el orden de las pestañas.
+pub fn App.groups(a: App) -> Vec<(str, Vec<u64>)> {
+    let out: Vec<(str, Vec<u64>)> = []
+    for i in 0..a.veins.len() {
+        if !passes(a.filter, a.vein_pulse(a.veins[i])) { continue }
+        let name: str = if a.lead_pane(a.veins[i]) is .Some(p) { a.panes[p].project.clone() } else { "" }
+        let hit = false
+        for g in 0..out.len() { if out[g].0 == name { out[g].1.push(i); hit = true; break } }
+        if !hit { out.push((move name, [i])) }
+    }
+    out
+}
+
+/// Filas de la paleta para el texto actual: primero comandos, después venas abiertas.
+pub fn App.refresh_hits(mut a: App) {
+    let out: Vec<Hit> = []
+    if a.overlay is .Connect {
+        for i in 0..a.hosts.len() { if matches("${a.hosts[i].title()} ${a.hosts[i].address()} ${a.hosts[i].folder}", a.query) { out.push(.Host(i)) } }
+        for i in 0..a.aliases.len() { if matches(a.aliases[i], a.query) { out.push(.Alias(i)) } }
+        if parse_target(a.query) is .Some(h) && (h.has_files() || !h.ftp() && has_lines()) { out.push(.Typed) }
+        a.hits = move out
+        if a.picked >= a.hits.len() { a.picked = 0 }
+        return
+    }
+    if a.overlay is .Closed | .Folder {
+        if a.overlay is .Folder {
+            for i in 0..a.dirs.len() { out.push(.Dir(i)) }
+        } else {
+            for i in 0..a.closed.len() { if matches(a.closed[i].title, a.query) { out.push(.Closed(i)) } }
+        }
+        a.hits = move out
+        if a.picked >= a.hits.len() { a.picked = 0 }
+        return
+    }
+    for i in 0..a.commands.len() {
+        if a.commands[i].action is .Palette { continue }
+        if matches(a.commands[i].title, a.query) { out.push(.Command(i)) }
+    }
+    for i in 0..a.veins.len() {
+        if matches(a.t1("Go to {}", a.vein_title(a.veins[i])), a.query) { out.push(.Vein(i)) }
+    }
+    a.hits = move out
+    if a.picked >= a.hits.len() { a.picked = 0 }
+}
+
+/// Texto que el usuario escribió después de la última marca de prompt.
+pub fn typed_command(t: vt.Terminal) -> str {
+    let n = t.prompt_marks_len()
+    while n > 0 {
+        n -= 1
+        let .Some(m) = t.prompt_mark_at(n) else { continue }
+        if !(m.phase is .Input) { continue }
+        let sb = t.scrollback_len()
+        if m.abs_row >= sb + t.rows() { return "" }
+        let row: str = if m.abs_row < sb { t.scrollback_row_text(m.abs_row) } else { t.row_text(m.abs_row - sb) }
+        let out: str = ""
+        let col: u64 = 0
+        for c in row.chars() {
+            if col >= m.col && col < m.col + 160 { out.push(std.text.from_scalar(c)) }
+            col += 1
+        }
+        return out.trim().clone()
+    }
+    ""
+}
+
+/// Quita el último carácter completo.
+pub fn drop_last(s: str) -> str {
+    let end = s.len()
+    if end == 0 { return "" }
+    end -= 1
+    while end > 0 && !s.is_char_boundary(end) { end -= 1 }
+    s[0..end].clone()
+}

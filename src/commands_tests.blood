@@ -1,0 +1,66 @@
+namespace bloodyterm
+
+priv fn find(mac: bool, keys: str) -> Option<Action> { action_for(catalog([.PowerShell], mac, []).view_of(), mac, keys) }
+
+test "la paleta busca por palabras y sin tildes" {
+    assert matches("Tamaño de letra normal", "tamano")
+    assert matches("Dividir a la derecha", "der div")
+    assert !matches("Dividir a la derecha", "abajo")
+    assert matches("Cualquier cosa", "")
+}
+
+test "los atajos de la terminal quedan libres" {
+    let codes: Vec<i32> = ['c', 'd', 'a', 'z', 'l', 'r']
+    for c in codes { assert find(false, combo(false, c, false, false, true, false)) is .None }
+    assert combo(false, 'a', false, false, false, false).is_empty()
+    assert combo(false, 'A', true, false, false, false).is_empty()
+    assert combo(false, ui.engine.HOST_KEY_LEFT, false, false, false, false).is_empty()
+    assert find(true, combo(true, 'c', false, false, true, false)) is .None
+}
+
+test "atajos de Vein" {
+    assert find(false, combo(false, 'p', true, false, true, false)) == .Some(.Palette)
+    assert find(false, combo(false, 'T', true, false, true, false)) == .Some(.NewVein)
+    assert find(false, combo(false, 'v', false, false, true, false)) == .Some(.Paste)
+    assert find(false, combo(false, 'V', true, false, true, false)) == .Some(.Paste)
+    assert find(false, combo(false, ui.engine.HOST_KEY_TAB, true, false, true, false)) == .Some(.PrevVein)
+    assert find(false, combo(false, '3', false, false, true, false)) == .Some(.GoVein(2))
+    assert find(false, combo(false, ui.engine.HOST_KEY_UP, false, true, false, false)) == .Some(.Focus(.Up))
+    assert find(false, combo(false, '=', true, false, true, false)) == .Some(.ZoomIn)
+    assert find(false, combo(false, '*', true, true, false, false)) == .Some(.SplitRight)
+    assert find(true, combo(true, 't', false, false, false, true)) == .Some(.NewVein)
+    assert find(true, combo(true, ui.engine.HOST_KEY_LEFT, false, true, false, true)) == .Some(.Focus(.Left))
+}
+
+test "no hay comandos ni atajos repetidos" {
+    for mac in [false, true] {
+        let list = catalog([.PowerShell, .Cmd], mac, [])
+        for i in 0..list.len() {
+            for j in i + 1..list.len() {
+                assert list[i].action.id() != list[j].action.id()
+                assert list[i].keys.is_empty() || list[i].keys != list[j].keys
+            }
+            if mac { assert !list[i].keys.contains("Ctrl") }
+        }
+    }
+}
+
+test "los nombres guardados de las acciones no cambian solos" {
+    assert Action.NewVein.id() == "NewVein"
+    assert Action.Focus(.Left).id() == "FocusLeft" && Action.NewVeinIn(.Cmd).id() == "NewVein:cmd"
+}
+
+test "cambiar un atajo se lo saca a quien lo tenía" {
+    let p = Prefs {}
+    let list = catalog([], false, [])
+    let at: u64 = 0
+    for i in 0..list.len() { if list[i].action == .OpenFolder { at = i } }
+    rebind(mut p, list.view_of(), at, "Ctrl+Shift+T")
+    let after = catalog([], false, p.shortcuts.view_of())
+    assert action_for(after.view_of(), false, "Ctrl+Shift+T") == .Some(.OpenFolder)
+    assert after[0].keys.is_empty()
+}
+
+test "todo comando tiene su traducción" {
+    for c in catalog([], false, []) { assert translate("es", c.title) != c.title }
+}

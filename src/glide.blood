@@ -1,0 +1,97 @@
+/// Movimiento de la ventana: la barra lateral, las pestañas y los paneles van con el mismo reloj para no despegarse.
+namespace bloodyterm
+
+priv const GLIDE_NS: u64 = 260_000_000
+
+/// De dónde salió cada cosa la última vez que cambió la disposición.
+pub struct Glide {
+    pub at: u64 = 0,
+    /// Cuánto se veía de la barra lateral, de 0 a 1.
+    pub side: f32 = 0.0,
+    pub panes: Vec<PaneRect> = [],
+}
+
+/// Arranca rápido y frena suave.
+pub fn ease(x: f32) -> f32 {
+    let left = 1.0 - std.f32.max(0.0, std.f32.min(1.0, x))
+    1.0 - left * left * left * left
+}
+
+priv fn mix_rect(a: ui.Rect, b: ui.Rect, t: f32) -> ui.Rect {
+    ui.Rect.new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.w + (b.w - a.w) * t, a.h + (b.h - a.h) * t)
+}
+
+pub fn App.gliding(a: App) -> bool { a.prefs.motion && a.glide.at > 0 && a.now < a.glide.at + GLIDE_NS }
+
+priv fn App.glide_t(a: App) -> f32 {
+    if !a.gliding() || a.now <= a.glide.at { return if a.gliding() { 0.0 } else { 1.0 } }
+    ease((a.now - a.glide.at).to_f32() / GLIDE_NS.to_f32())
+}
+
+/// Cuánto se ve ahora de la barra lateral, de 0 a 1.
+pub fn App.side_open(a: App) -> f32 {
+    let to: f32 = if a.sidebar_shown() { 1.0 } else { 0.0 }
+    if !a.gliding() { return to }
+    a.glide.side + (to - a.glide.side) * a.glide_t()
+}
+
+/// Un panel recién abierto crece desde el borde del que se dividió.
+priv fn sprout(old: [PaneRect], to: ui.Rect) -> ui.Rect {
+    let (cx, cy) = (to.x + to.w / 2.0, to.y + to.h / 2.0)
+    for o in old {
+        let r = o.rect
+        if cx < r.x || cx > r.right() || cy < r.y || cy > r.bottom() { continue }
+        if to.x > r.x + 1.0 { return ui.Rect.new(r.right(), to.y, 0.0, to.h) }
+        if to.y > r.y + 1.0 { return ui.Rect.new(to.x, r.bottom(), to.w, 0.0) }
+    }
+    to
+}
+
+/// Lugar de los paneles en el camino de `old` a `to`, con `t` de 0 a 1. Los divisores siguen a sus vecinos.
+pub fn between(old: [PaneRect], to: Placed, t: f32) -> Placed {
+    let out = Placed { panes: [], dividers: [] }
+    for p in to.panes {
+        let from: Option<ui.Rect> = .None
+        for o in old { if o.pane == p.pane { from = .Some(o.rect) } }
+        out.panes.push(PaneRect { pane: p.pane, rect: mix_rect(from ?? sprout(old, p.rect), p.rect, t) })
+    }
+    for d in to.dividers {
+        let r = d.rect
+        let found = false
+        let (near, lo, hi): (f32, f32, f32) = (0.0, 0.0, 0.0)
+        for i in 0..to.panes.len() {
+            let (q, now) = (to.panes[i].rect, out.panes[i].rect)
+            let (touches, edge, a, b) = match d.dir {
+                .Right => (std.f32.abs(q.right() - r.x) < 0.6 && q.y >= r.y - 0.6 && q.bottom() <= r.bottom() + 0.6, now.right(), now.y, now.bottom()),
+                .Down => (std.f32.abs(q.bottom() - r.y) < 0.6 && q.x >= r.x - 0.6 && q.right() <= r.right() + 0.6, now.bottom(), now.x, now.right()),
+            }
+            if !touches { continue }
+            lo = if found { std.f32.min(lo, a) } else { a }
+            hi = if found { std.f32.max(hi, b) } else { b }
+            near = edge
+            found = true
+        }
+        let rect = if !found { r } else if d.dir is .Right { ui.Rect.new(near, lo, r.w, hi - lo) } else { ui.Rect.new(lo, near, hi - lo, r.h) }
+        out.dividers.push(Divider { node: d.node, dir: d.dir, rect, area: d.area })
+    }
+    out
+}
+
+/// Los paneles como se ven ahora; `placed` dice dónde terminan.
+pub fn App.seen(a: App) -> Placed {
+    if a.gliding() { between(a.glide.panes.view_of(), a.placed(), a.glide_t()) } else { a.placed() }
+}
+
+/// Va antes de cambiar la barra lateral o las divisiones: guarda lo que se ve para salir de ahí.
+pub fn begin_glide(mut a: App) {
+    if !a.prefs.motion { return }
+    let side = a.side_open()
+    let seen = a.seen()
+    a.glide = Glide { at: std.num.max<u64>(1, a.now), side, panes: seen.panes.clone() }
+    a.dirty = true
+}
+
+/// Número que va de a poco hasta `to`, o llega de una si las animaciones están apagadas.
+pub fn soft(a: App, mut v: ui.View<Msg>, name: str, to: f32) -> f32 {
+    if a.prefs.motion { v.spring(name, to, motion.SETTLE) } else { to }
+}

@@ -1,0 +1,52 @@
+/// Íconos dibujados a mano para Linux, donde no hay una fuente de símbolos del sistema.
+namespace bloodyterm
+
+priv const TAU: f32 = 6.2832
+
+/// Cada tramo es (x0, y0, x1, y1) sobre una grilla de 16.
+priv fn strokes(name: str) -> Vec<(f32, f32, f32, f32)> {
+    match name {
+        "plus" => [(8.0, 3.0, 8.0, 13.0), (3.0, 8.0, 13.0, 8.0)],
+        "minus" => [(3.0, 8.0, 13.0, 8.0)],
+        "xmark" => [(4.0, 4.0, 12.0, 12.0), (12.0, 4.0, 4.0, 12.0)],
+        "chevron.up" => [(4.0, 10.0, 8.0, 6.0), (8.0, 6.0, 12.0, 10.0)],
+        "chevron.down" => [(4.0, 6.0, 8.0, 10.0), (8.0, 10.0, 12.0, 6.0)],
+        "chevron.left" => [(10.0, 4.0, 6.0, 8.0), (6.0, 8.0, 10.0, 12.0)],
+        "chevron.right" => [(6.0, 4.0, 10.0, 8.0), (10.0, 8.0, 6.0, 12.0)],
+        "magnifyingglass" => [(10.4, 10.4, 14.0, 14.0)],
+        "folder" => [
+            (2.0, 12.5, 2.0, 3.5), (2.0, 3.5, 6.0, 3.5), (6.0, 3.5, 7.6, 5.4), (7.6, 5.4, 14.0, 5.4), (14.0, 5.4, 14.0, 12.5), (14.0, 12.5, 2.0, 12.5),
+        ],
+        "square.and.pencil" => [
+            (3.0, 13.0, 3.6, 10.0), (3.6, 10.0, 10.8, 2.8), (10.8, 2.8, 13.2, 5.2), (13.2, 5.2, 6.0, 12.4), (6.0, 12.4, 3.0, 13.0), (9.0, 4.6, 11.4, 7.0),
+        ],
+        "network" => [(2.5, 6.0, 13.5, 6.0), (2.5, 10.0, 13.5, 10.0)],
+        "clock.arrow.circlepath" => [(8.0, 4.6, 8.0, 8.0), (8.0, 8.0, 10.4, 9.4)],
+        _ => [],
+    }
+}
+
+pub fn draw_icon(mut v: ui.View<Msg>, name: str, size: f32, color: u32) {
+    let k = size / 16.0
+    v.canvas("i", ui.Size { w: size, h: size }) { mut c, _ =>
+        let s = ui.canvas.StrokeStyle { width: 1.2, ink: ink(color) }
+        let mid = ui.canvas.Pt.new(8.0 * k, 8.0 * k)
+        for (x0, y0, x1, y1) in strokes(name) { c.line(ui.canvas.Pt.new(x0 * k, y0 * k), ui.canvas.Pt.new(x1 * k, y1 * k), s) }
+        match name {
+            "magnifyingglass" => c.arc(ui.canvas.Pt.new(7.0 * k, 7.0 * k), 4.8 * k, 0.0, TAU, s),
+            "network" => c.arc(mid, 6.0 * k, 0.0, TAU, s),
+            "clock.arrow.circlepath" => c.arc(mid, 6.0 * k, 0.0, TAU, s),
+            "ellipsis" => { for i in 0..3 { c.arc(ui.canvas.Pt.new((3.0 + 5.0 * i.to_f32()) * k, 8.0 * k), 0.6 * k, 0.0, TAU, s) } }
+            "gearshape" => {
+                c.arc(mid, 2.0 * k, 0.0, TAU, s)
+                c.arc(mid, 4.8 * k, 0.0, TAU, s)
+                for i in 0..8 {
+                    let t = TAU * i.to_f32() / 8.0
+                    let (x, y) = (std.f32.cos(t), std.f32.sin(t))
+                    c.line(ui.canvas.Pt.new((8.0 + 4.8 * x) * k, (8.0 + 4.8 * y) * k), ui.canvas.Pt.new((8.0 + 6.6 * x) * k, (8.0 + 6.6 * y) * k), s)
+                }
+            }
+            _ => {}
+        }
+    }
+}

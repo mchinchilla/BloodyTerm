@@ -1,0 +1,116 @@
+/// Contra el `sftp-server` de OpenSSH que trae el sistema: el mismo protocolo y las mismas
+/// tuberías que con ssh, pero sin red ni claves.
+namespace bloodyterm
+
+fn server() -> str needs { std.sys.Fs } {
+    for p in ["/usr/libexec/sftp-server", "/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server"] {
+        if (try std.sys.Fs.exists(p)).ok() ?? false { return p.clone() }
+    }
+    ""
+}
+
+/// Con `BLOODYTERM_TEST_FTP` ("programa equipo puerto usuario") las mismas pruebas pasan por un servidor FTP que vea las mismas carpetas.
+/// Uno que no deje poner la fecha (sin MFMT) falla en las que la comprueban.
+fn dial() -> Sftp needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { Fault } {
+    let ftp: Vec<str> = []
+    for w in (std.sys.Env.var("BLOODYTERM_TEST_FTP") ?? "").split(" ") { if !w.is_empty() { ftp.push(w.clone()) } }
+    let args: Vec<str> = if ftp.len() == 4 { ["--ftp", "none", ftp[1].clone(), ftp[2].clone(), ftp[3].clone(), ""] } else { [] }
+    let s = Sftp.start(if ftp.len() == 4 { ftp[0].clone() } else { server() }, args.view_of())?
+    let r: Result<(), Fault> = try s.hello()
+    match move r { .Ok(_) => s, .Err(f) => { Sftp.abort(move s); fail f } }
+}
+
+/// Contenido que delata un tramo perdido, repetido o fuera de lugar.
+priv fn pattern(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(n)
+    for i in 0..n { out.push(((i * 31 + i / 251) % 256).to_u8()) }
+    out
+}
+
+@target(os: "macos")
+test "subir, listar y bajar deja los mismos bytes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir: str = tmp.path().clone()
+        let s = dial()?
+        defer Sftp.abort(move s)
+        s.make_dir("$dir/remoto")?
+        // Vacío, un byte, justo un tramo, y más de una ventana de 1 MiB con resto.
+        for n in [0u64, 1, 32_768, 32_769, 1_300_001] {
+            let data = pattern(n)
+            std.sys.Fs.write("$dir/local", data.clone())?
+            let _ = s.put("$dir/local", "$dir/remoto/f$n", false) { _, _ => true }?
+            let _ = s.get("$dir/remoto/f$n", "$dir/vuelta$n", false) { _, _ => true }?
+            assert std.sys.Fs.read("$dir/vuelta$n")? == data
+        }
+        let (list, hidden) = s.list("$dir/remoto")?
+        assert list.len() == 5 && hidden == 0
+        for e in list { assert !e.name.contains("part") && !e.dir }
+    }
+}
+
+@target(os: "macos")
+test "no pisa nada sin permiso y al reemplazar conserva el modo" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir: str = tmp.path().clone()
+        let s = dial()?
+        defer Sftp.abort(move s)
+        std.sys.write_text("$dir/nuevo", "nuevo")?
+        std.sys.write_text("$dir/viejo", "viejo")?
+        let c = std.sys.command("/bin/chmod")
+        std.sys.arg(mut c, "751")
+        std.sys.arg(mut c, "$dir/viejo")
+        let _ = std.sys.Process.run(c)?
+        assert (try s.put("$dir/nuevo", "$dir/viejo", false) { _, _ => true }) == .Err(.Exists)
+        std.sys.Fs.create_dir("$dir/carpeta")?
+        assert (try s.put("$dir/nuevo", "$dir/carpeta", true) { _, _ => true }) is .Err(.Remote { .. })
+        assert (try s.get("$dir/nuevo", "$dir/viejo", false) { _, _ => true }) == .Err(.Exists)
+        assert std.sys.Fs.read_text("$dir/viejo")? == "viejo"
+        let _ = s.put("$dir/nuevo", "$dir/viejo", true) { _, _ => true }?
+        assert std.sys.Fs.read_text("$dir/viejo")? == "nuevo"
+        assert std.sys.Fs.stat("$dir/viejo")?.mode.to_u32() & 0x1FF == 0x1E9
+    }
+}
+
+@target(os: "macos")
+test "cancelar o fallar no deja restos y la conexión sigue viva" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir: str = tmp.path().clone()
+        let s = dial()?
+        defer Sftp.abort(move s)
+        std.sys.Fs.write("$dir/grande", pattern(3_000_000))?
+        assert (try s.get("$dir/grande", "$dir/a", false) { at, _ => at == 0 }) == .Err(.Cancelled)
+        assert (try s.put("$dir/grande", "$dir/b", false) { at, _ => at == 0 }) == .Err(.Cancelled)
+        assert (try s.get("$dir/nada", "$dir/c", false) { _, _ => true }) is .Err(.Remote { .. })
+        assert (try s.list("$dir/nada")) is .Err(.Remote { .. })
+        let (list, _) = s.list(dir)?
+        assert list.len() == 1 && list[0].name == "grande"
+    }
+}
+
+/// Con qué error termina un programa que no es un servidor.
+priv fn refusal(args: [str]) -> Option<Fault> needs { std.sys.Process, std.sys.Clock } {
+    let started: Result<Sftp, Fault> = try Sftp.start("/bin/sh", args)
+    match move started {
+        .Err(f) => .Some(f),
+        .Ok(s) => {
+            let r = (try s.hello()).err()
+            Sftp.abort(move s)
+            r
+        }
+    }
+}
+
+test "si ssh no arranca, el error dice por qué" {
+    provide { std.sys.Host } {
+        let args: [str; 2] = ["-c", "echo 'Permission denied (publickey).' >&2; exit 255"]
+        assert refusal(args[0..2]) == .Some(.Lost("Permission denied (publickey)."))
+        let junk: [str; 2] = ["-c", "echo 'Welcome to the jungle'; sleep 1"]
+        assert refusal(junk[0..2]) is .Some(.Lost(_))
+    }
+}

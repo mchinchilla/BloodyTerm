@@ -1,0 +1,285 @@
+/// El registro de sesión y la elección de archivos desde un script, como en SecureCRT.
+namespace bloodyterm
+
+/// De dónde salen los reemplazos del nombre de un registro.
+pub struct LogNames { pub session: str, pub folder: str = "", pub host: str, pub port: str = "", pub now: std.time.DateTime, pub env: Vec<(str, str)> }
+
+priv fn env_of(env: [(str, str)], name: str) -> Option<str> {
+    for (k, v) in env { if k == name { return .Some(v.clone()) } }
+    // En Windows es la carpeta temporal, y los ejemplos la usan.
+    if name == "TEMP" || name == "TMP" { for (k, v) in env { if k == "TMPDIR" { return .Some(v.clone()) } } }
+    .None
+}
+
+priv fn zeros(n: u64, size: u64) -> str { let s: str = "$n"; while s.len() < size { s = "0$s" }; s }
+
+/// La carpeta de la sesión como camino. Arriba de todo es la misma: si no, `%F/%S` empezaría en la raíz del disco.
+priv fn folder_path(folder: str) -> str {
+    let out: str = ""
+    for part in std.text.replace(folder, "\\", "/").split("/") {
+        if part.trim().is_empty() { continue }
+        if !out.is_empty() { out.push("/") }
+        out.push(file_title(part))
+    }
+    if out.is_empty() { "." } else { out }
+}
+
+/// Los reemplazos de SecureCRT: `%S` sesión, `%F` su carpeta, `%H` equipo, `%P` puerto, `%y` año corto, `%Y %M %D` fecha, `%h %m %s %t` hora, `%%`, y `%VARIABLE%`.
+pub fn log_name(raw: str, w: LogNames) -> str {
+    let cs: Vec<std.text.Char> = []
+    for c in raw.chars() { cs.push(c) }
+    let out: str = ""
+    let i: u64 = 0
+    while i < cs.len() {
+        if cs[i] != '%' || i + 1 >= cs.len() { out.push(std.text.from_scalar(cs[i])); i += 1; continue }
+        let name: str = ""
+        let j = i + 1
+        while j < cs.len() && (cs[j] == '_' || cs[j] >= '0' && cs[j] <= '9' || cs[j] >= 'A' && cs[j] <= 'Z' || cs[j] >= 'a' && cs[j] <= 'z') { name.push(std.text.from_scalar(cs[j])); j += 1 }
+        // `%Y%M%D` no es la variable `Y`: una letra sola siempre es la fecha.
+        if name.len() > 1 && j < cs.len() && cs[j] == '%' && env_of(w.env.view_of(), name) is .Some(v) { out.push(v); i = j + 1; continue }
+        let (d, t) = (w.now.date, w.now.time)
+        let k: str = std.text.from_scalar(cs[i + 1])
+        out.push(match k {
+            "S" => file_title(w.session), "H" => file_title(w.host), "F" => folder_path(w.folder), "P" => "${w.port}",
+            "y" => zeros((d.year % 100).to_u64(), 2),
+            "Y" => "${d.year}", "M" => zeros(d.month.to_u64(), 2), "D" => zeros(d.day.to_u64(), 2),
+            "h" => zeros(t.hour.to_u64(), 2), "m" => zeros(t.minute.to_u64(), 2), "s" => zeros(t.second.to_u64(), 2),
+            "t" => zeros(t.nano.to_u64() / 1_000_000, 3), "%" => "%", _ => "%$k",
+        })
+        i += 2
+    }
+    out
+}
+
+/// Dónde queda ese archivo. `.None` si el nombre no sirve en este equipo.
+pub fn log_place(name: str, dir: str, home: str) -> Option<str> {
+    let s: str = std.text.replace(name, "\\", "/").trim().clone()
+    for c in s.chars() { if c < 32 || c == 127 { return .None } }
+    if s.is_empty() || s.ends_with("/") || s.starts_with("//") || (s.len() > 1 && s.byte(1) == ':') { return .None }
+    if s.starts_with("~/") { return .Some(std.path.join(home, s[2..s.len()].clone()).clone()) }
+    .Some(if s.starts_with("/") { s } else { std.path.join(dir, s) })
+}
+
+/// Deja el archivo listo: vacío, o como estaba si se agrega. Uno nuevo solo lo puede leer el usuario.
+pub fn open_log(path: str, append: bool) -> bool needs { std.sys.Fs } {
+    let dir = (try std.path.parent_in(.Posix, path)).ok() ?? "/"
+    if !usable_dir(dir) { let _ = try std.sys.Fs.make_dir_all(dir) }
+    // Ni una carpeta ni un dispositivo.
+    if (try stat_real(path)).ok() is .Some(st) && !(st.kind is .File) { return false }
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), if append { .Append } else { .Truncate }, 0x180)?
+        std.sys.Fs.close(move fd)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Las terminaciones de un filtro como `Texto (*.txt;*.csv)|*.txt;*.csv||`. Ninguna es que vale cualquier archivo.
+pub fn filter_exts(filter: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n: u64 = 0
+    for part in filter.split("|") {
+        n += 1
+        if n % 2 == 1 { continue }
+        for p in part.split(";") {
+            let one: str = p.trim().lower().clone()
+            if one.is_empty() { continue }
+            if !one.starts_with("*.") { return [] }
+            let ext: str = one[2..one.len()].clone()
+            if ext.is_empty() { return [] }
+            for c in ext.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') { return [] } }
+            if !out.contains(ext) { out.push(ext) }
+        }
+    }
+    out
+}
+
+/// La carpeta donde empezar: la del archivo propuesto.
+priv fn first_dir(path: str, home: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(p) = log_place(path, home, home) else { return .None }
+    if usable_dir(p) { return .Some(p) }
+    let up = (try std.path.parent_in(.Posix, p)).ok() ?? "/"
+    if usable_dir(up) { .Some(up) } else { .None }
+}
+
+/// Pregunta por un archivo. Cancelar contesta vacío.
+pub fn pick_for_script(a: App, q: ScriptAsk) -> ScriptReply needs { Sys } {
+    let what: str = wrap_rows(q.text, 120, 1)[0].trim().clone()
+    let label: str = wrap_rows(q.title, 24, 1)[0].trim().clone()
+    let got: Result<Option<Vec<str>>, ui.desktop.Error> = try ui.desktop.open_files(ui.desktop.OpenFileOptions {
+        title: .Some(if what.is_empty() { a.script.name.clone() } else { "${a.script.name}: $what" }),
+        prompt: if label.is_empty() { .None } else { .Some(label) },
+        directory: if q.value.is_empty() { .None } else { first_dir(q.value, a.home) },
+        allowed_extensions: filter_exts(q.data),
+    })
+    match got {
+        .Ok(.Some(l)) => ScriptReply { data: if l.is_empty() { "" } else { l[0].clone() } },
+        .Ok(.None) => ScriptReply {},
+        .Err(_) => ScriptReply { why: "no", text: a.t("Could not open the window to choose a file") },
+    }
+}
+
+/// El archivo de registro según lo ve el script: el de ahora, el último, o el que usaría.
+pub fn App.log_file(a: App, i: u64, e: Ear) -> str needs { std.sys.Env, std.sys.Clock } {
+    if a.panes[i].log.on() { return a.panes[i].log.path.clone() }
+    if !e.log_path.is_empty() { return e.log_path.clone() }
+    let name = a.log_wish(i, e)
+    if name.is_empty() { "" } else { a.log_target(i, name) ?? "" }
+}
+
+/// El nombre que eligió el script o, si no eligió, el de la sesión.
+priv fn App.log_wish(a: App, i: u64, e: Ear) -> str { if !e.log_name.is_empty() { e.log_name.clone() } else if a.panes[i].host is .Some(h) { h.log_name.clone() } else { "" } }
+
+/// Los caminos de SecureCRT que pueden venir en el nombre de una sesión. Su carpeta de configuración no se toca.
+pub fn log_root(raw: str, home: str, dir: str) -> str {
+    std.text.replace(std.text.replace(raw, "$${VDS_USER_DATA_PATH}", std.path.join(home, "Documents")), "$${VDS_CONFIG_PATH}", dir)
+}
+
+priv fn local_now() -> std.time.DateTime needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    (try std.time.local(t)).ok() ?? std.time.utc(t)
+}
+
+priv fn App.log_names(a: App, i: u64, env: Vec<(str, str)>) -> LogNames needs { std.sys.Clock } {
+    let (folder, port): (str, str) = match a.panes[i].host { .Some(h) => (h.folder.clone(), if h.kind == "serial" { "" } else if h.port != 0 { "${h.port}" } else if h.ssh() { "22" } else { "23" }), .None => ("", "") }
+    let (session, host): (str, str) = match a.panes[i].host {
+        .Some(h) => (if h.name.is_empty() { "Default" } else { h.name.clone() }, if h.kind == "serial" { "Serial-${base_name(h.host)}" } else { h.host.clone() }),
+        .None => ("Default", "localhost"),
+    }
+    LogNames { session, folder, host, port, now: local_now(), env: env.clone() }
+}
+
+priv fn App.log_target(a: App, i: u64, raw: str) -> Option<str> needs { std.sys.Env, std.sys.Clock } {
+    log_place(log_name(log_root(raw, a.home, a.log_dir()), a.log_names(i, std.sys.Env.vars())), a.log_dir(), a.home)
+}
+
+/// Lo que va ahora delante de cada renglón.
+pub fn App.log_pre(a: App, i: u64) -> str needs { std.sys.Clock } {
+    if a.panes[i].log.line.is_empty() || a.panes[i].log.raw { return "" }
+    let s: str = log_name(a.panes[i].log.line, a.log_names(i, []))
+    if s.ends_with(" ") { s } else { "$s " }
+}
+
+priv fn day_of(t: std.time.DateTime) -> u64 { t.date.year.to_u64() * 10000 + t.date.month.to_u64() * 100 + t.date.day.to_u64() }
+
+/// El archivo del día `day`: el que da el nombre o, si el nombre no lleva la fecha y da el mismo de antes, ese con la fecha.
+pub fn next_log(from: str, now: str, day: u64) -> str {
+    if now != from { return now.clone() }
+    log_tail(from, " ${day / 10000}-${zeros(day / 100 % 100, 2)}-${zeros(day % 100, 2)}")
+}
+
+/// Si pasó la medianoche y la sesión lo pide, sigue en otro archivo. Un renglón a medias termina en el nuevo.
+pub fn roll_log(mut a: App, i: u64) needs { Sys } {
+    if !a.panes[i].log.on() || !a.panes[i].log.daily { return }
+    let day = day_of(local_now())
+    if a.panes[i].log.day == day { return }
+    a.panes[i].log.day = day
+    flush_log(mut a, i)
+    if !a.panes[i].log.on() { return }
+    let want: str = a.panes[i].log.want.clone()
+    let next: Option<str> = if want.is_empty() { new_log(a.log_dir(), a.pane_name(i)) } else if a.log_target(i, want) is .Some(p) {
+        let used: Vec<str> = []
+        for q in a.panes { if q.log.on() { used.push(q.log.path.clone()) } }
+        let path = free_log(next_log(a.panes[i].log.from, p, day), used.view_of())
+        if open_log(path, true) { .Some(path) } else { .None }
+    } else { .None }
+    // Si no se puede, sigue en el de ayer: es mejor que dejar de grabar.
+    let .Some(path) = next else { toast(mut a, a.t("Could not start the new day's recording: it goes on in the same file")); return }
+    a.panes[i].log.path = path
+    if !a.panes[i].log.quiet && !a.panes[i].log.raw { a.panes[i].log.out.push_str("[${stamp(":")}] ${if a.panes[i].host is .Some(h) { h.address() } else { a.pane_name(i) }}\n") }
+    a.dirty = true
+}
+
+/// Las opciones de la sesión para el registro que acaba de empezar.
+priv fn own_log(mut a: App, i: u64, want: str, from: str) needs { std.sys.Clock } {
+    let .Some(h) = a.panes[i].host.clone() else { return }
+    a.panes[i].log.line = h.log_line.clone()
+    a.panes[i].log.daily = h.log_daily
+    a.panes[i].log.want = want.clone()
+    a.panes[i].log.from = from.clone()
+    a.panes[i].log.day = day_of(local_now())
+}
+
+/// Ese camino, o el primero libre con un número. Dos paneles en el mismo archivo mezclarían sus renglones.
+pub fn free_log(path: str, used: [str]) -> str {
+    let out: str = path.clone()
+    let n: u64 = 2
+    while has_text(used, out) { out = log_tail(path, " ($n)"); n += 1 }
+    out
+}
+
+/// Agrega algo al nombre, antes de la extensión.
+priv fn log_tail(path: str, more: str) -> str {
+    let dot = path.len()
+    for i in 0..path.len() { if path.byte(i) == '/' { dot = path.len() } else if path.byte(i) == '.' && i > 0 && path.byte(i - 1) != '/' { dot = i } }
+    "${path[0..dot]}$more${path[dot..path.len()]}"
+}
+
+/// Empieza a grabar en ese archivo. Falso si no se puede escribir.
+priv fn begin_log(mut a: App, i: u64, path: str, append: bool, raw: bool, quiet: bool) -> bool needs { Sys } {
+    if !open_log(path, append) { return false }
+    a.panes[i].log = Log { path: path.clone(), text: LogText { note: a.t("[full screen program]") }, raw, quiet }
+    if !quiet { a.panes[i].log.say(if a.panes[i].host is .Some(h) { h.address() } else { a.pane_name(i) }) }
+    if !raw && a.panes[i].state.term.is_alt_screen() { a.panes[i].log.text.inside(mut a.panes[i].log.out) }
+    a.dirty = true
+    true
+}
+
+/// Empieza el registro que pide la sesión al conectar. Falso si no pide ninguno. Nunca borra lo que ya había en el archivo.
+pub fn log_on_connect(mut a: App, i: u64) -> bool needs { Sys } {
+    let .Some(h) = a.panes[i].host.clone() else { return false }
+    if !h.log_on { return false }
+    if a.panes[i].log.on() { return true }
+    if !h.log_name.trim().is_empty() {
+        let used: Vec<str> = []
+        for p in a.panes { if p.log.on() { used.push(p.log.path.clone()) } }
+        if a.log_target(i, h.log_name) is .Some(p) {
+            let path = free_log(p, used.view_of())
+            if begin_log(mut a, i, path, true, h.log_raw, false) { own_log(mut a, i, h.log_name, p); toast(mut a, a.t1("Recording in {}", short_path(path, a.home, 60))); return true }
+        }
+    }
+    // Con un nombre que acá no sirve igual se graba, y se dice dónde.
+    if start_log(mut a, i, h.log_raw) is .Some(path) {
+        own_log(mut a, i, "", "")
+        let where_to = short_path(path, a.home, 60)
+        toast(mut a, if h.log_name.trim().is_empty() { a.t1("Recording in {}", where_to) } else { a.t2("{} does not work here: recording in {}", wrap_rows(h.log_name, 40, 1)[0], where_to) })
+    }
+    true
+}
+
+/// Empieza o termina el registro que pide el script.
+pub fn serve_log(mut a: App, i: u64, e: u64, q: ScriptAsk) -> ScriptReply needs { Sys } {
+    if q.op == "logname" {
+        a.script.ears[e].log_name = q.data.trim().clone()
+        a.script.ears[e].log_path = ""
+        return ScriptReply {}
+    }
+    if q.op == "unlog" {
+        if a.panes[i].log.on() { a.script.ears[e].log_path = a.panes[i].log.path.clone(); end_log(mut a, i) }
+        return ScriptReply {}
+    }
+    // La sesión ya se graba con sus opciones: no hay nada que hacer.
+    if q.n / 4 % 2 == 1 && a.panes[i].log.on() && a.panes[i].host is .Some(h) && h.log_on { return ScriptReply {} }
+    if a.panes[i].log.on() { return ScriptReply { why: "no", text: a.t("This session is already being recorded: use Log(False) first") } }
+    // Con las opciones de la sesión, o las que dijo el script.
+    let raw = q.n / 2 % 2 == 1 || q.n / 4 % 2 == 1 && a.panes[i].host is .Some(h) && h.log_raw
+    let name = a.log_wish(i, a.script.ears[e])
+    // El archivo que eligió la sesión se va juntando: solo se pisa uno que nombró el script.
+    let append = q.n % 2 == 1 || a.script.ears[e].log_name.is_empty() && !name.is_empty()
+    let last = a.script.ears[e].log_path.clone()
+    // Sin nombre va a un archivo nuevo de la carpeta de siempre. Solo agregando se sigue en uno que grabaste vos.
+    if name.is_empty() && (last.is_empty() || !append) {
+        if start_log(mut a, i, raw) is .Some(p) { a.script.ears[e].log_path = p; if q.n / 4 % 2 == 1 { own_log(mut a, i, "", "") }; return ScriptReply {} }
+        return ScriptReply { why: "no", text: a.t("Could not create the recording") }
+    }
+    let path: str = if last.is_empty() {
+        let .Some(p) = a.log_target(i, name) else { return ScriptReply { why: "no", text: a.t1("{} is not a valid file on this computer", name) } }
+        p
+    } else { last }
+    for p in a.panes { if p.log.path == path { return ScriptReply { why: "no", text: a.t("Another session is already being recorded in that file") } } }
+    if !begin_log(mut a, i, path, append, raw, true) { return ScriptReply { why: "no", text: a.t("Could not create the recording") } }
+    if q.n / 4 % 2 == 1 { own_log(mut a, i, name, path) }
+    a.script.ears[e].log_path = path
+    ScriptReply {}
+}
+
+priv fn has_text(list: [str], s: str) -> bool { for x in list { if x == s { return true } }; false }

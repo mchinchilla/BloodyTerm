@@ -1,0 +1,529 @@
+/// Transferencia de archivos: un hilo que habla SFTP y el estado de la vista de dos paneles.
+/// La ventana nunca espera a la red: deja pedidos en `queue` y lee novedades en cada vuelta.
+namespace bloodyterm
+
+@derive(Copy, Eq, Show)
+pub enum Place { Local, Remote }
+
+@derive(Eq, Show)
+pub enum Job {
+    /// Conecta y muestra `dir`; vacío es la carpeta personal. Con `only`, si no se puede ver no muestra otra.
+    Open { host: Host, home: str, dir: str, env: Vec<str>, share: bool = true, only: bool = false },
+    /// Cierra la conexión y espera otro pedido.
+    Hang,
+    List(str),
+    MakeDir(str),
+    Get { from: str, to: str, replace: bool },
+    Put { from: str, to: str, replace: bool },
+    /// Una carpeta con todo lo que tiene.
+    GetTree { from: str, to: str },
+    PutTree { from: str, to: str },
+    /// Borra del servidor, con el contenido de las carpetas.
+    Erase(Vec<str>),
+    Rename { from: str, to: str },
+    /// Pone unos permisos y saca otros; el resto queda como está.
+    Chmod { paths: Vec<str>, put: u32, drop: u32 },
+    /// Lo mismo con todo lo de adentro.
+    ChmodTree { paths: Vec<str>, put: u32, drop: u32, scope: Scope },
+    /// Y en este equipo: no necesita conexión, pero puede tardar demasiado para hacerlo en la ventana.
+    ChmodHere { paths: Vec<str>, put: u32, drop: u32, scope: Scope },
+    /// Compara dos carpetas sin tocarlas. `home` es la personal de este equipo.
+    Compare { near: str, far: str, up: bool, home: str, skip: str },
+    /// Hace lo que se mostró. `wipe` borra lo que sobra y `again` sigue uno cortado.
+    Sync { plan: Plan, wipe: bool, again: bool },
+}
+
+pub enum News {
+    Listed { dir: str, list: Vec<Entry>, hidden: u64 },
+    /// Por dónde va: bytes al copiar, cosas al borrar. Con `left` en cero todavía está mirando la carpeta.
+    Moving { done: u64, total: u64, left: u64, name: str },
+    /// Un archivo que ya estaba en el destino; el resto de la carpeta sigue.
+    Clash(Job),
+    /// Algo que no se pudo copiar o borrar, sin cortar lo demás.
+    Skipped { what: str, why: str, n: u64 },
+    Planned(Plan),
+    Done,
+    /// Terminó algo de este equipo.
+    DoneHere,
+    Failed(Fault),
+}
+
+/// Atiende pedidos de a uno hasta que se cierra el canal. `stop` cancela la copia en curso y
+/// `pid` es el proceso de ssh, para poder cortarlo desde la ventana al salir.
+pub fn file_worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>, pid: std.sync.Atomic<u64>)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let next: Option<Job> = .None
+    while true {
+        let job = if std.mem.take(mut next) is .Some(j) { j } else { jobs.recv() catch { std.sync.ChannelClosed => return } }
+        if job is .Hang { continue }
+        if job is .ChmodHere { .. } { work_here(job, news, stop); continue }
+        let .Open { host, home, dir, env, share, only } = job else {
+            tell(news, .Failed(.Lost("Not connected")))
+            continue
+        }
+        let (program, args): (str, Vec<str>) = if host.ftp() { ftp_launch(host) } else { ("ssh", sftp_args(host, home, share)) }
+        let started: Result<Sftp, Fault> = try Sftp.start(program, args.view_of(), env.view_of())
+        match move started {
+            .Err(f) => tell(news, .Failed(f)),
+            .Ok(s) => {
+                let link = move s
+                // Antes de saludar: así también se puede cortar mientras conecta.
+                pid.store(link.pid(), .SeqCst)
+                let greeted = try link.hello()
+                match greeted {
+                    .Ok(_) => { next = serve(mut link, dir, jobs, news, stop, only) }
+                    .Err(f) => {
+                        // Hay servidores que no aceptan más canales en una conexión que ya cerró su terminal.
+                        if share && host.ssh() && f is .Lost(why) && why == SILENT {
+                            next = .Some(.Open { host: host.clone(), home: home.clone(), dir: dir.clone(), env: env.clone(), share: false, only })
+                        } else { tell(news, .Failed(f.clone())) }
+                    }
+                }
+                // Primero se olvida el número: después de esperar al proceso podría ser de otro.
+                pid.store(0, .SeqCst)
+                Sftp.abort(move link)
+            }
+        }
+    }
+}
+
+priv fn tell(news: std.sync.Channel<News>, move n: News) { let _ = news.send(move n) }
+
+/// Usa una conexión hasta que se corta, se cierra el canal o llega el pedido de abrir otra.
+fn serve(mut s: Sftp, first: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>, only: bool = false) -> Option<Job>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    // Si la carpeta pedida no se puede ver, la personal, y si tampoco, la raíz.
+    let last: Option<Fault> = .None
+    for dir in [first.clone(), ".", "/"] {
+        let r = try show(mut s, dir, news)
+        last = r.err()
+        if last is .None | .Some(.Lost(_)) || only { break }
+    }
+    if only && last is .Some(f) && !(f is .Lost(_)) { tell(news, .Failed(f.clone())) }
+    else if last is .Some(f) { tell(news, .Failed(.Lost(f.text()))); return .None }
+    while true {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return .None }
+        if job is .Open { .. } { return .Some(job) }
+        if job is .Hang { return .None }
+        if job is .ChmodHere { .. } { work_here(job, news, stop); continue }
+        let done: Result<(), Fault> = try work(mut s, job, news, stop)
+        match move done {
+            .Ok(_) => { if !(job is .List(_)) { tell(news, .Done) } }
+            .Err(f) => { tell(news, .Failed(f.clone())); if f is .Lost(_) { return .None } }
+        }
+    }
+    .None
+}
+
+/// Lo que se hace en este equipo, con conexión o sin ella.
+priv fn work_here(job: Job, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Process } {
+    if job is .ChmodHere { paths, put, drop, scope } { change_tree_here(paths, put, drop, scope, { move n => tell(news, move n) }, { => !stop.load(.SeqCst) }) }
+    tell(news, .DoneHere)
+}
+
+priv fn show(mut s: Sftp, dir: str, news: std.sync.Channel<News>) needs { std.sys.Clock } fails { Fault } {
+    let real = s.resolve(if dir.is_empty() { "." } else { dir })?
+    let (list, hidden) = s.list(real)?
+    tell(news, .Listed { dir: real, list: move list, hidden })
+}
+
+priv fn work(mut s: Sftp, job: Job, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Fault } {
+    match job {
+        .Open { .. } | .Hang | .ChmodHere { .. } => {}
+        .ChmodTree { paths, put, drop, scope } => s.change_tree(paths, put, drop, scope, { move n => tell(news, move n) }, { => !stop.load(.SeqCst) })?,
+        .List(dir) => show(mut s, dir, news)?,
+        .MakeDir(path) => s.make_dir(path)?,
+        .Get { from, to, replace } => { let _ = s.get(from, to, replace) { at, all => tell(news, .Moving { done: at, total: all, left: 1, name: job.name() }); !stop.load(.SeqCst) }? }
+        .Put { from, to, replace } => { let _ = s.put(from, to, replace) { at, all => tell(news, .Moving { done: at, total: all, left: 1, name: job.name() }); !stop.load(.SeqCst) }? }
+        .GetTree { from, to } => s.copy_tree(from, to, false, { move n => tell(news, move n) }, { => !stop.load(.SeqCst) })?,
+        .PutTree { from, to } => s.copy_tree(from, to, true, { move n => tell(news, move n) }, { => !stop.load(.SeqCst) })?,
+        .Erase(paths) => s.erase(paths.view_of(), { move n => tell(news, move n) }, { => !stop.load(.SeqCst) })?,
+        .Chmod { paths, put, drop } => s.change_modes(paths, put, drop, { move n => tell(news, move n) }, { => !stop.load(.SeqCst) })?,
+        .Rename { from, to } => s.move_to(from, to)?,
+        .Compare { near, far, up, home, skip } => {
+            tell(news, .Moving { done: 0, total: 0, left: 0, name: job.name() })
+            tell(news, .Planned(s.compare(near, far, up, home, { => !stop.load(.SeqCst) }, skip)?))
+        }
+        .Sync { plan, wipe, again } => s.apply_plan(plan, wipe, again, { move n => tell(news, move n) }, { => !stop.load(.SeqCst) })?,
+    }
+}
+
+// Estado de la vista
+
+@derive(std.Default)
+pub struct FileSide {
+    pub dir: str = "",
+    pub list: Vec<Entry> = [],
+    pub picked: Vec<u64> = [],
+    /// Primera fila a la vista, con decimales para que la rueda vaya suave.
+    pub top: f32 = 0.0,
+    pub hidden: u64 = 0,
+}
+
+pub struct Files {
+    pub host: Option<Host> = .None,
+    pub ready: bool = false,
+    /// Por qué se cortó, tal como lo dijo ssh.
+    pub trouble: str = "",
+    pub near: FileSide = FileSide {},
+    pub far: FileSide = FileSide {},
+    pub queue: Vec<Job> = [],
+    /// Lo que se mira mientras se copia.
+    pub look: Peek = Peek {},
+    /// Lo que el hilo está haciendo ahora.
+    pub now: Option<Job> = .None,
+    pub done: u64 = 0,
+    pub total: u64 = 0,
+    pub left: u64 = 0,
+    /// Archivo que se está copiando o borrando.
+    pub name: str = "",
+    /// Copias que encontraron un archivo con el mismo nombre y esperan que alguien decida.
+    pub clashes: Vec<Job> = [],
+    /// Ya se avisó que hay copias esperando.
+    pub told: bool = false,
+    /// Cuántas cosas no se pudieron copiar o borrar, y la última.
+    pub skipped: u64 = 0,
+    pub skip_what: str = "",
+    pub skip_why: str = "",
+    pub stopping: bool = false,
+    /// Copias que quedaron por la mitad al cortarse la conexión.
+    pub paused: Vec<Job> = [],
+    /// Las de otros equipos, para cuando se vuelva a ellos.
+    pub parked: Vec<Parked> = [],
+    /// La conexión se cortó copiando: conviene volver a entrar y seguir.
+    pub again: bool = false,
+    pub tries: u64 = 0,
+    pub at_ns: u64 = 0,
+    /// La comparación pedida, y lo que resultó.
+    pub want: Option<Job> = .None,
+    pub plan: Option<Plan> = .None,
+    pub wipe: bool = false,
+    /// Carpeta que se iba a limpiar cuando se cortó: hay que avisar que eso no se hizo.
+    pub unwiped: str = "",
+}
+
+pub struct Parked { pub host: Host, pub jobs: Vec<Job> }
+
+/// Vuelve a poner en la cola lo que se cortó.
+pub fn Files.resume(mut f: Files) {
+    let was = std.mem.take(mut f.paused)
+    f.again = false
+    f.at_ns = 0
+    f.fresh_start()
+    for j in was { f.queue.push(j.clone()) }
+    if !f.unwiped.is_empty() {
+        let name = std.mem.take(mut f.unwiped)
+        f.skip(name, "The connection was cut, so what is left over was not deleted. Synchronize again", 1)
+    }
+}
+
+/// Guarda lo que se estaba copiando para seguirlo después. Borrar no se sigue solo: la carpeta pudo cambiar.
+priv fn Files.pause(mut f: Files, was: Option<Job>) {
+    let all: Vec<Job> = []
+    if was is .Some(j) { all.push(j.clone()) }
+    for j in f.queue { all.push(j.clone()) }
+    for j in f.clashes { all.push(j.clone()) }
+    for j in all {
+        match j {
+            // Cambiar permisos dos veces da lo mismo que una: también se puede seguir.
+            .Get { .. } | .Put { .. } | .GetTree { .. } | .PutTree { .. } | .Chmod { .. } | .ChmodTree { .. } => f.paused.push(j.clone()),
+            .Sync { plan, wipe, .. } => {
+                if wipe { f.unwiped = base_name(if plan.up { plan.far } else { plan.near }) }
+                f.paused.push(.Sync { plan: plan.clone(), wipe: false, again: true })
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Pide comparar las dos carpetas que se ven.
+pub fn Files.ask_plan(mut f: Files, up: bool, home: str, skip: str) {
+    let j: Job = .Compare { near: f.near.dir.clone(), far: f.far.dir.clone(), up, home: home.clone(), skip: skip.clone() }
+    f.fresh_start()
+    f.plan = .None
+    f.wipe = false
+    f.want = .Some(j.clone())
+    f.queue.push(move j)
+}
+
+/// Acepta el plan que se está mostrando.
+pub fn Files.accept_plan(mut f: Files) {
+    let .Some(p) = std.mem.take(mut f.plan) else { return }
+    f.want = .None
+    let wipe = f.wipe && p.can_wipe()
+    if p.idle() && !wipe { return }
+    f.fresh_start()
+    f.queue.push(.Sync { plan: move p, wipe, again: false })
+}
+
+/// Cierra el cuadro sin hacer nada. Si todavía estaba comparando, lo corta.
+pub fn Files.drop_plan(mut f: Files) {
+    if f.want is .Some(_) && f.plan is .None {
+        let keep: Vec<Job> = []
+        for j in f.queue { if !(j is .Compare { .. }) { keep.push(j.clone()) } }
+        f.queue = move keep
+        if f.now is .Some(j) && j is .Compare { .. } { f.stopping = true }
+    }
+    f.want = .None
+    f.plan = .None
+}
+
+/// Si está conectando o por conectar.
+pub fn Files.opening(f: Files) -> bool {
+    for j in f.queue { if j is .Open { .. } { return true } }
+    f.now is .Some(.Open { .. })
+}
+
+/// Un trabajo largo, que se puede detener.
+pub fn Job.is_work(j: Job) -> bool { j is .Get { .. } | .Put { .. } | .GetTree { .. } | .PutTree { .. } | .Erase(_) | .Chmod { .. } | .ChmodTree { .. } | .ChmodHere { .. } | .Compare { .. } | .Sync { .. } }
+
+/// Nombre de lo que se copia o borra.
+pub fn Job.name(j: Job) -> str {
+    match j {
+        .Get { to, .. } | .GetTree { to, .. } => base_name(to),
+        .Put { from, .. } | .PutTree { from, .. } | .Rename { from, .. } => base_name(from),
+        .Compare { near, .. } => base_name(near),
+        .Sync { plan, .. } => base_name(plan.near),
+        .Erase(paths) | .Chmod { paths, .. } | .ChmodTree { paths, .. } | .ChmodHere { paths, .. } => if paths.is_empty() { "" } else { base_name(paths[0]) },
+        _ => "",
+    }
+}
+
+pub fn Files.copies(f: Files) -> u64 {
+    let n: u64 = 0
+    for j in f.queue { if j.is_work() { n += 1 } }
+    if f.now is .Some(j) && j.is_work() { n += 1 }
+    n + f.clashes.len()
+}
+
+/// Trabajos que esperan su turno.
+pub fn Files.waiting(f: Files) -> u64 {
+    let n: u64 = 0
+    for j in f.queue { if j.is_work() { n += 1 } }
+    n
+}
+
+/// Si es momento de preguntar por los repetidos: cuando terminó todo lo que puede encontrar más.
+pub fn Files.should_ask(f: Files) -> bool {
+    if f.clashes.is_empty() { return false }
+    for j in f.queue { if j.is_work() && !(j is .Get { replace: true, .. } | .Put { replace: true, .. }) { return false } }
+    if f.now is .Some(j) && j.is_work() && !(j is .Get { replace: true, .. } | .Put { replace: true, .. }) { return false }
+    true
+}
+
+/// Decide sobre el primer repetido, o sobre todos.
+pub fn Files.settle(mut f: Files, replace: bool, all: bool) {
+    let was = std.mem.take(mut f.clashes)
+    f.told = false
+    for i in 0..was.len() {
+        if i > 0 && !all { f.clashes.push(was[i].clone()); continue }
+        if !replace { continue }
+        match was[i] {
+            .Get { from, to, .. } => f.queue.push(.Get { from: from.clone(), to: to.clone(), replace: true }),
+            .Put { from, to, .. } => f.queue.push(.Put { from: from.clone(), to: to.clone(), replace: true }),
+            _ => {}
+        }
+    }
+}
+
+/// Caminos completos de lo marcado en un lado. Se piden al abrir un cuadro: la lista puede cambiar mientras está abierto.
+pub fn Files.picked_paths(f: Files, p: Place) -> Vec<str> {
+    let s = f.side(p)
+    let out: Vec<str> = []
+    for i in s.picked {
+        if i < s.list.len() && plain_name(s.list[i].name) { out.push(if p is .Local { std.path.join(s.dir, s.list[i].name) } else { remote_join(s.dir, s.list[i].name) }) }
+    }
+    out
+}
+
+/// Lo marcado sin los enlaces, que no tienen permisos propios que cambiar.
+pub fn Files.mode_paths(f: Files, p: Place) -> Vec<str> {
+    let s = f.side(p)
+    let links: Vec<str> = []
+    for i in s.picked { if i < s.list.len() && s.list[i].link { links.push(s.list[i].name.clone()) } }
+    let out: Vec<str> = []
+    for x in f.picked_paths(p) { if !links.contains(base_name(x)) { out.push(x.clone()) } }
+    out
+}
+
+/// Marca todo, o nada si ya estaba todo marcado.
+pub fn FileSide.toggle_all(mut s: FileSide) {
+    let every = s.picked.len() == s.list.len()
+    s.picked = []
+    if !every { for i in 0..s.list.len() { s.picked.push(i) } }
+}
+
+pub fn Files.side(f: Files, p: Place) -> view FileSide { match p { .Local => f.near, .Remote => f.far } }
+
+/// Marca o desmarca un archivo.
+pub fn FileSide.toggle(mut s: FileSide, i: u64) {
+    let left: Vec<u64> = []
+    for x in s.picked { if x != i { left.push(x) } }
+    if left.len() == s.picked.len() { left.push(i) }
+    s.picked = move left
+}
+
+pub fn FileSide.fill(mut s: FileSide, dir: str, move list: Vec<Entry>, hidden: u64) {
+    // Al actualizar la misma carpeta no se salta al principio.
+    // Y sigue marcado lo que estaba, que puede haberse actualizado solo al terminar una copia.
+    let names: std.Map<str, bool> = std.Map.new<str, bool>()
+    if s.dir == dir { for i in s.picked { if i < s.list.len() { names.insert(s.list[i].name.clone(), true) } } } else { s.top = 0.0 }
+    s.dir = dir.clone()
+    s.list = move list
+    s.hidden = hidden
+    s.picked = []
+    for i in 0..s.list.len() { if names.contains_str(s.list[i].name) { s.picked.push(i) } }
+}
+
+/// Mueve la lista sin pasarse de los extremos. `rows` son las filas que entran.
+pub fn FileSide.scroll(mut s: FileSide, by: f32, rows: f32) {
+    let last = std.f32.max(0.0, s.list.len().to_f32() - rows)
+    s.top = std.f32.max(0.0, std.f32.min(last, s.top + by))
+}
+
+/// Pide copiar lo marcado en `from` a la carpeta que se ve del otro lado. Las carpetas van con todo adentro.
+pub fn Files.copy_from(mut f: Files, from: Place) -> u64 {
+    let jobs: Vec<Job> = []
+    match from {
+        .Local => for i in f.near.picked {
+            if i < f.near.list.len() {
+                let n = f.near.list[i].name
+                let (from, to) = (std.path.join(f.near.dir, n), remote_join(f.far.dir, n))
+                jobs.push(if f.near.list[i].dir { .PutTree { from, to } } else { .Put { from, to, replace: false } })
+            }
+        },
+        .Remote => for i in f.far.picked {
+            if i < f.far.list.len() && plain_name(f.far.list[i].name) {
+                let n = f.far.list[i].name
+                let (from, to) = (remote_join(f.far.dir, n), std.path.join(f.near.dir, n))
+                jobs.push(if f.far.list[i].dir { .GetTree { from, to } } else { .Get { from, to, replace: false } })
+            }
+        },
+    }
+    let n = jobs.len()
+    f.fresh_start()
+    for j in jobs { f.queue.push(j.clone()) }
+    if from is .Local { f.near.picked = [] } else { f.far.picked = [] }
+    n
+}
+
+/// Olvida los problemas de la tanda anterior, salvo que todavía haya trabajo en marcha. Sin conexión, lo que hay es
+/// el motivo de que no la haya: eso no se olvida por hacer algo en este equipo.
+pub fn Files.fresh_start(mut f: Files) {
+    if f.ready { f.trouble = "" }
+    if f.copies() == 0 { f.skipped = 0 }
+}
+
+pub fn Files.stop_copies(mut f: Files) {
+    let keep: Vec<Job> = []
+    for j in f.queue { if !j.is_work() { keep.push(j.clone()) } }
+    f.queue = move keep
+    f.want = .None
+    // Detener también es no reemplazar lo que ya se había encontrado repetido.
+    f.clashes = []
+    if f.now is .Some(j) && j.is_work() { f.stopping = true }
+}
+
+priv fn Files.skip(mut f: Files, what: str, why: str, n: u64) {
+    f.skipped += n
+    f.skip_what = what.clone()
+    f.skip_why = why.clone()
+}
+
+/// Qué hacer después de una novedad.
+@derive(Copy, Eq, Show)
+pub enum After { Nothing, Reload, Tell, Here }
+
+/// Aplica una novedad del hilo. No toca el mundo, así que se prueba sola.
+pub fn Files.on_news(mut f: Files, move n: News) -> After {
+    match move n {
+        .Moving { done, total, left, name } => { f.done = done; f.total = total; f.left = left; f.name = move name; .Nothing }
+        .Clash(j) => { f.clashes.push(move j); .Nothing }
+        .Skipped { what, why, n } => { f.skip(what, why, n); .Nothing }
+        .Planned(p) => {
+            // Solo vale la respuesta a lo último que se pidió.
+            if f.want is .Some(.Compare { near, far, up, skip, .. }) && near == p.near && far == p.far && up == p.up && skip == p.skip { f.plan = .Some(move p) }
+            .Nothing
+        }
+        .Listed { dir, list, hidden } => {
+            // Refrescar la misma carpeta no tapa el motivo de lo que acaba de fallar.
+            if !f.ready || f.far.dir != dir { f.trouble = "" }
+            f.ready = true
+            // Recién conectado: se puede volver a probar la segunda conexión.
+            if f.now is .Some(.Open { .. }) { f.look.refused = false }
+            f.now = .None
+            f.far.fill(dir, move list, hidden)
+            f.at_ns = 0
+            if f.again { f.resume() }
+            .Nothing
+        }
+        .DoneHere => {
+            f.now = .None
+            // Sin conexión alcanza con mirar este equipo: pedir la otra carpeta sería otro intento de entrar.
+            if f.copies() != 0 { .Nothing } else if f.ready { .Reload } else { .Here }
+        }
+        .Done => {
+            f.now = .None
+            f.tries = 0
+            // Con varias copias se actualiza una sola vez, al final.
+            if f.copies() == 0 { .Reload } else { .Nothing }
+        }
+        .Failed(why) => {
+            let was = std.mem.take(mut f.now)
+            match why {
+                .Exists => { if was is .Some(j) { f.clashes.push(j.clone()) }; .Nothing }
+                .Cancelled => .Reload,
+                .Lost(t) => {
+                    // Al volver a probar solo insiste con problemas de red: con una contraseña mala bloquearía la cuenta.
+                    let was_up = f.ready
+                    f.pause(was)
+                    f.again = !f.paused.is_empty() && (was_up || f.again && (t == SILENT || t == FTP_DOWN || t == FTP_CLOSED || t == FTP_LOST_NAME || network_trouble(std.bytes.of_str(t).view_of())))
+                    f.at_ns = 0
+                    f.want = .None
+                    f.ready = false
+                    f.trouble = t.clone()
+                    let here: Vec<Job> = []
+                    for j in f.queue { if j is .ChmodHere { .. } { here.push(j.clone()) } }
+                    f.queue = move here
+                    f.clashes = []
+                    .Nothing
+                }
+                // Un archivo que falla no tapa a los demás ni se pierde cuando los otros terminan bien.
+                other => {
+                    f.want = .None
+                    if was is .Some(j) && j.is_work() {
+                        f.skip(j.name(), other.text(), 1)
+                        return if f.copies() == 0 { .Reload } else { .Nothing }
+                    }
+                    f.trouble = other.text()
+                    if f.copies() == 0 { .Tell } else { .Nothing }
+                }
+            }
+        }
+    }
+}
+
+/// En segundos, que es lo que entiende SFTP.
+pub fn secs_of(t: std.time.Timestamp) -> u64 { if t.ns > 0 { (t.ns / 1_000_000_000).to_u64() } else { 0 } }
+
+/// Carpeta de este equipo, ordenada como la remota.
+pub fn list_local(dir: str) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Entry> = []
+    for e in std.sys.Fs.list(dir)? {
+        let st = (try stat_real(std.path.join(dir, e.name))).ok()
+        out.push(match st {
+            .Some(x) => Entry { name: e.name.clone(), dir: x.kind is .Dir, link: e.kind is .Symlink, size: x.len, mtime: secs_of(x.modified), mode: x.mode.to_u32() },
+            .None => Entry { name: e.name.clone(), dir: false, link: true },
+        })
+    }
+    sort_entries(mut out)
+    out
+}
+
+/// "1.4 MB", con mil bytes por kilobyte como el Finder.
+pub fn size_text(n: u64, es: bool) -> str {
+    if n < 1000 { return "$n B" }
+    let (div, unit): (u64, str) = if n < 999_950 { (1000, "kB") } else if n < 999_950_000 { (1_000_000, "MB") } else { (1_000_000_000, "GB") }
+    let tenths = (n + div / 20) / (div / 10)
+    "${tenths / 10}${if es { "," } else { "." }}${tenths % 10} $unit"
+}

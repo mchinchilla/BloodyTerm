@@ -1,0 +1,16 @@
+namespace bloodyterm
+
+test "solo reciben los del grupo que están listos" {
+    let group: Vec<u64> = [1, 2, 3]
+    let ready: Vec<u64> = [1, 3, 4]
+    assert cast_peers(1, group.view_of(), ready.view_of()) == [3]
+    // Se escribe en uno de afuera, o en uno que todavía pide la contraseña.
+    assert cast_peers(4, group.view_of(), ready.view_of()).is_empty()
+    assert cast_peers(2, group.view_of(), ready.view_of()).is_empty()
+}
+
+test "una sesión que no entró no está lista" {
+    assert !cast_ready(false, true, false, true) && cast_ready(false, true, true, true)
+    assert cast_ready(false, false, false, true) && !cast_ready(true, true, true, true)
+    assert cast_ready(false, true, false, false)
+}

@@ -1,0 +1,148 @@
+/// Contra el `sftp-server` del sistema, como `sftp_tests`.
+namespace bloodyterm
+
+/// Lo que se avisó en el camino: repetidos y problemas, sin el progreso.
+fn told(news: std.sync.Channel<News>) -> (u64, Vec<str>) {
+    let clashes: u64 = 0
+    let skipped: Vec<str> = []
+    while news.try_recv() is .Ok(n) {
+        match move n { .Clash(_) => { clashes += 1 }, .Skipped { what, why, .. } => skipped.push("$what: $why"), _ => {} }
+    }
+    (clashes, move skipped)
+}
+
+fn shell(script: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let c = std.sys.command("/bin/sh")
+    std.sys.arg(mut c, "-c")
+    std.sys.arg(mut c, script)
+    let _ = std.sys.Process.run(c)?
+}
+
+@target(os: "macos")
+test "una carpeta va y vuelve igual, sin seguir enlaces ni pisar" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("cd '$d' && mkdir -p a/uno/dos a/vacia fuera && echo 1 > a/x && echo 2 > a/uno/y && echo 3 > a/uno/dos/z && echo no > fuera/secreto && ln -s ../fuera a/enlace && ln -s x a/copia && ln -s . a/vuelta && mkfifo a/tubo")?
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let s = dial()?
+        defer Sftp.abort(move s)
+        for up in [true, false] {
+            let to: str = if up { "$d/subida" } else { "$d/bajada" }
+            s.copy_tree("$d/a", to, up, { move n => let _ = news.send(move n) }, { => true })?
+            let (clashes, skipped) = told(news)
+            assert clashes == 0 && skipped.len() == 3
+            shell("cd '$to' && [ -d vacia ] && [ ! -e enlace ] && [ ! -e vuelta ] && [ ! -e tubo ] && [ ! -L copia ] && cmp copia ../a/x && cmp uno/y ../a/uno/y && cmp uno/dos/z ../a/uno/dos/z")?
+        }
+        // Otra vez encima: nada se pisa y se avisa solo el que es distinto.
+        shell("echo mio > '$d/bajada/x' && rm '$d/bajada/uno/y'")?
+        s.copy_tree("$d/a", "$d/bajada", false, { move n => let _ = news.send(move n) }, { => true })?
+        let (again, _) = told(news)
+        assert again == 1
+        assert std.sys.Fs.read_text("$d/bajada/x")? == "mio\n" && std.sys.Fs.read_text("$d/bajada/uno/y")? == "2\n"
+    }
+}
+
+@target(os: "macos")
+test "copiar una carpeta dentro de sí misma termina" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("mkdir -p '$d/a/b' && echo 1 > '$d/a/b/x'")?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        s.copy_tree("$d/a", "$d/a/b/a", true, { move _n => }, { => true })?
+        shell("cd '$d' && [ -f a/b/a/b/x ] && [ ! -e a/b/a/b/a ]")?
+    }
+}
+
+@target(os: "macos")
+test "borrar quita los enlaces pero no lo que apuntan, y avisa lo que no pudo" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("cd '$d' && mkdir -p a/uno/dos fuera/dentro a/dura && echo 1 > a/uno/dos/x && echo 1 > fuera/dentro/vive && echo 1 > a/dura/f && ln -s ../fuera a/enlace && ln -s fuera suelto && echo 1 > solo && chmod 500 a/dura")?
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let s = dial()?
+        defer Sftp.abort(move s)
+        let paths: Vec<str> = ["$d/a", "$d/suelto", "$d/solo", "$d/no-existe"]
+        s.erase(paths.view_of(), { move n => let _ = news.send(move n) }, { => true })?
+        let (_, skipped) = told(news)
+        assert skipped.len() == 1 && skipped[0].starts_with("dura/f")
+        shell("cd '$d' && [ -f fuera/dentro/vive ] && [ ! -L suelto ] && [ ! -e solo ] && [ ! -e a/uno ] && [ ! -L a/enlace ] && [ -f a/dura/f ] && chmod 700 a/dura")?
+        s.erase(paths.view_of(), { move n => let _ = news.send(move n) }, { => true })?
+        shell("[ ! -e '$d/a' ] && [ -f '$d/fuera/dentro/vive' ]")?
+    }
+}
+
+@target(os: "macos")
+test "renombrar no pisa nada" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("cd '$d' && mkdir c && echo 1 > a && echo 2 > b")?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        assert (try s.move_to("$d/a", "$d/b")) is .Err(.Remote { .. })
+        s.move_to("$d/a", "$d/n")?
+        s.move_to("$d/c", "$d/m")?
+        shell("cd '$d' && [ -d m ] && [ ! -e c ] && [ ! -e a ] && [ \"`cat b`\" = 2 ] && [ \"`cat n`\" = 1 ]")?
+    }
+}
+
+priv fn one(n: str) -> Job { .Get { from: "/r/$n", to: "/l/$n", replace: false } }
+
+test "los repetidos se deciden juntos o de a uno, y un fallo no se pierde" {
+    let f = Files { ready: true }
+    f.now = .Some(.GetTree { from: "/r", to: "/l" })
+    for n in ["a", "b", "c"] { let _ = f.on_news(.Clash(one(n))) }
+    let _ = f.on_news(.Skipped { what: "d", why: "Permission denied", n: 1 })
+    assert !f.should_ask()
+    assert f.on_news(.Done) is .Nothing
+    assert f.should_ask() && f.copies() == 3
+    let g = Files { ready: true, clashes: [one("a"), one("b")], now: .Some(one("c")) }
+    g.stop_copies()
+    assert g.stopping && !g.should_ask() && g.clashes.is_empty()
+    f.settle(false, false)
+    assert f.clashes.len() == 2 && f.queue.is_empty()
+    f.settle(true, false)
+    // Reemplazar uno no impide decidir el siguiente.
+    assert f.should_ask() && f.queue.len() == 1
+    f.settle(true, true)
+    assert f.clashes.is_empty() && f.queue.len() == 2 && f.skipped == 1
+    f.queue = []
+    f.now = .Some(one("z"))
+    assert f.on_news(.Failed(.Local("disco lleno"))) is .Reload
+    assert f.skipped == 2 && f.skip_why == "disco lleno"
+}
+
+@target(os: "macos")
+test "un salto de renglón en un nombre nunca es otra orden" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        shell("cd '$d' && echo 1 > victima && echo 2 > otra")?
+        let s = dial()?
+        defer Sftp.abort(move s)
+        for cut in ["\n", "\r\n", "\r"] {
+            let bad = "$d/x${cut}DELE $d/victima${cut}*DELE $d/victima"
+            let _ = try s.stat(bad)
+            let _ = try s.lstat(bad)
+            let _ = try s.list(bad)
+            let _ = try s.remove(bad)
+            let _ = try s.remove_dir(bad)
+            let _ = try s.move_to("$d/otra", bad)
+            let _ = try s.move_to(bad, "$d/otra2")
+            let _ = try s.put("$d/victima", bad, true) { _, _ => true }
+            assert std.sys.Fs.exists("$d/victima")?
+        }
+        assert s.stat("$d/victima")? is .Some(_)
+    }
+}
