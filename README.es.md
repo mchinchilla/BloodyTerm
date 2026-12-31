@@ -115,7 +115,7 @@ Antes de mandar un cambio:
 
 Las pruebas de copiar, seguir y sincronizar también pueden correr contra un servidor FTP; está explicado en `src/sftp_tests.blood`.
 
-El uso diario fue sólo en macOS con Apple Silicon; la mitad para Intel sólo se probó con Rosetta. En Windows, x64 y ARM64, cada cambio se compila, instala, abre y recibe teclas en forma automática, pero nadie probó todavía sesiones SSH ni copias de archivos; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal. En Linux debería andar, pero nadie lo probó.
+El uso diario fue sólo en macOS con Apple Silicon; la mitad para Intel sólo se probó con Rosetta. En Windows, x64 y ARM64, cada cambio se compila, instala, abre, recibe teclas y se conecta por SSH con clave a un servidor de la misma máquina, en forma automática; la copia de archivos se prueba en x64. Nadie lo usó todavía ahí con servidores reales; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal. En Linux debería andar, pero nadie lo probó.
 
 ## Agregar un idioma
 

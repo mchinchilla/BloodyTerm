@@ -9,7 +9,7 @@ Lista de lo que hay que probar en la Mac mini, en la máquina virtual de Windows
 | Compilar y armar el instalador | Sí | Sí |
 | Instalar, abrir, escribir en la terminal, desinstalar | Sí | Sí |
 | Subir, bajar, reemplazar, renombrar, borrar, carpetas, seguir una copia cortada (`src/windows_copy_tests.blood`) | Sí, contra el `sftp-server` de Git | No corre ahí |
-| Conectarse por SSH desde BloodyTerm y ver los archivos | Sí, con clave y contra el OpenSSH de Windows | **Falta**: otra ventana se quedaba con el teclado |
+| Conectarse por SSH desde BloodyTerm y ver los archivos | Sí, con clave y contra el OpenSSH de Windows | Sí, igual que en x64 |
 | SSH y archivos contra un servidor Linux real | **Falta** | **Falta** |
 
 En Windows todavía no hay Telnet, puerto serie, FTP, scripts, contraseñas guardadas ni reconexión automática: que no estén no es una falla.
@@ -71,7 +71,7 @@ De cada una: anotar si pasó, y si no, qué se esperaba, qué pasó y una captur
 - [ ] Crear un tema, ponerle nombre, cambiar un color, pasar a otro tema y volver: el cambio sigue. Cerrar y abrir el programa: también.
 - [ ] Borrar el tema: vuelve a Vein.
 
-### 4. SSH — lo primero que falta en ARM64
+### 4. SSH, contra el servidor Linux
 
 - [ ] Conectar con clave, desde "Connect to…" y desde una sesión guardada.
 - [ ] Un equipo definido en `~/.ssh/config` aparece en la lista y conecta.

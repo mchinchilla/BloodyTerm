@@ -115,7 +115,7 @@ Before sending a change:
 
 The copy, resume and synchronize tests can also run against an FTP server; it is explained in `src/sftp_tests.blood`.
 
-Daily use has only been on macOS with Apple Silicon; the Intel half has only been tried under Rosetta. On Windows, x64 and ARM64, every change is built, installed, opened and typed in automatically, but nobody has tried SSH sessions or file transfer there yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal. It should work on Linux, but nobody has tried it.
+Daily use has only been on macOS with Apple Silicon; the Intel half has only been tried under Rosetta. On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH with a key to a server on the same machine; copying files is tested on x64. Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal. It should work on Linux, but nobody has tried it.
 
 ## Adding a language
 
