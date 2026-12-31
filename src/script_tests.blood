@@ -177,7 +177,8 @@ test "la pestaña SFTP usa la misma conexión y sus propias letras" {
     let a = sftp_tab_args(s, "/h")
     let b = shell_args(h, "/h")
     assert !a.contains("-l") && !a.contains("-p") && !a.contains("ControlMaster=auto") && !a.contains("D1080") && a.contains("BatchMode=yes")
-    assert a[0] == "-S" && a[1] == "ssh" && a[2] == "-o" && a[3] == b[1] && b[1].starts_with("ControlPath=")
+    assert a[0] == "-S" && a[1] == "ssh"
+    if !std.os.windows() { assert a[2] == "-o" && a[3] == b[1] && b[1].starts_with("ControlPath=") }
     assert a.contains("-P") && a.contains("2200") && a.contains("User=ana") && a.contains("/h/.ssh/k") && a.contains("salto") && a[a.len() - 1] == "web1"
     let six = sftp_tab_args(sftp_side(Host { id: 0, name: "", host: "fe80::1" }), "/h")
     assert six[six.len() - 1] == "[fe80::1]"

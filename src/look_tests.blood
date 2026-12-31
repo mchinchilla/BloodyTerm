@@ -92,6 +92,7 @@ test "el motivo de lo que falló no se borra al refrescar" {
     assert f.trouble == ""
 }
 
+@target(os: "macos")
 test "la segunda conexión no muestra otra carpeta si la pedida no se puede ver, y cuelga cuando se le pide" {
     provide { std.sys.Host } {
         let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)

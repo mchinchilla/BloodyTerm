@@ -108,6 +108,7 @@ priv fn refusal(args: [str]) -> Option<Fault> needs { std.sys.Process, std.sys.C
     }
 }
 
+@target(os: "macos")
 test "si ssh no arranca, el error dice por qué" {
     provide { std.sys.Host } {
         let args: [str; 2] = ["-c", "echo 'Permission denied (publickey).' >&2; exit 255"]

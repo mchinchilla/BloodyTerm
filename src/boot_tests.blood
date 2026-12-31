@@ -49,7 +49,7 @@ test "la sesión guarda su script, menos en FTP, y las de antes se siguen leyend
     let old = std.json.decode<HostBook>("{\"version\":1,\"hosts\":[{\"id\":1,\"name\":\"a\",\"host\":\"web\"}]}")?
     assert old.hosts[0].script.is_empty()
     for h in [Host { id: 1, name: "a", host: "web", script: "entrar.py" }, Host { id: 1, name: "a", host: "web", kind: "telnet", script: "entrar.py" }, Host { id: 1, name: "a", host: "/dev/cu.usb", kind: "serial", script: "entrar.py" }] {
-        assert form_of(h).vals[ON_CONNECT] == "entrar" && form_fields(h.kind, true).contains(ON_CONNECT)
+        assert form_of(h).vals[ON_CONNECT] == "entrar" && form_fields(h.kind, true).contains(ON_CONNECT) != std.os.windows()
         assert std.json.decode<Host>(std.json.encode(h))? == h
     }
     assert !form_fields("ftp", true).contains(ON_CONNECT)

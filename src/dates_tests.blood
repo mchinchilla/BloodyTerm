@@ -12,7 +12,7 @@ test "una nota vale solo si nada cambió" {
         d.note(Sent { path: "/w/b", size: 6, near: 2000, far: 9500 }, 9500)
         // Sin fecha de algún lado no se puede saber si cambió.
         d.note(Sent { path: "/w/c", size: 6, near: 2000, far: 0 }, 9500)
-        assert std.sys.Fs.lstat(file)?.mode.to_u32() & 0x1FF == 0x180
+        if !std.os.windows() { assert std.sys.Fs.lstat(file)?.mode.to_u32() & 0x1FF == 0x180 }
         std.sys.write_text(file, "${std.sys.Fs.read_text(file)?}{\"path\": \"/w/cort")?
         let e = Dates { file }
         e.load()

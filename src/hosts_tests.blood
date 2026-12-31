@@ -31,9 +31,10 @@ test "la terminal y los archivos comparten la conexión" {
     let h = Host { key: "~/.ssh/k", jump: "salto", ..sample() }
     let a = shell_args(h, "/home/ana")
     let b = sftp_args(h, "/home/ana")
-    // Todo lo que define el socket es igual en las dos.
-    for i in 0..10 { assert a[i] == b[i] }
-    assert a.contains("/home/ana/.ssh/k") && a.contains("ControlMaster=auto") && !a.contains("BatchMode=yes")
+    // Todo lo que define el socket es igual en las dos. El ssh de Windows no sabe compartirlo.
+    let win = std.os.windows()
+    for i in 0..(if win { 8 } else { 10 }) { assert a[i] == b[i] }
+    assert a.contains("/home/ana/.ssh/k") && a.contains("ControlMaster=auto") != win && !a.contains("BatchMode=yes")
     assert b.contains("BatchMode=yes") && b[b.len() - 3] == "--" && b[b.len() - 1] == "sftp"
     assert a[a.len() - 2] == "--" && a[a.len() - 1] == "web.example.com"
 }
@@ -64,5 +65,5 @@ test "la contraseña nunca va en los argumentos y sin ella no se pregunta" {
     assert sftp_args(h, "/h").contains("BatchMode=yes")
     h.secret = true
     assert !sftp_args(h, "/h").contains("BatchMode=yes") && sftp_args(h, "/h").contains("NumberOfPasswordPrompts=1")
-    assert sftp_args(h, "/h", false).contains("ControlPath=none")
+    assert sftp_args(h, "/h", false).contains("ControlPath=none") != std.os.windows()
 }

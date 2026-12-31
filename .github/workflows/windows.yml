@@ -42,6 +42,15 @@ jobs:
           & "$env:RUNNER_TEMP\install-blood.ps1" -Version $env:BLOOD_VERSION -NoPathUpdate
           "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
           "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
+      - name: Let the ARM64 headers through
+        if: matrix.arch == 'arm64'
+        # winnt.h brings LLVM's intrin.h, whose __nop is inline assembly, which Blood refuses. The builtin is the same instruction.
+        run: |
+          $h = (Get-ChildItem "$env:ProgramFiles\LLVM\lib\clang\*\include\intrin.h").FullName
+          $was = [IO.File]::ReadAllText($h)
+          $now = $was.Replace('__asm__ volatile("nop");', "`n#if defined(__aarch64__)`n  __builtin_arm_nop();`n#else`n  __asm__ volatile(`"nop`");`n#endif`n")
+          if ($now -eq $was) { throw "intrin.h changed: look at __nop again" }
+          [IO.File]::WriteAllText($h, $now)
       - name: Build
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
@@ -62,7 +71,7 @@ jobs:
 
   try:
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() }} # One kind failing does not stop trying the other.
     timeout-minutes: 15
     strategy:
       fail-fast: false
