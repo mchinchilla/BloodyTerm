@@ -102,6 +102,13 @@ $shell = New-Object -ComObject WScript.Shell
 # After those questions Windows opens the Start menu, which would take the keys.
 $shell.SendKeys('{ESC}')
 Start-Sleep 2
+# SendKeys sometimes leaves Ctrl or Shift down, and what is typed next arrives as ^E^C.
+Add-Type -Namespace Native -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint f, UIntPtr e);'
+function Send-Chord([string]$keys) {
+    $shell.SendKeys($keys)
+    Start-Sleep -Milliseconds 200
+    foreach ($k in 0x11, 0x10) { [Native.Keys]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+}
 # One that was open from before.
 function Close-Wsl {
     Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" | ForEach-Object { $up = $_.ParentProcessId; "wsl was opened by $((Get-Process -Id $up -ErrorAction SilentlyContinue).Name) ($up)" }
@@ -111,6 +118,7 @@ function Close-Wsl {
 function Set-Front {
     Close-Wsl
     if (-not $shell.AppActivate($p.Id)) { 'Windows did not bring BloodyTerm to the front' }
+    Start-Sleep -Milliseconds 500
 }
 Set-Front
 Start-Sleep 1
@@ -124,7 +132,7 @@ if (-not (Test-Path $mark)) { Get-Process | Where-Object MainWindowHandle | Form
 # Connect from the program, run something on the other side, and open its files.
 $far = "$HOME\bt-ssh-mark.txt"
 Set-Front
-$shell.SendKeys('^+n')
+Send-Chord '^+n'
 Start-Sleep 2
 $shell.SendKeys('bt-trial')
 Start-Sleep 1
@@ -143,7 +151,7 @@ if ($answer -notmatch '127\.0\.0\.1 \d+ 127\.0\.0\.1 22022') { throw "Another wi
 # Opens a session by its name and waits until something typed in it comes back as its user.
 function Test-Saved([string]$name, [scriptblock]$between) {
     Set-Front
-    $shell.SendKeys('^+n')
+    Send-Chord '^+n'
     Start-Sleep 2
     $shell.SendKeys($name)
     Start-Sleep 1
@@ -193,7 +201,7 @@ Set-Content "$drag\zfolder\inside.txt" 'inside a folder'
 Set-Content "$drag\$odd" 'from Explorer'
 Test-Saved 'zz-good' {}
 Set-Front
-$shell.SendKeys('^+u')
+Send-Chord '^+u'
 Start-Sleep 8
 Set-Front
 Get-Shot 'zz-good-files'
@@ -263,21 +271,21 @@ Test-Saved 'zz-wrong' {
     Start-Sleep 8
 }
 Set-Front
-$shell.SendKeys('^+u')
+Send-Chord '^+u'
 Start-Sleep 10
 Set-Front
 Get-Shot 'zz-wrong-files'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
 Set-Front
-$shell.SendKeys('^+u')
+Send-Chord '^+u'
 Start-Sleep 6
 Set-Front
 Get-Shot 'files'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
 Set-Front
-$shell.SendKeys('^,')
+Send-Chord '^,'
 Start-Sleep 3
 Get-Shot 'settings'
 # The list of installed fonts, from the Terminal page. The window fills the screen of these machines.
