@@ -101,12 +101,13 @@ $shell = New-Object -ComObject WScript.Shell
 # After those questions Windows opens the Start menu, which would take the keys.
 $shell.SendKeys('{ESC}')
 Start-Sleep 2
-# SendKeys sometimes leaves Ctrl or Shift down, and what is typed next arrives as ^E^C.
-Add-Type -Namespace Native -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint f, UIntPtr e);'
+# SendKeys sometimes leaves Ctrl or Shift down, and what is typed next arrives as ^E^C; or loses Shift, and Ctrl+Shift+N arrives as ^N.
+Add-Type -Namespace Native -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint kind);'
 function Send-Chord([string]$keys) {
-    $shell.SendKeys($keys)
-    Start-Sleep -Milliseconds 200
-    foreach ($k in 0x11, 0x10) { [Native.Keys]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+    $codes = foreach ($c in $keys.ToCharArray()) { switch ($c) { '^' { 0x11 } '+' { 0x10 } ',' { 0xBC } default { [int][char]::ToUpper($c) } } }
+    foreach ($k in $codes) { [Native.Keys]::keybd_event($k, [Native.Keys]::MapVirtualKey($k, 0), 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80 }
+    [array]::Reverse($codes)
+    foreach ($k in $codes) { [Native.Keys]::keybd_event($k, [Native.Keys]::MapVirtualKey($k, 0), 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80 }
 }
 # One that was open from before.
 function Close-Wsl {
@@ -406,7 +407,9 @@ $window = Open-Explorer $out
 Start-Sleep 2
 Set-Front
 Move-Drag 760 140 380 450 'drag-out-folder'
-Start-Sleep 1
+# The program deletes its folder at the end, so whether it began to download is only seen now.
+foreach ($i in 1..10) { $began = Get-ChildItem "$env:TEMP\BloodyTerm-drag-*" -Force; if ($began) { break }; Start-Sleep -Milliseconds 100 }
+"Dropped on File Explorer, began to download: $([bool]$began)"
 Get-Shot 'drag-out-copying'
 if (-not (Test-Same "$out\.aaa")) { Get-Shot 'drag-failed'; Get-ChildItem $out, "$env:TEMP\BloodyTerm-drag-*" -Recurse -Force | Format-Table FullName, Length | Out-String -Width 200; throw 'The folder dragged to File Explorer is not the same' }
 'Dragged to File Explorer: a folder'
