@@ -169,17 +169,21 @@ function Test-Saved([string]$name, [scriptblock]$between) {
 }
 # Dragging: a folder (the first row) from one pane to the other, and then a file and a folder from File Explorer.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -Namespace Native -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool draw);'
-function Move-Drag([int]$x, [int]$y, [int]$x2, [int]$y2, [string]$shot) {
+Add-Type -Namespace Native -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool draw); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int width, int height, uint f);'
+function Move-Drag([int]$x, [int]$y, [int]$x2, [int]$y2, [string]$shot, [int[]]$via = @()) {
     [void][Native.Mouse]::SetCursorPos($x, $y)
     Start-Sleep -Milliseconds 400
     [Native.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 300
-    foreach ($i in 1..30) {
-        [void][Native.Mouse]::SetCursorPos($x + ($x2 - $x) * $i / 30, $y + ($y2 - $y) * $i / 30)
-        # Only a move sent as input counts as dragging for some programs.
-        [Native.Mouse]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero)
-        Start-Sleep -Milliseconds 40
+    $stops = @(, @($x, $y)); if ($via) { $stops += , $via }; $stops += , @($x2, $y2)
+    foreach ($s in 1..($stops.Count - 1)) {
+        $a = $stops[$s - 1]; $b = $stops[$s]
+        foreach ($i in 1..30) {
+            [void][Native.Mouse]::SetCursorPos($a[0] + ($b[0] - $a[0]) * $i / 30, $a[1] + ($b[1] - $a[1]) * $i / 30)
+            # Only a move sent as input counts as dragging for some programs.
+            [Native.Mouse]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 40
+        }
     }
     Start-Sleep 1
     Get-Shot $shot
@@ -194,6 +198,24 @@ function Test-Far([string]$name, [string]$text) {
 $here = "$HOME\.aaa"
 [void](New-Item -ItemType Directory -Force $here)
 Set-Content "$here\pane.txt" 'from the other pane'
+[void](New-Item -ItemType Directory -Force "$here\inner")
+Set-Content "$here\inner\leaf.txt" 'two folders down'
+$big = "zz $([char]0xF1).bin"
+$bytes = New-Object byte[] 30000000
+(New-Object Random 7).NextBytes($bytes)
+[IO.File]::WriteAllBytes("$here\$big", $bytes)
+# Whether a folder has the same three files, waiting for the copy to end.
+function Test-Same([string]$there, [string]$from = $here) {
+    foreach ($i in 1..45) {
+        Start-Sleep 1
+        $bad = 'pane.txt', 'inner\leaf.txt', $big | Where-Object {
+            $a = Get-FileHash -LiteralPath "$from\$_" -ErrorAction SilentlyContinue; $b = Get-FileHash -LiteralPath "$there\$_" -ErrorAction SilentlyContinue
+            -not $a -or -not $b -or $a.Hash -ne $b.Hash
+        }
+        if (-not $bad) { return $true }
+    }
+    $false
+}
 $drag = Join-Path ([IO.Path]::GetTempPath()) 'bt-drag'
 $odd = "a$([char]0xF1)o.txt"
 [void](New-Item -ItemType Directory -Force "$drag\zfolder")
@@ -208,17 +230,23 @@ Get-Shot 'zz-good-files'
 Move-Drag 160 140 760 420 'drag-panes'
 if (-not (Test-Far '.aaa\pane.txt' 'from the other pane')) { Get-Shot 'drag-failed'; throw 'What was dragged from the other pane did not reach the server' }
 'Dragged from the other pane'
-Start-Process explorer.exe $drag
+$far = (Resolve-Path 'C:\Users\bt-saved*\.aaa').Path
+if (-not (Test-Same $far)) { throw 'The folder dragged from the other pane is not the same on the server' }
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $by = { param($prop, $value) New-Object System.Windows.Automation.PropertyCondition $prop, $value }
 $ae = [System.Windows.Automation.AutomationElement]
-$window = $null
-foreach ($i in 1..20) {
-    Start-Sleep 1
-    $window = $root.FindAll('Children', (& $by $ae::ClassNameProperty 'CabinetWClass')) | Where-Object { $_.Current.Name -like '*bt-drag*' } | Select-Object -First 1
-    if ($window) { break }
+function Open-Explorer([string]$path) {
+    Start-Process explorer.exe $path
+    $leaf = Split-Path $path -Leaf
+    foreach ($i in 1..20) {
+        Start-Sleep 1
+        $w = $root.FindAll('Children', (& $by $ae::ClassNameProperty 'CabinetWClass')) | Where-Object { $_.Current.Name -like "*$leaf*" } | Select-Object -First 1
+        if ($w) { return $w }
+    }
+    Get-Shot 'drag-failed'
+    throw "File Explorer did not open $leaf"
 }
-if (-not $window) { Get-Shot 'drag-failed'; throw 'File Explorer did not open' }
+$window = Open-Explorer $drag
 [void][Native.Mouse]::MoveWindow([IntPtr]$window.Current.NativeWindowHandle, 0, 60, 500, 600, $true)
 Start-Sleep 3
 # Large icons: in the list, only the name can be dragged, and it may be scrolled out of sight.
@@ -251,6 +279,41 @@ $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Cl
 Start-Sleep 1
 Set-Front
 Get-Shot 'drag-after'
+# From the server to File Explorer, which stays above BloodyTerm: a folder, and then everything checked inside it.
+$out = Join-Path ([IO.Path]::GetTempPath()) 'bt-out'
+[void](New-Item -ItemType Directory -Force $out)
+$window = Open-Explorer $out
+[void][Native.Mouse]::SetWindowPos([IntPtr]$window.Current.NativeWindowHandle, [IntPtr](-1), 0, 60, 500, 600, 0x40)
+Start-Sleep 2
+Set-Front
+Move-Drag 760 140 380 450 'drag-out-folder'
+Start-Sleep 1
+Get-Shot 'drag-out-copying'
+if (-not (Test-Same "$out\.aaa")) { Get-Shot 'drag-failed'; Get-ChildItem $out, "$env:TEMP\BloodyTerm-drag-*" -Recurse -Force | Format-Table FullName, Length | Out-String -Width 200; throw 'The folder dragged to File Explorer is not the same' }
+'Dragged to File Explorer: a folder'
+# Clicking a folder opens it.
+function Invoke-Click([int]$x, [int]$y) {
+    [void][Native.Mouse]::SetCursorPos($x, $y)
+    Start-Sleep -Milliseconds 300
+    foreach ($f in 2, 4) { [Native.Mouse]::mouse_event($f, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
+    Start-Sleep 2
+}
+Invoke-Click 760 140
+Invoke-Click 563 662
+Move-Drag 760 168 380 450 'drag-out-several'
+if (-not (Test-Same $out)) { Get-Shot 'drag-failed'; Get-ChildItem $out, "$env:TEMP\BloodyTerm-drag-*" -Recurse -Force | Format-Table FullName, Length | Out-String -Width 200; throw 'What was checked and dragged to File Explorer is not the same' }
+'Dragged to File Explorer: everything checked'
+Get-Shot 'drag-out-after'
+$window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+Start-Sleep 1
+Set-Front
+# Out of the window, back in, and dropped on this computer's side.
+Move-Drag 760 168 160 420 'drag-out-back' 740, 750
+if (-not (Test-Same $HOME)) { Get-Shot 'drag-failed'; throw 'What left the window and came back did not reach this computer' }
+'Dragged out of the window and back to the other pane'
+if (-not (Test-Same $far)) { throw 'Dragging out changed the files of the server' }
+$left = Get-ChildItem "$env:TEMP\BloodyTerm-drag-*" -Force
+if ($left) { throw "The temporary folder was not deleted: $left" }
 # The arrow that goes up one folder on this computer's side.
 [void][Native.Mouse]::SetCursorPos(32, 106)
 Start-Sleep -Milliseconds 300

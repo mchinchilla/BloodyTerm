@@ -1,4 +1,4 @@
-/// Arrastrar archivos: de un panel al otro, desde el Finder o el Explorador al servidor, y del servidor al Finder.
+/// Arrastrar archivos: de un panel al otro, desde el Finder o el Explorador al servidor, y del servidor a los dos.
 namespace bloodyterm
 
 /// Cuánto hay que mover el mouse apretado para que sea un arrastre y no un clic.
@@ -16,7 +16,7 @@ pub struct FileDrag {
     pub marked: bool = false,
     /// Ya se movió lo suficiente.
     pub on: bool = false,
-    /// Lo lleva macOS, así también se puede soltar en otra app.
+    /// Lo lleva el sistema, así también se puede soltar en otra app.
     pub out: bool = false,
 }
 
@@ -130,7 +130,7 @@ pub fn split_paths(bytes: [u8]) -> Vec<str> {
 /// El cartel que acompaña al mouse.
 pub fn draw_drag(a: App, mut v: ui.View<Msg>) {
     let .Some(d) = a.file_drag else { return }
-    // El que lleva macOS trae su propio dibujo.
+    // El que lleva el sistema trae su propio dibujo o cursor.
     if !d.on || d.out || d.items.is_empty() { return }
     let ok = a.drag_target() is .Some(_)
     let f = ui.Font.sized(a.look.font, UI_MEDIUM)

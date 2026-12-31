@@ -12,7 +12,7 @@ pub extern service System {
     pub fn drop_zone(window: u64, zone: [f32]) -> i64 = "bt_drop_zone"
     /// Las rutas que se soltaron, cada una terminada en cero.
     pub fn drop_take(mut out: [u8]) -> u64 = "bt_drop_take"
-    /// Solo en macOS: arrastrar cosas del servidor hacia otra app. Ver `FileDrag.offer`.
+    /// En macOS y Windows: arrastrar cosas del servidor hacia otra app. Ver `FileDrag.offer`.
     pub fn drag_out(data: [u8]) -> i32 = "bt_drag_out"
     /// Si el mouse ya no está sobre la ventana.
     pub fn drag_left() -> i32 = "bt_drag_left"

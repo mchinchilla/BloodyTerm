@@ -273,7 +273,7 @@ priv fn drag_files(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, button: ui.B
     on
 }
 
-/// Le pasa a macOS lo que se arrastra del servidor, para poder soltarlo en otra app. Falso si no se puede.
+/// Le pasa al sistema lo que se arrastra del servidor, para poder soltarlo en otra app. Falso si no se puede.
 priv fn hand_over(mut a: App) -> bool needs { System } {
     let .Some(d) = a.file_drag else { return false }
     if !d.on || d.out || !(d.from is .Remote) || !(a.overlay is .Files) || !a.files.ready { return false }

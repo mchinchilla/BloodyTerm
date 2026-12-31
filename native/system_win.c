@@ -1,4 +1,5 @@
 // La lista de letras de Windows.
+#define _CRT_SECURE_NO_WARNINGS
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -6,9 +7,12 @@
 #include <wincred.h>
 #include <ole2.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <wchar.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -160,8 +164,10 @@ void bt_hold_letters(int32_t on) { (void)on; }
 
 // Archivos arrastrados desde el Explorador. Windows llama a este objeto en el hilo de la ventana, mientras ella lee sus
 // mensajes; acá solo se anota, y la app pregunta en cada vuelta con `bt_drop_zone`.
-static float drop_area[4];      // En partes de la ventana.
-static int drop_over, drop_files;
+static float drop_area[2][4];   // Servidor y este equipo, en partes de la ventana.
+static int drop_over[2], drop_files;
+static bool own_dropped;        // Lo nuestro se soltó en el panel de este equipo.
+static volatile LONG own_drag;  // Hay un arrastre nuestro en marcha.
 static uint8_t *dropped;        // Rutas, cada una terminada en cero.
 static size_t dropped_len;
 static HWND drop_window;
@@ -169,12 +175,14 @@ static HWND drop_window;
 static DWORD drag_over(POINTL at) {
     POINT p = {at.x, at.y};
     RECT r;
-    drop_over = 0;
+    // Lo que salió del servidor solo se puede soltar de este lado, y lo de afuera solo en el servidor.
+    int side = own_drag ? 1 : 0;
+    drop_over[0] = drop_over[1] = 0;
     if (drop_files && ScreenToClient(drop_window, &p) && GetClientRect(drop_window, &r) && r.right > 0 && r.bottom > 0) {
-        float x = (float)p.x / (float)r.right, y = (float)p.y / (float)r.bottom;
-        drop_over = x >= drop_area[0] && x < drop_area[0] + drop_area[2] && y >= drop_area[1] && y < drop_area[1] + drop_area[3];
+        float x = (float)p.x / (float)r.right, y = (float)p.y / (float)r.bottom, *in = drop_area[side];
+        drop_over[side] = x >= in[0] && x < in[0] + in[2] && y >= in[1] && y < in[1] + in[3];
     }
-    return drop_over ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+    return drop_over[side] ? DROPEFFECT_COPY : DROPEFFECT_NONE;
 }
 
 static FORMATETC file_list = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
@@ -199,14 +207,15 @@ static HRESULT STDMETHODCALLTYPE drop_move(IDropTarget *me, DWORD keys, POINTL a
     *effect = drag_over(at);
     return S_OK;
 }
-static HRESULT STDMETHODCALLTYPE drop_leave(IDropTarget *me) { (void)me; drop_over = drop_files = 0; return S_OK; }
+static HRESULT STDMETHODCALLTYPE drop_leave(IDropTarget *me) { (void)me; drop_over[0] = drop_over[1] = drop_files = 0; return S_OK; }
 
 static HRESULT STDMETHODCALLTYPE drop_land(IDropTarget *me, IDataObject *data, DWORD keys, POINTL at, DWORD *effect) {
     (void)me; (void)keys;
     STGMEDIUM m = {0};
     *effect = drag_over(at);
-    drop_over = drop_files = 0;
+    drop_over[0] = drop_over[1] = drop_files = 0;
     if (*effect == DROPEFFECT_NONE) return S_OK;
+    if (own_drag) { own_dropped = true; return S_OK; }
     *effect = DROPEFFECT_NONE;
     if (data->lpVtbl->GetData(data, &file_list, &m) != S_OK) return S_OK;
     HDROP list = (HDROP)m.hGlobal;
@@ -235,7 +244,7 @@ static IDropTarget drop_target = {&drop_calls};
 
 int64_t bt_drop_zone(uint64_t window, const float *zone, size_t n) {
     static bool tried;
-    if (n < 4 || !window) return 0;
+    if (n < 8 || !window) return 0;
     if (!tried) {
         tried = true;
         drop_window = (HWND)(uintptr_t)window;
@@ -243,8 +252,13 @@ int64_t bt_drop_zone(uint64_t window, const float *zone, size_t n) {
         if (SUCCEEDED(OleInitialize(NULL))) RegisterDragDrop(drop_window, &drop_target);
     }
     memcpy(drop_area, zone, sizeof drop_area);
-    if (zone[2] <= 0) drop_over = 0;
-    return (int64_t)dropped_len * 16 + (drop_over ? 1 : 0);
+    if (zone[2] <= 0) drop_over[0] = 0;
+    if (zone[6] <= 0 || !own_drag) drop_over[1] = 0;
+    // Primero si sigue: cuando termina, lo que se soltó ya está anotado.
+    int64_t state = own_drag ? 8 : 0;
+    state += (int64_t)dropped_len * 16 + (drop_over[0] ? 1 : 0) + (drop_over[1] ? 2 : 0) + (own_dropped ? 4 : 0);
+    own_dropped = false;
+    return state;
 }
 
 uint64_t bt_drop_take(uint8_t *out, size_t cap) {
@@ -257,9 +271,355 @@ uint64_t bt_drop_take(uint8_t *out, size_t cap) {
     return n;
 }
 
-// Arrastrar del servidor hacia afuera es de macOS.
-int32_t bt_drag_out(const uint8_t *data, size_t n) { (void)data; (void)n; return 0; }
-int32_t bt_drag_left(void) { return 0; }
-int64_t bt_drag_waiting(void) { return 0; }
-uint64_t bt_drag_take(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
-void bt_drag_done(int64_t id, int32_t ok) { (void)id; (void)ok; }
+// Arrastrar del servidor hacia afuera. Windows no dice dónde se soltó: pide los archivos ya hechos. Recién ahí se bajan a una
+// carpeta temporal, el Explorador los copia de ella y después se borra. Cada arrastre tiene su hilo: el Explorador espera en
+// ese, y la ventana sigue andando, que es la que baja.
+typedef struct Out Out;
+
+// IDataObjectAsyncCapability, que no todos los encabezados traen en C.
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *query)(void *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *add)(void *);
+    ULONG (STDMETHODCALLTYPE *release)(void *);
+    HRESULT (STDMETHODCALLTYPE *set_mode)(void *, BOOL);
+    HRESULT (STDMETHODCALLTYPE *get_mode)(void *, BOOL *);
+    HRESULT (STDMETHODCALLTYPE *start)(void *, IBindCtx *);
+    HRESULT (STDMETHODCALLTYPE *running)(void *, BOOL *);
+    HRESULT (STDMETHODCALLTYPE *end)(void *, HRESULT, IBindCtx *, DWORD);
+} AsyncCalls;
+
+typedef struct { const void *calls; Out *of; } Face;
+
+struct Out {
+    Face data, async, source;   // Lo mismo, visto por cada interfaz.
+    LONG refs;
+    char **parts;               // El equipo y, por cada cosa, "f" o "d" y su ruta en el servidor.
+    size_t count;               // Cuántas cosas.
+    wchar_t **paths;            // Dónde quedan acá.
+    bool *good;
+    int64_t first;              // Número del primer pedido.
+    size_t left;                // Cuántos faltan.
+    HANDLE ready;
+    wchar_t dir[MAX_PATH + 64];
+    bool released, asked, busy;
+    DWORD window_thread;
+    Out *next;
+};
+
+static SRWLOCK out_lock = SRWLOCK_INIT;     // Cuida lo que sigue, y `good` y `left` de cada uno.
+static Out *outs;
+static uint8_t *out_asked;                  // Pedidos: número, equipo, tipo, origen y destino, cada uno terminado en cero.
+static size_t out_len, out_cap;
+static int64_t out_last;
+
+static bool ask_text(const char *s) {
+    size_t n = strlen(s) + 1;
+    if (out_len + n > out_cap) {
+        size_t cap = (out_len + n) * 2;
+        uint8_t *more = realloc(out_asked, cap);
+        if (!more) return false;
+        out_asked = more;
+        out_cap = cap;
+    }
+    memcpy(out_asked + out_len, s, n);
+    out_len += n;
+    return true;
+}
+
+// Borra una carpeta nuestra con lo que tenga, sin seguir enlaces. `path` empieza con \\?\ para que no importe el largo.
+static void wipe(const wchar_t *path) {
+    size_t n = wcslen(path);
+    wchar_t *one = calloc(n + MAX_PATH + 3, sizeof *one);
+    if (!one) return;
+    WIN32_FIND_DATAW f;
+    wcscpy(one, path);
+    wcscpy(one + n, L"\\*");
+    HANDLE h = FindFirstFileW(one, &f);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
+            wcscpy(one + n + 1, f.cFileName);
+            bool folder = f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY, link = f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT;
+            if (folder && !link) { wipe(one); continue; }
+            if (!link && (f.dwFileAttributes & FILE_ATTRIBUTE_READONLY)) SetFileAttributesW(one, FILE_ATTRIBUTE_NORMAL);
+            if (folder) RemoveDirectoryW(one); else DeleteFileW(one);
+        } while (FindNextFileW(h, &f));
+        FindClose(h);
+    }
+    if (GetFileAttributesW(path) & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+    RemoveDirectoryW(path);
+    free(one);
+}
+
+static bool temp_place(wchar_t *out, size_t cap) {
+    wchar_t raw[MAX_PATH + 1];
+    DWORD n = GetTempPathW(MAX_PATH + 1, raw);
+    if (!n || n > MAX_PATH) return false;
+    n = GetLongPathNameW(raw, out, (DWORD)cap);
+    return n && n < cap;
+}
+
+// Si el programa se cerró a la mitad, su carpeta quedó: la borra el próximo que arrastre.
+static void wipe_old(void) {
+    wchar_t temp[MAX_PATH + 1], find[MAX_PATH + 64], path[MAX_PATH * 2 + 8];
+    if (!temp_place(temp, MAX_PATH + 1)) return;
+    swprintf(find, MAX_PATH + 64, L"%lsBloodyTerm-drag-*", temp);
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW(find, &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        DWORD pid = (DWORD)wcstoul(f.cFileName + 16, NULL, 10);
+        if (!pid || !(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (p) { CloseHandle(p); continue; }
+        if (GetLastError() != ERROR_INVALID_PARAMETER) continue;
+        swprintf(path, MAX_PATH * 2 + 8, L"\\\\?\\%ls%ls", temp, f.cFileName);
+        wipe(path);
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+}
+
+// Pide bajar todo. La ventana lo ve en su próxima vuelta.
+static bool out_ask(Out *o) {
+    wchar_t temp[MAX_PATH + 1];
+    if (!temp_place(temp, MAX_PATH + 1)) return false;
+    swprintf(o->dir, MAX_PATH + 64, L"%lsBloodyTerm-drag-%lu-%llu", temp, GetCurrentProcessId(), (unsigned long long)GetTickCount64());
+    if (!CreateDirectoryW(o->dir, NULL)) { o->dir[0] = 0; return false; }
+    for (size_t i = 0; i < o->count; i++) {
+        const char *from = o->parts[2 + i * 2], *name = strrchr(from, '/');
+        name = name ? name + 1 : from;
+        wchar_t *w = wide((const uint8_t *)name, strlen(name));
+        size_t n = w ? wcslen(o->dir) + wcslen(w) + 2 : 0;
+        o->paths[i] = n ? calloc(n, sizeof(wchar_t)) : NULL;
+        if (o->paths[i]) swprintf(o->paths[i], n, L"%ls\\%ls", o->dir, w);
+        free(w);
+        if (!o->paths[i]) return false;
+    }
+    bool ok = true;
+    AcquireSRWLockExclusive(&out_lock);
+    size_t before = out_len;
+    o->first = out_last + 1;
+    for (size_t i = 0; ok && i < o->count; i++) {
+        char id[24];
+        snprintf(id, sizeof id, "%lld", (long long)(o->first + (int64_t)i));
+        int n = WideCharToMultiByte(CP_UTF8, 0, o->paths[i], -1, NULL, 0, NULL, NULL);
+        char *to = n > 0 ? calloc((size_t)n, 1) : NULL;
+        if (to) WideCharToMultiByte(CP_UTF8, 0, o->paths[i], -1, to, n, NULL, NULL);
+        ok = to && ask_text(id) && ask_text(o->parts[0]) && ask_text(o->parts[1 + i * 2]) && ask_text(o->parts[2 + i * 2]) && ask_text(to);
+        free(to);
+    }
+    if (ok) { out_last += (int64_t)o->count; o->left = o->count; } else out_len = before;
+    ReleaseSRWLockExclusive(&out_lock);
+    if (ok) PostMessageW(drop_window, WM_NULL, 0, 0);
+    return ok;
+}
+
+// Espera sin dejar de atender a este hilo.
+static void pump(HANDLE until, DWORD ms) {
+    DWORD got = MsgWaitForMultipleObjects(until ? 1 : 0, until ? &until : NULL, FALSE, ms, QS_ALLINPUT);
+    MSG m;
+    if (got == WAIT_OBJECT_0 + (until ? 1u : 0u)) while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+}
+
+// Las rutas de lo que llegó, como las quiere el Explorador.
+static HRESULT out_list(Out *o, STGMEDIUM *m) {
+    size_t chars = 1, any = 0;
+    for (size_t i = 0; i < o->count; i++) if (o->good[i]) { chars += wcslen(o->paths[i]) + 1; any++; }
+    // Lo que falló ya lo dice la app.
+    if (!any) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    HGLOBAL h = GlobalAlloc(GHND, sizeof(DROPFILES) + chars * sizeof(wchar_t));
+    DROPFILES *d = h ? GlobalLock(h) : NULL;
+    if (!d) return E_OUTOFMEMORY;
+    d->pFiles = sizeof *d;
+    d->fWide = TRUE;
+    wchar_t *at = (wchar_t *)(d + 1);
+    for (size_t i = 0; i < o->count; i++) if (o->good[i]) { wcscpy(at, o->paths[i]); at += wcslen(at) + 1; }
+    GlobalUnlock(h);
+    m->tymed = TYMED_HGLOBAL;
+    m->hGlobal = h;
+    m->pUnkForRelease = NULL;
+    return S_OK;
+}
+
+static Out *out_of(void *me) { return ((Face *)me)->of; }
+static ULONG STDMETHODCALLTYPE out_add(void *me) { return (ULONG)InterlockedIncrement(&out_of(me)->refs); }
+static ULONG STDMETHODCALLTYPE out_release(void *me) {
+    Out *o = out_of(me);
+    LONG n = InterlockedDecrement(&o->refs);
+    if (n) return (ULONG)n;
+    for (size_t i = 0; o->parts && i < 1 + o->count * 2; i++) free(o->parts[i]);
+    for (size_t i = 0; o->paths && i < o->count; i++) free(o->paths[i]);
+    free(o->parts); free(o->paths); free(o->good);
+    if (o->ready) CloseHandle(o->ready);
+    free(o);
+    return 0;
+}
+static HRESULT STDMETHODCALLTYPE out_query(void *me, REFIID id, void **out) {
+    static const GUID unknown = {0, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}}, data = {0x10E, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}},
+        source = {0x121, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}}, async = {0x3D8B0590, 0xF691, 0x11D2, {0x8E, 0xA9, 0, 0x60, 0x97, 0xDF, 0x5B, 0xD4}};
+    Out *o = out_of(me);
+    Face *f = !memcmp(id, &unknown, sizeof unknown) || !memcmp(id, &data, sizeof data) ? &o->data
+        : !memcmp(id, &async, sizeof async) ? &o->async : !memcmp(id, &source, sizeof source) ? &o->source : NULL;
+    *out = f;
+    if (!f) return E_NOINTERFACE;
+    out_add(f);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE out_has(IDataObject *me, FORMATETC *f) {
+    (void)me;
+    return f->cfFormat == CF_HDROP && (f->tymed & TYMED_HGLOBAL) && f->dwAspect == DVASPECT_CONTENT ? S_OK : DV_E_FORMATETC;
+}
+static HRESULT STDMETHODCALLTYPE out_get(IDataObject *me, FORMATETC *f, STGMEDIUM *m) {
+    Out *o = out_of(me);
+    memset(m, 0, sizeof *m);
+    if (out_has(me, f) != S_OK) return DV_E_FORMATETC;
+    // Mientras se arrastra el Explorador ya pregunta, y con su ventana esperando. Solo se baja cuando avisa que lo va a copiar
+    // desde otro hilo.
+    if (!o->released || !o->busy) return DV_E_FORMATETC;
+    if (!o->asked) {
+        o->asked = true;
+        if (!out_ask(o)) SetEvent(o->ready);
+    }
+    while (WaitForSingleObject(o->ready, 0) != WAIT_OBJECT_0) pump(o->ready, INFINITE);
+    return out_list(o, m);
+}
+static HRESULT STDMETHODCALLTYPE out_here(IDataObject *me, FORMATETC *f, STGMEDIUM *m) { (void)me; (void)f; (void)m; return DATA_E_FORMATETC; }
+static HRESULT STDMETHODCALLTYPE out_same(IDataObject *me, FORMATETC *f, FORMATETC *g) { (void)me; (void)f; g->ptd = NULL; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE out_set(IDataObject *me, FORMATETC *f, STGMEDIUM *m, BOOL ours) { (void)me; (void)f; (void)m; (void)ours; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE out_each(IDataObject *me, DWORD way, IEnumFORMATETC **out) {
+    (void)me;
+    *out = NULL;
+    return way == DATADIR_GET ? SHCreateStdEnumFmtEtc(1, &file_list, out) : E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE out_advise(IDataObject *me, FORMATETC *f, DWORD a, IAdviseSink *s, DWORD *c) { (void)me; (void)f; (void)a; (void)s; (void)c; return OLE_E_ADVISENOTSUPPORTED; }
+static HRESULT STDMETHODCALLTYPE out_unadvise(IDataObject *me, DWORD c) { (void)me; (void)c; return OLE_E_ADVISENOTSUPPORTED; }
+static HRESULT STDMETHODCALLTYPE out_advises(IDataObject *me, IEnumSTATDATA **e) { (void)me; (void)e; return OLE_E_ADVISENOTSUPPORTED; }
+
+static HRESULT STDMETHODCALLTYPE out_set_mode(void *me, BOOL on) { (void)me; (void)on; return S_OK; }
+static HRESULT STDMETHODCALLTYPE out_get_mode(void *me, BOOL *on) { (void)me; *on = VARIANT_TRUE; return S_OK; }
+static HRESULT STDMETHODCALLTYPE out_start(void *me, IBindCtx *c) { (void)c; out_of(me)->busy = true; return S_OK; }
+static HRESULT STDMETHODCALLTYPE out_running(void *me, BOOL *on) { *on = out_of(me)->busy ? VARIANT_TRUE : VARIANT_FALSE; return S_OK; }
+static HRESULT STDMETHODCALLTYPE out_end(void *me, HRESULT r, IBindCtx *c, DWORD e) { (void)r; (void)c; (void)e; out_of(me)->busy = false; return S_OK; }
+
+static HRESULT STDMETHODCALLTYPE out_more(IDropSource *me, BOOL esc, DWORD keys) {
+    if (esc) return DRAGDROP_S_CANCEL;
+    if (keys & MK_LBUTTON) return S_OK;
+    out_of(me)->released = true;
+    return DRAGDROP_S_DROP;
+}
+static HRESULT STDMETHODCALLTYPE out_cursor(IDropSource *me, DWORD e) { (void)me; (void)e; return DRAGDROP_S_USEDEFAULTCURSORS; }
+
+static const IDataObjectVtbl data_calls = {(void *)out_query, (void *)out_add, (void *)out_release, out_get, out_here, out_has, out_same, out_set, out_each, out_advise, out_unadvise, out_advises};
+static const AsyncCalls async_calls = {out_query, out_add, out_release, out_set_mode, out_get_mode, out_start, out_running, out_end};
+static const IDropSourceVtbl source_calls = {(void *)out_query, (void *)out_add, (void *)out_release, out_more, out_cursor};
+
+static DWORD WINAPI out_run(void *arg) {
+    Out *o = arg;
+    MSG m;
+    PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE);
+    bool ole = SUCCEEDED(OleInitialize(NULL));
+    if (ole) {
+        // El botón se apretó en el hilo de la ventana: sin compartir su teclado y mouse, el arrastre terminaría enseguida.
+        BOOL joined = AttachThreadInput(GetCurrentThreadId(), o->window_thread, TRUE);
+        DWORD effect = 0;
+        if (joined) {
+            DoDragDrop((IDataObject *)&o->data, (IDropSource *)&o->source, DROPEFFECT_COPY, &effect);
+            AttachThreadInput(GetCurrentThreadId(), o->window_thread, FALSE);
+        }
+    }
+    InterlockedExchange(&own_drag, 0);
+    PostMessageW(drop_window, WM_NULL, 0, 0);
+    // El Explorador sigue solo, y si se cierra suelta lo que tenía.
+    while (ole && o->busy && InterlockedCompareExchange(&o->refs, 0, 0) > 1) pump(NULL, 1000);
+    if (ole) CoDisconnectObject((IUnknown *)&o->data, 0);
+    AcquireSRWLockExclusive(&out_lock);
+    for (Out **at = &outs; *at; at = &(*at)->next) if (*at == o) { *at = o->next; break; }
+    ReleaseSRWLockExclusive(&out_lock);
+    if (o->dir[0]) {
+        wchar_t path[MAX_PATH + 72];
+        swprintf(path, MAX_PATH + 72, L"\\\\?\\%ls", o->dir);
+        wipe(path);
+    }
+    wipe_old();
+    out_release(&o->data);
+    if (ole) OleUninitialize();
+    return 0;
+}
+
+int32_t bt_drag_out(const uint8_t *data, size_t n) {
+    if (own_drag || !drop_window || !n || data[n - 1] || !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) return 0;
+    size_t parts = 0;
+    for (size_t i = 0; i < n; i++) parts += !data[i];
+    if (parts < 3 || !(parts & 1)) return 0;
+    Out *o = calloc(1, sizeof *o);
+    if (!o) return 0;
+    o->data = (Face){&data_calls, o};
+    o->async = (Face){&async_calls, o};
+    o->source = (Face){&source_calls, o};
+    o->refs = 1;
+    o->count = (parts - 1) / 2;
+    o->window_thread = GetCurrentThreadId();
+    o->parts = calloc(parts, sizeof *o->parts);
+    o->paths = calloc(o->count, sizeof *o->paths);
+    o->good = calloc(o->count, sizeof *o->good);
+    o->ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    bool ok = o->parts && o->paths && o->good && o->ready;
+    for (size_t i = 0, at = 0; ok && i < parts; i++) {
+        o->parts[i] = _strdup((const char *)data + at);
+        ok = o->parts[i] != NULL;
+        at += strlen((const char *)data + at) + 1;
+    }
+    HANDLE thread = NULL;
+    if (ok) {
+        own_dropped = false;
+        InterlockedExchange(&own_drag, 1);
+        AcquireSRWLockExclusive(&out_lock);
+        o->next = outs;
+        outs = o;
+        ReleaseSRWLockExclusive(&out_lock);
+        thread = CreateThread(NULL, 0, out_run, o, 0, NULL);
+        if (!thread) {
+            AcquireSRWLockExclusive(&out_lock);
+            outs = o->next;
+            ReleaseSRWLockExclusive(&out_lock);
+            InterlockedExchange(&own_drag, 0);
+        }
+    }
+    if (!thread) { out_release(&o->data); return 0; }
+    CloseHandle(thread);
+    return 1;
+}
+
+// También cuenta como afuera otra ventana que la tape.
+int32_t bt_drag_left(void) {
+    POINT p;
+    return drop_window && GetCursorPos(&p) && GetAncestor(WindowFromPoint(p), GA_ROOT) != drop_window ? 1 : 0;
+}
+
+int64_t bt_drag_waiting(void) {
+    AcquireSRWLockShared(&out_lock);
+    int64_t n = (int64_t)out_len;
+    ReleaseSRWLockShared(&out_lock);
+    return n;
+}
+
+uint64_t bt_drag_take(uint8_t *out, size_t cap) {
+    AcquireSRWLockExclusive(&out_lock);
+    size_t n = out_len <= cap ? out_len : 0;
+    if (n) { memcpy(out, out_asked, n); out_len = 0; }
+    ReleaseSRWLockExclusive(&out_lock);
+    return n;
+}
+
+// Avisa que algo ya está entero, o que no va a estar. Con el último, el Explorador recibe la lista.
+void bt_drag_done(int64_t id, int32_t ok) {
+    AcquireSRWLockExclusive(&out_lock);
+    for (Out *o = outs; o; o = o->next) {
+        if (!o->left || id < o->first || id >= o->first + (int64_t)o->count) continue;
+        o->good[id - o->first] = ok != 0;
+        if (!--o->left) SetEvent(o->ready);
+        break;
+    }
+    ReleaseSRWLockExclusive(&out_lock);
+}
