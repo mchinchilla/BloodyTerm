@@ -10,7 +10,15 @@ from pyftpdlib.servers import ThreadedFTPServer
 port, user, password, folder = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 
 
-class Drives(AbstractedFS):
+class Still(AbstractedFS):
+    def chdir(self, path):
+        # pyftpdlib moves the whole process there and back. With two connections at once it can stay inside, and Windows
+        # does not delete the folder where a process is.
+        os.scandir(path).close()
+        self.cwd = self.fs2ftp(path)
+
+
+class Drives(Still):
     def ftp2fs(self, path):
         p = self.ftpnorm(path)
         return (p[1] + ':\\' + p[3:].replace('/', '\\')) if len(p) > 1 else 'C:\\'
@@ -40,6 +48,7 @@ if len(sys.argv) > 5:
     handler.dtp_handler = Continued
     handler.certfile = sys.argv[5]
     handler.tls_control_required = handler.tls_data_required = True
+handler.abstracted_fs = Still
 if folder == 'drives':
     handler.abstracted_fs = Drives
     folder = 'C:\\'
