@@ -24,8 +24,7 @@ pub const LOG_NAME: u64 = 14
 /// Qué campos se ven según el tipo de sesión. `more` es la segunda página, que FTP no tiene porque no tiene terminal.
 pub fn form_fields(kind: str, more: bool = false, log: bool = false) -> Vec<u64> {
     if !more || kind == "ftp" { return kind_fields(kind) }
-    // En Windows todavía no hay scripts.
-    let list: Vec<u64> = if std.os.windows() { [LINES] } else { [ON_CONNECT, LINES] }
+    let list: Vec<u64> = [ON_CONNECT, LINES]
     if log { list.push(LOG_NAME) }
     list
 }

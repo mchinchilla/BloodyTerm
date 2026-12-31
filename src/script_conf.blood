@@ -146,12 +146,16 @@ pub fn conf_save(hosts: [Host], drafts: [Host], def: Host, from: str, to: str, p
     if bad.is_empty() { .Ok(.Session(move h)) } else { .Err(bad) }
 }
 
+priv fn one_bar(p: str) -> str { if std.os.windows() { std.text.replace(p, "\\", "/") } else { p.clone() } }
+
 /// El archivo de un script para correr al conectar. Solo los de la carpeta: en la sesión nunca queda un camino.
 priv fn App.conf_script(mut a: App, asked: str) -> Option<str> needs { Sys } {
     if asked.is_empty() { return .Some("") }
     a.refresh_scripts()
-    let file: str = (try std.path.file_name(asked)).ok() ?? ""
-    if asked != file && asked != std.path.join(scripts_dir(a.data), file) { return .None }
+    // En Windows Python arma la ruta con la otra barra.
+    let want = one_bar(asked)
+    let file: str = (try std.path.file_name_in(.Posix, want)).ok() ?? ""
+    if want != file && want != one_bar(std.path.join(scripts_dir(a.data), file)) { return .None }
     let got = a.script_named(file)
     if got.is_empty() { .None } else { .Some(got) }
 }

@@ -6,6 +6,7 @@ pub struct LogNames { pub session: str, pub folder: str = "", pub host: str, pub
 
 priv fn env_of(env: [(str, str)], name: str) -> Option<str> {
     for (k, v) in env { if k == name { return .Some(v.clone()) } }
+    if std.os.windows() { for (k, v) in env { if k.lower() == name.lower() { return .Some(v.clone()) } } }
     // En Windows es la carpeta temporal, y los ejemplos la usan.
     if name == "TEMP" || name == "TMP" { for (k, v) in env { if k == "TMPDIR" { return .Some(v.clone()) } } }
     .None
@@ -52,10 +53,13 @@ pub fn log_name(raw: str, w: LogNames) -> str {
 }
 
 /// Dónde queda ese archivo. `.None` si el nombre no sirve en este equipo.
-pub fn log_place(name: str, dir: str, home: str) -> Option<str> {
+pub fn log_place(name: str, dir: str, home: str, windows: bool = std.os.windows()) -> Option<str> {
     let s: str = std.text.replace(name, "\\", "/").trim().clone()
     for c in s.chars() { if c < 32 || c == 127 { return .None } }
-    if s.is_empty() || s.ends_with("/") || s.starts_with("//") || (s.len() > 1 && s.byte(1) == ':') { return .None }
+    if s.is_empty() || s.ends_with("/") || s.starts_with("//") { return .None }
+    if windows && s[std.num.min(2, s.len())..s.len()].contains(":") { return .None }
+    // `C:algo`, sin barra, depende de en qué carpeta esté cada disco.
+    if s.len() > 1 && s.byte(1) == ':' { return if windows && s.len() > 3 && s.byte(2) == '/' && (s.byte(0) >= 'A' && s.byte(0) <= 'Z' || s.byte(0) >= 'a' && s.byte(0) <= 'z') { .Some(s) } else { .None } }
     if s.starts_with("~/") { return .Some(std.path.join(home, s[2..s.len()].clone()).clone()) }
     .Some(if s.starts_with("/") { s } else { std.path.join(dir, s) })
 }

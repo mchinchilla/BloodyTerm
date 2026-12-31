@@ -70,7 +70,7 @@ pub fn on_login(mut a: App, i: u64) {
     // Mientras la maneja el script, y la primera vez aunque ya haya terminado. Si después se corta y vuelve, es una sesión más.
     let held = a.script.on && a.script.ear(a.panes[i].id) is .Some(_)
     if a.panes[i].boot.muted(held) { return }
-    if !std.os.windows() && a.panes[i].host is .Some(h) && !h.script.is_empty() {
+    if a.panes[i].host is .Some(h) && !h.script.is_empty() {
         if a.panes[i].boot.auto && a.panes[i].boot.cut { toast(mut a, a.t2("{} did not run again in {}: the connection had been cut too soon", script_title(h.script), a.pane_name(i))) }
         else { a.panes[i].boot.due = true }
     }

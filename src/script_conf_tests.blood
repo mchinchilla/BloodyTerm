@@ -1,10 +1,10 @@
 namespace bloodyterm
 
 /// Atiende a un script como lo haría la ventana, con las sesiones en memoria. Devuelve lo que mostró.
-priv fn play_conf(dir: str, mut hosts: Vec<Host>, code: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+priv fn play_conf(dir: str, mut hosts: Vec<Host>, code: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, System } fails { std.sys.IoError } {
     let path = std.path.join(dir, "conf.py")
     std.sys.write_text(path, code)?
-    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let p = ScriptProc.start(try_job(path))?
     let said: Vec<str> = []
     let drafts: Vec<Host> = []
     let def = Host { id: 0, name: "Default", host: "" }
@@ -57,9 +57,8 @@ priv fn conf_hosts() -> Vec<Host> {
      Host { id: 2, name: "sw", host: "router", kind: "telnet" }]
 }
 
-@target(os: "macos")
 test "un script lee y cambia una sesión sin tocar lo demás" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let hosts = conf_hosts()
@@ -89,9 +88,8 @@ except Exception as e: say(str(e))
     }
 }
 
-@target(os: "macos")
 test "cambiar la dirección o el protocolo desde un script suelta la contraseña" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         for (k, v) in [("Hostname", "'otro'"), ("Username", "'eva'"), ("[SSH2] Port", "2200"), ("Protocol Name", "'Telnet'")] {
@@ -112,9 +110,8 @@ test "cambiar la dirección o el protocolo desde un script suelta la contraseña
     }
 }
 
-@target(os: "macos")
 test "crear sesiones como los importadores de SecureCRT" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let hosts = conf_hosts()
@@ -153,9 +150,8 @@ except Exception as e: say(str(e))
     }
 }
 
-@target(os: "macos")
 test "un script recorre y cambia también las sesiones sin nombre" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let hosts: Vec<Host> = [Host { id: 1, name: "", host: "web9", user: "ana", port: 2200, secret: true }, Host { id: 2, name: "", folder: "Rack", host: "sw", kind: "telnet" }, Host { id: 3, name: "", host: "/dev/cu.usb", kind: "serial" }]
@@ -179,9 +175,8 @@ for p in found:
     }
 }
 
-@target(os: "macos")
 test "un script elige los renglones y el registro de una sesión" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let hosts = conf_hosts()
@@ -209,9 +204,8 @@ c.Save()
     }
 }
 
-@target(os: "macos")
 test "probar y devolver el historial de Default lo deja sin elegir" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let hosts = conf_hosts()

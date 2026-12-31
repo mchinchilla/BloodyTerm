@@ -557,6 +557,9 @@ foreach ($at in @(50, 171), @(747, 239)) {
     Start-Sleep 2
 }
 Get-Shot 'fonts'
+$shell.SendKeys('{ESC}')
+Start-Sleep 1
+. "$PSScriptRoot\scripts-test.ps1"
 Stop-Process -Id $p.Id
 if ($no) { Remove-Item $no }
 Stop-Service sshd

@@ -84,9 +84,8 @@ test "lo que manda el servidor no puede volverse código" {
     assert py_text("a\"\\\n\r\tñ") == "\"a\\\"\\\\\\n\\r\\tñ\"" && py_text("\x1b\u{202e}") == "\"\\U0000001b\\U0000202e\""
 }
 
-@target(os: "macos")
 test "lo grabado se puede correr y manda lo mismo" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()

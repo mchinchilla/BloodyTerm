@@ -12,6 +12,8 @@ _in = os.fdopen(os.dup(0), 'rb')
 os.dup2(2, 1)
 _nul = os.open(os.devnull, os.O_RDONLY)
 os.dup2(_nul, 0)
+# En Windows la salida no es UTF-8, y mostrar una letra que no tiene cortaría el script.
+if os.name == 'nt': sys.stdout.reconfigure(encoding='utf-8'); sys.stderr.reconfigure(encoding='utf-8')
 _lock = threading.Lock()
 
 class ScriptError(Exception): pass
@@ -447,6 +449,8 @@ class _Mirror(object):
     def _file(self, path):
         parts = path.replace('\\', '/').strip('/').split('/')
         if any(x.strip() in ('', '.', '..') or '\0' in x for x in parts): return None
+        # En Windows un nombre con dos puntos se iría a otro disco, y COM3 no es un archivo.
+        if os.name == 'nt': parts = [re.sub(r'(?i)^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)', r'\1_', re.sub(r'[:<>|?*"\x00-\x1f]', '_', x)) for x in parts]
         return os.path.join(self.root, 'Sessions', *parts) + '.ini'
     def _put(self, path, h):
         k = h['kind']

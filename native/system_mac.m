@@ -409,3 +409,4 @@ void bt_line_send(const uint8_t *data, size_t len) { (void)data; (void)len; }
 void bt_line_hold(void) {}
 int32_t bt_line_break(const uint8_t *mark, size_t len) { (void)mark; (void)len; return 0; }
 uint64_t bt_line_ports(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
+uint64_t bt_pythons(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }

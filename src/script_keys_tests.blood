@@ -37,10 +37,10 @@ test "el portapapeles va y vuelve con los renglones de cada uno" {
 }
 
 /// Un portapapeles de mentira. Las sesiones abren siempre.
-priv fn play_clip(dir: str, code: str, clip: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+priv fn play_clip(dir: str, code: str, clip: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, System } fails { std.sys.IoError } {
     let path = std.path.join(dir, "clip.py")
     std.sys.write_text(path, code)?
-    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let p = ScriptProc.start(try_job(path))?
     let did: Vec<str> = []
     let now: str = clip.clone()
     let since = std.sys.Clock.now()
@@ -67,9 +67,8 @@ priv fn play_clip(dir: str, code: str, clip: str) -> Vec<str> needs { std.sys.Pr
     did
 }
 
-@target(os: "macos")
 test "el ejemplo de SecureCRT que abre lo que hay en el portapapeles anda tal cual" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -90,9 +89,8 @@ Main()
     }
 }
 
-@target(os: "macos")
 test "un script copia, elige el formato y manda teclas" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()

@@ -3,11 +3,17 @@ namespace bloodyterm
 /// Lo que hizo un script de prueba.
 priv struct Played { sent: Vec<str>, said: Vec<str>, fail: str, kind: str, line: u64, ok: bool }
 
+/// Con qué Python prueba: en macOS el del sistema, que es el más viejo que hace falta.
+pub fn try_job(path: str) -> ScriptJob needs { std.sys.Fs, std.sys.Env, System } {
+    let program: str = if std.os.windows() { find_python() ?? "no hay python" } else { "/usr/bin/python3" }
+    script_job(program, path, (try std.path.parent(path)).ok() ?? ".") ?? ScriptJob { program: "no se pudo guardar el puente", path: path.clone() }
+}
+
 /// Corre `code` con el puente de verdad. Cada vez que pide datos recibe el próximo de `chunks`, y al final nada.
-priv fn play_script(dir: str, code: str, chunks: Vec<str>, answer: str = "") -> Played needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+priv fn play_script(dir: str, code: str, chunks: Vec<str>, answer: str = "") -> Played needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, System } fails { std.sys.IoError } {
     let path = std.path.join(dir, "guion.py")
     std.sys.write_text(path, code)?
-    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let p = ScriptProc.start(try_job(path))?
     let out = Played { sent: [], said: [], fail: "", kind: "", line: 0, ok: false }
     let i: u64 = 0
     let since = std.sys.Clock.now()
@@ -35,9 +41,8 @@ priv fn play_script(dir: str, code: str, chunks: Vec<str>, answer: str = "") -> 
     out
 }
 
-@target(os: "macos")
 test "un script espera, lee y contesta con lo de SecureCRT" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -71,9 +76,8 @@ main()
     }
 }
 
-@target(os: "macos")
 test "un script que falla dice dónde y no manda nada" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -124,9 +128,8 @@ test "un aviso largo se reparte y se corta" {
     assert script_id("a.py") != script_id("b.py") && script_id("a.py") == script_id("a.py")
 }
 
-@target(os: "macos")
 test "el ejemplo que viene anda tal cual" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -160,9 +163,8 @@ test "el atajo de un script lo sigue por su nombre" {
     assert p.shortcuts.len() == 1 && p.shortcuts[0].action == script_action(script_id("a.py")) && p.shortcuts[0].keys == "⌃⌘J"
 }
 
-@target(os: "macos")
 test "lo que un script solo muestra no se manda, y ConnectSftp abre otra pestaña" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -185,4 +187,9 @@ test "la pestaña SFTP usa la misma conexión y sus propias letras" {
     assert sftp_gone(std.bytes.of_str("sftp> \rConnection closed.  \r\n").view_of()) && !sftp_gone(std.bytes.of_str("Connection closed.txt\r\nsftp> ").view_of())
     // Guardada no vuelve a abrirse como si fuera una sesión.
     assert !s.problem().is_empty()
+}
+
+test "de los Python de Windows se elige el más nuevo" {
+    assert newest_python("3.9\tC:\\a\\python.exe\n3.13-arm64\tC:\\José\\python.exe\n3.13.exe\tC:\\w\\python3.13.exe\n") == .Some("C:\\José\\python.exe")
+    assert newest_python("2.7\tC:\\p\n3.8\tC:\\q\nAnaconda39\tC:\\r\n3.12\n") is .None && newest_python("") is .None
 }

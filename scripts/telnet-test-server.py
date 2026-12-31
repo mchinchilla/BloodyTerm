@@ -1,5 +1,5 @@
 """A telnet server for scripts/setup-test.ps1: telnet-test-server.py PORT LOG [SERIAL]. It writes to LOG what arrives.
-Lines it obeys: "cut" breaks the connection, "bye" closes it, "big" sends a lot. With SERIAL it answers there too."""
+Lines it obeys: "cut" breaks the connection, "bye" closes it, "big", "table", "long" and "gaps" send different things. With SERIAL it answers there too."""
 import socket, struct, sys, threading, time
 
 log_lock = threading.Lock()
@@ -51,6 +51,12 @@ class Talk:
                     return text
                 if text == "big":
                     self.send(b"".join(b"%06d a\xc3\xb1o \xe2\x82\xac\r\n" % n for n in range(60000)))
+                if text == "table":
+                    self.send(b"".join(b"%04d %s\r\n" % (n, b"x" * 60) for n in range(2000)))
+                if text == "long":
+                    self.send(b"<" + b"0123456789" * 40 + b">\r\n")
+                if text == "gaps":
+                    self.send(b"one\r\n\r\n\r\n  two   \r\n\x1b[31mred\x1b[0m end\r\n")
                 self.send(b"echo: " + text.encode() + b"\r\n$ ")
             elif b not in (b"\n", b"\x00"):
                 self.line += b

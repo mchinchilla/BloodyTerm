@@ -58,10 +58,10 @@ test "lo que llega de cada pestaña no se mezcla" {
 }
 
 /// Una ventana de mentira con tres pestañas; la segunda no está conectada y "roto" nunca entra.
-priv fn play_tabs(dir: str, code: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+priv fn play_tabs(dir: str, code: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, System } fails { std.sys.IoError } {
     let path = std.path.join(dir, "pestañas.py")
     std.sys.write_text(path, code)?
-    let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+    let p = ScriptProc.start(try_job(path))?
     let did: Vec<str> = []
     let (count, polls): (u64, u64) = (3, 0)
     let since = std.sys.Clock.now()
@@ -91,9 +91,8 @@ priv fn play_tabs(dir: str, code: str) -> Vec<str> needs { std.sys.Process, std.
     did
 }
 
-@target(os: "macos")
 test "un script abre, usa y cierra pestañas" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -116,9 +115,8 @@ crt.Session.ConnectInTab("/PASSWORD x web")
     }
 }
 
-@target(os: "macos")
 test "el ejemplo de SecureCRT que manda a todas las pestañas anda igual" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()

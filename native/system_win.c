@@ -631,3 +631,68 @@ void bt_drag_done(int64_t id, int32_t ok) {
     }
     ReleaseSRWLockExclusive(&out_lock);
 }
+
+// Agrega un renglón con la versión y el programa, si está.
+static size_t add_python(const wchar_t *version, const wchar_t *path, uint8_t *out, size_t cap, size_t at) {
+    wchar_t line[MAX_PATH + 40];
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return at;
+    if (_snwprintf(line, MAX_PATH + 40, L"%.20ls\t%ls\n", version, path) < 0) return at;
+    line[MAX_PATH + 39] = 0;
+    int n = WideCharToMultiByte(CP_UTF8, 0, line, -1, NULL, 0, NULL, NULL) - 1;
+    if (n < 1 || at + (size_t)n + 1 > cap) return at;
+    WideCharToMultiByte(CP_UTF8, 0, line, -1, (char *)out + at, n + 1, NULL, NULL);
+    return at + (size_t)n;
+}
+
+// Los Python que anotaron su instalación en el registro (PEP 514), y los de la tienda, que solo dejan un acceso directo.
+uint64_t bt_pythons(uint8_t *out, size_t cap) {
+    static const struct { HKEY root; REGSAM view; } places[] = {{HKEY_CURRENT_USER, 0}, {HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY}, {HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY}};
+    size_t at = 0;
+    for (int p = 0; p < 3; p++) {
+        HKEY all;
+        if (RegOpenKeyExW(places[p].root, L"Software\\Python", 0, KEY_READ | places[p].view, &all)) continue;
+        for (DWORD i = 0;; i++) {
+            wchar_t company[256];
+            DWORD n = 256;
+            HKEY own;
+            LSTATUS r = RegEnumKeyExW(all, i, company, &n, NULL, NULL, NULL, NULL);
+            if (r == ERROR_NO_MORE_ITEMS) break;
+            if (r || RegOpenKeyExW(all, company, 0, KEY_READ | places[p].view, &own)) { if (i > 1000) break; continue; }
+            for (DWORD k = 0; k < 1000; k++) {
+                wchar_t tag[256], version[64], path[MAX_PATH], key[300];
+                n = 256;
+                r = RegEnumKeyExW(own, k, tag, &n, NULL, NULL, NULL, NULL);
+                if (r == ERROR_NO_MORE_ITEMS) break;
+                if (r) continue;
+                DWORD size = sizeof version;
+                if (RegGetValueW(own, tag, L"SysVersion", RRF_RT_REG_SZ, NULL, version, &size)) lstrcpynW(version, tag, 64);
+                _snwprintf(key, 300, L"%ls\\InstallPath", tag);
+                key[299] = 0;
+                size = sizeof path;
+                if (RegGetValueW(own, key, L"ExecutablePath", RRF_RT_REG_SZ, NULL, path, &size)) {
+                    size = sizeof path;
+                    if (RegGetValueW(own, key, NULL, RRF_RT_REG_SZ, NULL, path, &size)) continue;
+                    size_t len = wcslen(path);
+                    if (!len || len > MAX_PATH - 12) continue;
+                    lstrcpyW(path + len, path[len - 1] == L'\\' ? L"python.exe" : L"\\python.exe");
+                }
+                at = add_python(version, path, out, cap, at);
+            }
+            RegCloseKey(own);
+        }
+        RegCloseKey(all);
+    }
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    if (!n || n > MAX_PATH - 60) return at;
+    lstrcatW(dir, L"\\Microsoft\\WindowsApps\\");
+    _snwprintf(path, MAX_PATH, L"%lspython3.*.exe", dir);
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW(path, &f);
+    if (h == INVALID_HANDLE_VALUE) return at;
+    do {
+        if (_snwprintf(path, MAX_PATH, L"%ls%ls", dir, f.cFileName) > 0) { path[MAX_PATH - 1] = 0; at = add_python(f.cFileName + 6, path, out, cap, at); }
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    return at;
+}

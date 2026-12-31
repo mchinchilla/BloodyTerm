@@ -45,7 +45,7 @@ pub struct ScriptReply {
 
 pub enum ScriptNews { Ask(ScriptAsk), Ended { ok: bool, said: str } }
 
-pub struct ScriptJob { pub program: str, pub path: str }
+pub struct ScriptJob { pub program: str, pub path: str, pub bridge: str = "" }
 
 /// Un archivo de la carpeta de scripts. `id` sale del nombre: así su atajo lo sigue.
 pub struct ScriptFile { pub id: u64, pub name: str, pub path: str }
@@ -140,7 +140,8 @@ pub fn App.refresh_scripts(mut a: App) needs { std.sys.Fs } {
 }
 
 /// Dónde está Python. El de `/usr/bin` va último: en macOS puede ser solo el aviso para instalarlo.
-priv fn find_python() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+pub fn find_python() -> Option<str> needs { std.sys.Env, std.sys.Fs, System } {
+    if std.os.windows() { return find_python_win() }
     let dirs: Vec<str> = []
     for d in (std.sys.Env.var("PATH") ?? "").split(":") { if d.starts_with("/") && d != "/usr/bin" { dirs.push(d.clone()) } }
     for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] { dirs.push(d.clone()) }
@@ -150,6 +151,50 @@ priv fn find_python() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     }
     .None
 }
+
+/// En Windows el instalador no lo deja en el PATH, pero lo anota en el registro. En el PATH hay además un `python.exe` que
+/// solo abre la tienda, y accesos directos que instalan otra versión: se los reconoce porque no traen la biblioteca al lado.
+priv fn find_python_win() -> Option<str> needs { std.sys.Env, std.sys.Fs, System } {
+    for raw in (std.sys.Env.var("PATH") ?? "").split(";") {
+        let d: str = std.text.replace(raw, "\"", "").trim().clone()
+        // Python 2 no trae ese archivo. Un entorno virtual tampoco, pero sí su configuración.
+        if !d.is_empty() && is_there("$d\\python.exe") && (is_there("$d\\python3.dll") || is_there("$d\\..\\pyvenv.cfg")) { return .Some("$d\\python.exe") }
+    }
+    let buf = std.buf.filled<u8>(16384, 0u8)
+    let n = std.num.min(System.pythons(mut std.buf.slice_u8_mut(mut buf, 0, 16384)), 16384)
+    newest_python(std.text.from_utf8_lossy(std.buf.slice_u8(buf, 0, n)))
+}
+
+priv fn is_there(p: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(p)).ok() ?? false }
+
+/// De renglones como `3.12<tab>C:\...\python.exe`, el de la versión más nueva. A igual versión, el primero.
+pub fn newest_python(list: str) -> Option<str> {
+    let best: Option<str> = .None
+    let top: u64 = 0
+    for l in list.split("\n") {
+        if !l.starts_with("3.") { continue }
+        let (v, i): (u64, u64) = (0, 2)
+        while i < l.len() && l.byte(i) >= '0' && l.byte(i) <= '9' && i < 6 { v = v * 10 + (l.byte(i) - '0').to_u64(); i += 1 }
+        while i < l.len() && l.byte(i) != 9 { i += 1 }
+        // El puente se probó desde 3.9.
+        if v >= 9 && v > top && i + 1 < l.len() { top = v; best = .Some(l[i + 1..l.len()].trim().clone()) }
+    }
+    best
+}
+
+/// Con qué correr `path`. En Windows el puente va en un archivo de `data`: como orden casi no entra en el largo permitido.
+/// Nada si no se pudo guardar: uno viejo no se entendería con esta versión.
+pub fn script_job(program: str, path: str, data: str) -> Option<ScriptJob> needs { std.sys.Fs } {
+    let job = ScriptJob { program: program.clone(), path: path.clone() }
+    if std.os.windows() {
+        job.bridge = std.path.join(data, "crt.py")
+        if !((try std.sys.Fs.read_text(job.bridge)).ok() is .Some(was) && was == CRT_PY) && (try store_private(job.bridge, CRT_PY)).ok() is .None { return .None }
+    }
+    .Some(move job)
+}
+
+/// Lee el puente y lo corre como si hubiera llegado en la orden.
+priv const LOAD_PY: str = "import sys;f=open(sys.argv.pop(1),encoding='utf-8');s=f.read();f.close();exec(s)"
 
 pub const SAMPLE_ES: str = "# $$language = \"Python3\"\n# $$interface = \"1.0\"\n\n# Un ejemplo. Los scripts de SecureCRT en Python usan este mismo objeto crt.\n# Correlo desde la paleta de comandos, con una sesión abierta.\n\nscreen = crt.Screen\nscreen.Synchronous = True\nscreen.IgnoreEscape = True\n\nscreen.Send(\"echo hola; echo LISTO\\r\")\nscreen.WaitForString(\"LISTO\")          # el comando, tal como se ve al escribirlo\nif screen.WaitForString(\"LISTO\", 10):  # y lo que contesta\n    crt.Dialog.MessageBox(\"El comando terminó.\", \"Ejemplo\")\nelse:\n    crt.Dialog.MessageBox(\"No contestó en 10 segundos.\", \"Ejemplo\")\n"
 pub const SAMPLE_EN: str = "# $$language = \"Python3\"\n# $$interface = \"1.0\"\n\n# An example. SecureCRT scripts in Python use this same crt object.\n# Run it from the command palette, with a session open.\n\nscreen = crt.Screen\nscreen.Synchronous = True\nscreen.IgnoreEscape = True\n\nscreen.Send(\"echo hello; echo READY\\r\")\nscreen.WaitForString(\"READY\")          # the command, as it shows while typed\nif screen.WaitForString(\"READY\", 10):  # and what it answers\n    crt.Dialog.MessageBox(\"The command finished.\", \"Example\")\nelse:\n    crt.Dialog.MessageBox(\"No answer in 10 seconds.\", \"Example\")\n"
@@ -166,7 +211,6 @@ pub fn open_scripts(mut a: App) needs { Sys } {
 }
 
 pub fn run_script(mut a: App, mut r: Rig, id: u64) needs { Sys } {
-    if std.os.windows() { toast(mut a, a.t("Scripts do not work on Windows yet")); return }
     if a.script.on { toast(mut a, a.t1("{} is still running", a.script.name)); return }
     if a.tape.on { toast(mut a, a.t("A script is being recorded: save it or discard it first")); return }
     let at: Option<u64> = .None
@@ -180,11 +224,12 @@ pub fn run_script(mut a: App, mut r: Rig, id: u64) needs { Sys } {
 
 /// Corre el script `k` en el panel `p`, se esté mirando o no. `line` es lo que ya había en el renglón, si le sirve.
 pub fn start_script(mut a: App, mut r: Rig, k: u64, p: u64, line: str) needs { Sys } {
-    if std.os.windows() || a.script.on || a.tape.on || !(a.panes[p].act.ended || a.can_cast(p)) { return }
+    if a.script.on || a.tape.on || !(a.panes[p].act.ended || a.can_cast(p)) { return }
     let .Some(program) = find_python() else { toast(mut a, a.t("Scripts need Python 3, and it is not installed")); return }
     let (name, path, pane) = (a.scripts[k].name.clone(), a.scripts[k].path.clone(), a.panes[p].id)
+    let .Some(job) = script_job(program, path, a.data) else { toast(mut a, a.t("Could not prepare the script: its folder cannot be written")); return }
     a.script = Script.start(name, pane, line)
-    a.script.job = .Some(ScriptJob { program, path })
+    a.script.job = .Some(move job)
     relayout(mut a, mut r)
 }
 
@@ -544,7 +589,8 @@ pub struct ScriptProc { child: std.sys.IoChild, rx: std.bytes.Bytes, err: std.by
 
 pub fn ScriptProc.start(job: ScriptJob) -> ScriptProc needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command(job.program)
-    for x in ["-u", "-c", CRT_PY, job.path.clone()] { std.sys.arg(mut cmd, x) }
+    let args: Vec<str> = if job.bridge.is_empty() { ["-u", "-c", CRT_PY, job.path.clone()] } else { ["-u", "-c", LOAD_PY, job.bridge.clone(), job.path.clone()] }
+    for x in args { std.sys.arg(mut cmd, x) }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     ScriptProc { child: move child, rx: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }
 }

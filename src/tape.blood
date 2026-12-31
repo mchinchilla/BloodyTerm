@@ -297,7 +297,6 @@ pub fn Tape.source(t: Tape, lang: str) -> str {
 
 pub fn toggle_tape(mut a: App, mut r: Rig) needs { Sys } {
     if a.tape.on { ask_tape_name(mut a, mut r); return }
-    if std.os.windows() { toast(mut a, a.t("Scripts do not work on Windows yet")); return }
     if a.script.on { toast(mut a, a.t1("{} is still running", a.script.name)); return }
     let .Some(i) = a.focus_ix() else { return }
     if !a.can_cast(i) { toast(mut a, a.t(if a.panes[i].act.ended { "This session is closed" } else { "This session has not logged in yet, so it is not recorded" })); return }

@@ -14,7 +14,9 @@ test "el nombre del registro se arma como en SecureCRT" {
 test "el archivo del registro cae donde se pidió" {
     assert log_place("a.log", "/r", "/h") == .Some("/r/a.log") && log_place("~/x/a.log", "/r", "/h") == .Some("/h/x/a.log") && log_place("/z/a.log", "/r", "/h") == .Some("/z/a.log")
     assert log_place("/t\\a.log", "/r", "/h") == .Some("/t/a.log")
-    for bad in ["", " ", "C:\\TEMP\\a.log", "\\\\srv\\a.log", "/tmp/", "a\nb"] { assert log_place(bad, "/r", "/h") is .None }
+    assert log_place("C:\\TEMP\\a.log", "/r", "/h", true) == .Some("C:/TEMP/a.log")
+    for bad in ["", " ", "C:\\TEMP\\a.log", "\\\\srv\\a.log", "/tmp/", "a\nb"] { assert log_place(bad, "/r", "/h", false) is .None }
+    for bad in ["C:a.log", "C:\\", "C:\\a:b", "CD:\\a", "1:\\a", "\\\\srv\\a.log"] { assert log_place(bad, "/r", "/h", true) is .None }
 }
 
 test "el filtro de archivos se entiende como en SecureCRT" {
@@ -24,7 +26,7 @@ test "el filtro de archivos se entiende como en SecureCRT" {
 
 @target(os: "macos")
 test "registrar pisa o agrega, y en crudo guarda todo" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -47,9 +49,8 @@ test "registrar pisa o agrega, y en crudo guarda todo" {
     }
 }
 
-@target(os: "macos")
 test "un script registra, agrega un comentario y elige un archivo" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let path = std.path.join(tmp.path().clone(), "g.py")
@@ -65,7 +66,7 @@ p = crt.Dialog.FileOpenDialog(title="Select", filter="INI Files (*.ini)|*.ini||"
 assert p == ''
 crt.Dialog.FileOpenDialog("a", "b", "c", "d")
 "##)?
-        let p = ScriptProc.start(ScriptJob { program: "/usr/bin/python3", path })?
+        let p = ScriptProc.start(try_job(path))?
         let did: Vec<str> = []
         let since = std.sys.Clock.now()
         while elapsed(since, std.sys.Clock.now()) < 20_000_000_000 {
