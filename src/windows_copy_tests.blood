@@ -14,6 +14,9 @@ priv fn git_server() -> Sftp needs { std.sys.Process, std.sys.Clock, std.sys.Env
     match move r { .Ok(_) => s, .Err(f) => { Sftp.abort(move s); fail f } }
 }
 
+/// El motivo, o vacío si salió bien: así se ve en el informe de la prueba.
+priv fn why(r: Result<u64, Fault>) -> str { match r { .Ok(_) => "", .Err(f) => f.text() } }
+
 @target(os: "windows")
 test "en Windows subir, bajar y reemplazar deja los mismos bytes" {
     provide { std.sys.Host } {
@@ -26,8 +29,8 @@ test "en Windows subir, bajar y reemplazar deja los mismos bytes" {
         for n in [0u64, 1, 32_768, 1_300_001] {
             let data = noise(n)
             std.sys.Fs.write("$d\\local", data.clone())?
-            let _ = s.put("$d\\local", "$far/remoto/f$n", false) { _, _ => true }?
-            let _ = s.get("$far/remoto/f$n", "$d\\vuelta$n", false) { _, _ => true }?
+            assert why(try s.put("$d\\local", "$far/remoto/f$n", false) { _, _ => true }) == ""
+            assert why(try s.get("$far/remoto/f$n", "$d\\vuelta$n", false) { _, _ => true }) == ""
             assert std.sys.Fs.read("$d\\vuelta$n")? == data
         }
         let (list, hidden) = s.list("$far/remoto")?
@@ -38,8 +41,8 @@ test "en Windows subir, bajar y reemplazar deja los mismos bytes" {
         std.sys.write_text("$d\\remoto\\viejo", "viejo")?
         assert (try s.put("$d\\nuevo", "$far/remoto/viejo", false) { _, _ => true }) == .Err(.Exists)
         assert (try s.get("$far/nuevo", "$d\\viejo", false) { _, _ => true }) == .Err(.Exists)
-        let _ = s.put("$d\\nuevo", "$far/remoto/viejo", true) { _, _ => true }?
-        let _ = s.get("$far/nuevo", "$d\\viejo", true) { _, _ => true }?
+        assert why(try s.put("$d\\nuevo", "$far/remoto/viejo", true) { _, _ => true }) == ""
+        assert why(try s.get("$far/nuevo", "$d\\viejo", true) { _, _ => true }) == ""
         assert std.sys.Fs.read_text("$d\\remoto\\viejo")? == "nuevo" && std.sys.Fs.read_text("$d\\viejo")? == "nuevo"
         s.move_to("$far/remoto/viejo", "$far/remoto/otro")?
         assert (try s.move_to("$far/remoto/otro", "$far/remoto/f1")) is .Err(.Remote { .. })

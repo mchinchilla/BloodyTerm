@@ -19,22 +19,24 @@ foreach ($f in 'bloodyterm.exe', 'conpty.dll', 'OpenConsole.exe', 'assets\fonts\
 if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\BloodyTerm.lnk")) { throw 'There is no Start menu entry' }
 # A fresh ARM64 runner covers the desktop with Windows' own first-run questions, which also take the keyboard.
 Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, msedgewebview2 -ErrorAction SilentlyContinue | ForEach-Object { "Closing $($_.Name)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
-# A real SSH server to connect to: the OpenSSH that Git brings, on this machine only, entering with a key made here.
+# A real SSH server to connect to: Windows' own, on this machine only, entering with a key made here.
 $ssh = "$HOME\.ssh"
 [void](New-Item -ItemType Directory -Force $ssh)
 Get-Command ssh -All | Format-Table Source, Version | Out-String
-$git = "$env:ProgramFiles\Git\usr"
-$posix = { param($p) '/' + $p.Substring(0, 1).ToLower() + $p.Substring(2).Replace('\', '/') }
-$sshd = $null
-if (Test-Path "$git\bin\sshd.exe") {
-    foreach ($k in 'bt-host', 'bt-user') { cmd /c "ssh-keygen -q -t ed25519 -N `"`" -f `"$ssh\$k`"" }
-    Copy-Item "$ssh\bt-user.pub" "$ssh\bt-authorized"
-    Set-Content "$ssh\bt-sshd" "Port 22022", "ListenAddress 127.0.0.1", "HostKey $(& $posix "$ssh\bt-host")", "AuthorizedKeysFile $(& $posix "$ssh\bt-authorized")", 'StrictModes no', 'PasswordAuthentication no', 'PidFile none', 'Subsystem sftp /usr/lib/ssh/sftp-server'
-    Add-Content "$ssh\config" "Host bt-trial", "  HostName 127.0.0.1", "  Port 22022", "  User $env:USERNAME", "  IdentityFile $("$ssh\bt-user".Replace('\', '/'))", '  StrictHostKeyChecking accept-new'
-    $sshd = Start-Process "$git\bin\sshd.exe" '-D', '-e', '-f', (& $posix "$ssh\bt-sshd") -PassThru -WindowStyle Hidden -RedirectStandardError "$Shots\sshd.log"
-    Start-Sleep 2
-    "Plain ssh says: $(cmd /c 'ssh -o BatchMode=yes bt-trial uname -o 2>&1')"
-} else { 'This machine has no sshd from Git: SSH is not tried' }
+if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) { Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-String }
+cmd /c "ssh-keygen -q -t ed25519 -N `"`" -f `"$ssh\bt-user`""
+$data = "$env:ProgramData\ssh"
+[void](New-Item -ItemType Directory -Force $data)
+Start-Service sshd # The first start writes its settings and keys.
+Stop-Service sshd
+Set-Content "$data\sshd_config" 'Port 22022', 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys', 'Subsystem sftp sftp-server.exe'
+Copy-Item "$ssh\bt-user.pub" "$data\administrators_authorized_keys"
+icacls "$data\administrators_authorized_keys" /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
+Start-Service sshd
+Add-Content "$ssh\config" 'Host bt-trial', '  HostName 127.0.0.1', '  Port 22022', "  User $env:USERNAME", "  IdentityFile $("$ssh\bt-user".Replace('\', '/'))", '  StrictHostKeyChecking accept-new'
+$said = cmd /c 'ssh -o BatchMode=yes bt-trial echo hello 2>&1' | Out-String
+"Plain ssh says: $said"
+if ($said -notmatch 'hello') { throw 'The SSH server of the trial does not work' }
 $env:BLOODYTERM_DATA = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-data'
 $p = Start-Process "$dir\bloodyterm.exe" -PassThru
 Start-Sleep 15
@@ -58,27 +60,25 @@ Start-Sleep 1
 Get-Shot 'typed'
 if (-not (Test-Path $mark)) { Get-Process | Where-Object MainWindowHandle | Format-Table Id, Name, MainWindowTitle | Out-String; throw 'What was typed did not reach the shell' }
 "Typed text reached the shell: $(Get-Content $mark)"
-if ($sshd) {
-    # Connect from the program, run something on the other side, and open its files.
-    $far = "$HOME\bt-ssh-mark.txt"
-    $shell.SendKeys('^+n')
-    Start-Sleep 2
-    $shell.SendKeys('bt-trial')
-    Start-Sleep 1
-    $shell.SendKeys('~')
-    Start-Sleep 8
-    $shell.SendKeys('uname -o > bt-ssh-mark.txt~')
-    foreach ($i in 1..20) { if (Test-Path $far) { break }; Start-Sleep 1 }
-    Start-Sleep 1
-    Get-Shot 'ssh'
-    if (-not (Test-Path $far)) { throw 'What was typed did not reach the SSH session' }
-    "The SSH session answered: $(Get-Content $far)"
-    $shell.SendKeys('^+u')
-    Start-Sleep 6
-    Get-Shot 'files'
-    $shell.SendKeys('{ESC}')
-    Start-Sleep 1
-}
+# Connect from the program, run something on the other side, and open its files.
+$far = "$HOME\bt-ssh-mark.txt"
+$shell.SendKeys('^+n')
+Start-Sleep 2
+$shell.SendKeys('bt-trial')
+Start-Sleep 1
+$shell.SendKeys('~')
+Start-Sleep 8
+$shell.SendKeys('echo works > bt-ssh-mark.txt~')
+foreach ($i in 1..20) { if (Test-Path $far) { break }; Start-Sleep 1 }
+Start-Sleep 1
+Get-Shot 'ssh'
+if (-not (Test-Path $far)) { throw 'What was typed did not reach the SSH session' }
+"The SSH session answered: $(Get-Content $far)"
+$shell.SendKeys('^+u')
+Start-Sleep 6
+Get-Shot 'files'
+$shell.SendKeys('{ESC}')
+Start-Sleep 1
 $shell.SendKeys('^,')
 Start-Sleep 3
 Get-Shot 'settings'
@@ -92,7 +92,7 @@ foreach ($at in @(50, 171), @(747, 239)) {
 }
 Get-Shot 'fonts'
 Stop-Process -Id $p.Id
-if ($sshd) { Stop-Process -Id $sshd.Id -ErrorAction SilentlyContinue }
+Stop-Service sshd
 Start-Sleep 2
 $p = Start-Process "$dir\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
 Start-Sleep 3
