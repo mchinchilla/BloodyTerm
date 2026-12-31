@@ -26,7 +26,7 @@ En Windows, arrastrá del servidor a una carpeta del Explorador de archivos o al
 
 Se eligen al crear la sesión, o se escriben en ⌘N: `ftp://usuario@equipo`, `ftps://equipo:990`. No tienen terminal: abrir la sesión muestra sus archivos, con lo mismo que por SFTP.
 
-El cifrado puede empezar después de saludar (lo normal, puerto 21) o desde el principio (puerto 990). Sin usuario entra como anónimo; con usuario hay que guardar la contraseña en la sesión. No funcionan en Windows.
+El cifrado puede empezar después de saludar (lo normal, puerto 21) o desde el principio (puerto 990). Sin usuario entra como anónimo; con usuario hay que guardar la contraseña en la sesión.
 
 ## Seguir copias cortadas
 

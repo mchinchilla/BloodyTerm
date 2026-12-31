@@ -12,7 +12,7 @@
 
       openssl x509 -in certificado.pem -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
 
-- FTPS usa la `libcurl` del sistema, con TLS 1.2: con 1.3 no puede reutilizar la sesión, y muchos servidores lo exigen. Sólo usa 1.3 si el servidor no acepta otra cosa.
+- FTPS usa la `libcurl` del sistema (en Windows, una que viene con BloodyTerm y usa el cifrado de Windows), con TLS 1.2: con 1.3 no puede reutilizar la sesión, y muchos servidores lo exigen. Sólo usa 1.3 si el servidor no acepta otra cosa.
 - El cifrado y la autenticación de SSH los hace el **OpenSSH del sistema**, no Blood: la criptografía de Blood todavía no está auditada. Valen tu agente, tus claves, `known_hosts` y `~/.ssh/config`.
 - Las contraseñas guardadas van al Llavero de macOS o al Administrador de credenciales de Windows (en Linux, a Secret Service con `secret-tool`, sin probar), nunca a `hosts.json` ni a los argumentos de un proceso. ssh las recibe por `SSH_ASKPASS`, y sólo si las pide ese usuario en ese equipo: ni un equipo de salto, ni un código de un solo uso, ni la huella de un equipo nuevo se contestan solos. Se prueba una vez por conexión; si está mal, se pregunta en la terminal.
 - Otro programa que corra con tu usuario podría pedirle esa contraseña al Llavero o al Administrador de credenciales. En Windows nada te avisa cuando pasa. Una clave SSH con frase sigue siendo más segura.

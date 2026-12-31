@@ -138,8 +138,15 @@ $shell.SendKeys('~')
 Start-Sleep 8
 Set-Front
 # Only a shell opened by the SSH server knows this address, so another window cannot answer for it.
-$shell.SendKeys('echo {%}SSH_CONNECTION{%} > bt-ssh-mark.txt~')
-foreach ($i in 1..20) { if (Test-Path $far) { break }; Start-Sleep 1 }
+foreach ($try in 1..2) {
+    $shell.SendKeys('echo {%}SSH_CONNECTION{%} > bt-ssh-mark.txt~')
+    foreach ($i in 1..20) { if (Test-Path $far) { break }; Start-Sleep 1 }
+    if (Test-Path $far) { break }
+    # These machines sometimes lose the first letter that SendKeys sends.
+    Get-Shot "ssh-try-$try"
+    "The SSH session did not answer to what was typed, try $try"
+    Set-Front
+}
 Start-Sleep 1
 Get-Shot 'ssh'
 if (-not (Test-Path $far)) { throw 'What was typed did not reach the SSH session' }
@@ -157,8 +164,14 @@ function Test-Saved([string]$name, [scriptblock]$between) {
     Start-Sleep 8
     & $between
     Set-Front
-    $shell.SendKeys("echo {%}USERNAME{%} {%}SSH_CONNECTION{%} > $name.txt~")
-    foreach ($i in 1..20) { if (Test-Path "C:\Users\bt-saved*\$name.txt") { break }; Start-Sleep 1 }
+    foreach ($try in 1..2) {
+        $shell.SendKeys("echo {%}USERNAME{%} {%}SSH_CONNECTION{%} > $name.txt~")
+        foreach ($i in 1..20) { if (Test-Path "C:\Users\bt-saved*\$name.txt") { break }; Start-Sleep 1 }
+        if (Test-Path "C:\Users\bt-saved*\$name.txt") { break }
+        Get-Shot "$name-try-$try"
+        "The session $name did not answer to what was typed, try $try"
+        Set-Front
+    }
     Start-Sleep 1
     Get-Shot $name
     $got = Get-Content "C:\Users\bt-saved*\$name.txt" -ErrorAction SilentlyContinue | Out-String
@@ -367,6 +380,7 @@ Invoke-Named 'Refresh'
 Move-Drag 760 140 160 420 'ftps-down'
 if (-not (Test-Same $here $was)) { Get-Shot 'ftps-failed'; Get-Content "$pem.log" -Tail 60; throw 'The folder that came back from the FTP server is not the same' }
 'Downloaded over FTPS'
+"Data that continued the TLS session: $((Select-String -LiteralPath "$pem.log" -Pattern 'the data continues').Count), refused: $((Select-String -LiteralPath "$pem.log" -Pattern 'does not continue').Count)"
 # The arrow that goes up one folder on this computer's side.
 [void][Native.Mouse]::SetCursorPos(32, 106)
 Start-Sleep -Milliseconds 300

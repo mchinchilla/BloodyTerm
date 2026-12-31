@@ -6,6 +6,8 @@
 
 It needs Blood 0.0.27 and OpenSSH (`ssh` in the PATH). On Linux, also the `libcurl` development files.
 
+On Windows it also needs `libcurl`: `scripts\curl.ps1 -Arch x64` (or `arm64`) downloads and builds it, only with FTP and with Windows' own encryption. Run it in the same Visual Studio prompt where you will build BloodyTerm.
+
     blood pkg fetch
     blood build bloodyterm.main -o build/bloodyterm
     ./build/bloodyterm
@@ -24,7 +26,7 @@ The copy, resume and synchronize tests can also run against an FTP server; it is
 
 Daily use has only been on macOS with Apple Silicon; the Intel half has only been tried under Rosetta.
 
-On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH, with a key and with a saved password, to a server on the same machine; copying files is tested on x64. Dragging between the panes, and from and to File Explorer, is tested on both.
+On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH, with a key and with a saved password, to a server on the same machine; copying files is tested on x64. Dragging between the panes, and from and to File Explorer, is tested on both, and so are renaming and copying a folder there and back over FTPS. Copying and resuming over FTP is tested on x64.
 
 Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal: save it in the session.
 

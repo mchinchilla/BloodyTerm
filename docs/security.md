@@ -12,7 +12,7 @@
 
       openssl x509 -in certificate.pem -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
 
-- FTPS uses the system's `libcurl`, with TLS 1.2: with 1.3 it cannot reuse the session, and many servers require that. It only uses 1.3 if the server accepts nothing else.
+- FTPS uses the system's `libcurl` (on Windows, one that comes with BloodyTerm and uses Windows' own encryption), with TLS 1.2: with 1.3 it cannot reuse the session, and many servers require that. It only uses 1.3 if the server accepts nothing else.
 - SSH encryption and authentication are done by the **system's OpenSSH**, not by Blood: Blood's cryptography has not been audited yet. Your agent, your keys, `known_hosts` and `~/.ssh/config` all apply.
 - Saved passwords go to the macOS Keychain or Windows Credential Manager (on Linux, to Secret Service with `secret-tool`, untested), never to `hosts.json` or to a process's arguments. ssh receives them through `SSH_ASKPASS`, and only if that user on that host asks: a jump host, a one-time code or the fingerprint of a new host are never answered automatically. It is tried once per connection; if it is wrong, the terminal asks.
 - Another program running as your user could ask the Keychain or Credential Manager for that password. On Windows nothing warns you when it happens. An SSH key with a passphrase is still safer.

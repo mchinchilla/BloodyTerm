@@ -26,7 +26,7 @@ On Windows, drag from the server to a File Explorer folder or to the desktop. Th
 
 Chosen when creating the session, or typed in ⌘N: `ftp://user@host`, `ftps://host:990`. They have no terminal: opening the session shows its files, with the same features as over SFTP.
 
-Encryption can start after the greeting (the usual, port 21) or from the beginning (port 990). Without a user it logs in as anonymous; with one, the password has to be saved in the session. They do not work on Windows.
+Encryption can start after the greeting (the usual, port 21) or from the beginning (port 990). Without a user it logs in as anonymous; with one, the password has to be saved in the session.
 
 ## Resuming interrupted copies
 

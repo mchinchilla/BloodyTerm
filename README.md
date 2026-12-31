@@ -74,7 +74,7 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 | Drag and drop with Finder or File Explorer | ✓ | ✓ |
 | Automatic reconnection | ✓ | – |
 | Telnet and serial port | ✓ | – |
-| FTP and FTPS | ✓ | – |
+| FTP and FTPS | ✓ | ✓ |
 | Scripts | ✓ | – |
 
 Daily use has only been on macOS with Apple Silicon. Windows is new: every change is tested there automatically, but nobody has used it yet with real servers. It should work on Linux, but nobody has tried it. [What has been tested](docs/development.md#what-has-been-tested).
@@ -148,4 +148,4 @@ Installing, testing and releasing are in [Development](docs/development.md).
 
 BloodyTerm started from [Vein](https://github.com/DevModee/Vein), by DevModee (MIT), which provides the window, tabs, panes and themes. What is new is the sessions, the SSH integration, the SFTP client and the file view.
 
-[MIT](LICENSE), with DevModee's copyright for Vein's code. The [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), with the icons from [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts), and Vein Sans (based on Google Sans Flex) fonts are OFL 1.1; their licenses are in `assets/fonts`. The icon is our own: it is in `brand`, drawn by `scripts/icon.sh`.
+[MIT](LICENSE), with DevModee's copyright for Vein's code. The [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), with the icons from [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts), and Vein Sans (based on Google Sans Flex) fonts are OFL 1.1; their licenses are in `assets/fonts`. On Windows it includes [curl](https://curl.se), with its own license. The icon is our own: it is in `brand`, drawn by `scripts/icon.sh`.
