@@ -19,6 +19,13 @@ foreach ($f in 'bloodyterm.exe', 'conpty.dll', 'OpenConsole.exe', 'assets\fonts\
 if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\BloodyTerm.lnk")) { throw 'There is no Start menu entry' }
 # A fresh ARM64 runner covers the desktop with Windows' own first-run questions, which also take the keyboard.
 Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, msedgewebview2 -ErrorAction SilentlyContinue | ForEach-Object { "Closing $($_.Name)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+# The ARM64 machine keeps opening a window of its own to update WSL, which takes the keys. There, wsl becomes a program that ends at once.
+if ($env:GITHUB_ACTIONS) {
+    Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" | ForEach-Object { $up = $_.ParentProcessId; "wsl was opened by $((Get-Process -Id $up -ErrorAction SilentlyContinue).Name) ($up): $($_.CommandLine)" }
+    $no = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+    [void](New-Item -Force $no)
+    Set-ItemProperty $no Debugger "$env:SystemRoot\System32\whoami.exe"
+}
 # A real SSH server to connect to: Windows' own, on this machine only, entering with a key made here.
 $ssh = "$HOME\.ssh"
 [void](New-Item -ItemType Directory -Force $ssh)
@@ -95,8 +102,9 @@ $shell = New-Object -ComObject WScript.Shell
 # After those questions Windows opens the Start menu, which would take the keys.
 $shell.SendKeys('{ESC}')
 Start-Sleep 2
-# The ARM64 machine also opens a window of its own to update WSL, whenever it likes.
+# One that was open from before.
 function Close-Wsl {
+    Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" | ForEach-Object { $up = $_.ParentProcessId; "wsl was opened by $((Get-Process -Id $up -ErrorAction SilentlyContinue).Name) ($up)" }
     Get-Process wsl -ErrorAction SilentlyContinue | ForEach-Object { "Closing $($_.Name)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
     Start-Sleep 1
 }
@@ -207,10 +215,11 @@ if (-not $window) { Get-Shot 'drag-failed'; throw 'File Explorer did not open' }
 Start-Sleep 3
 # Large icons: in the list, only the name can be dragged, and it may be scrolled out of sight.
 Close-Wsl
-$window.SetFocus()
-Start-Sleep 1
-$shell.SendKeys('^+2')
+foreach ($w in (New-Object -ComObject Shell.Application).Windows()) {
+    if ($w.HWND -eq $window.Current.NativeWindowHandle) { $w.Document.CurrentViewMode = 1; $w.Document.IconSize = 96 }
+}
 Start-Sleep 2
+Get-Shot 'explorer'
 foreach ($name in $odd, 'zfolder') {
     $folder = $name -eq 'zfolder'
     $done = $false
