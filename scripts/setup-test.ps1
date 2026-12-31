@@ -76,12 +76,15 @@ Start-Sleep 1
 $shell.SendKeys('~')
 Start-Sleep 8
 Set-Front
-$shell.SendKeys('echo works > bt-ssh-mark.txt~')
+# Only a shell opened by the SSH server knows this address, so another window cannot answer for it.
+$shell.SendKeys('echo {%}SSH_CONNECTION{%} > bt-ssh-mark.txt~')
 foreach ($i in 1..20) { if (Test-Path $far) { break }; Start-Sleep 1 }
 Start-Sleep 1
 Get-Shot 'ssh'
 if (-not (Test-Path $far)) { throw 'What was typed did not reach the SSH session' }
-"The SSH session answered: $(Get-Content $far)"
+$answer = Get-Content $far | Out-String
+if ($answer -notmatch '127\.0\.0\.1 \d+ 127\.0\.0\.1 22022') { throw "Another window took the keys instead of the SSH session: $answer" }
+"The SSH session answered: $answer"
 Set-Front
 $shell.SendKeys('^+u')
 Start-Sleep 6
