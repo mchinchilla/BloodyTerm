@@ -28,6 +28,8 @@ Daily use has only been on macOS with Apple Silicon; the Intel half has only bee
 
 On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH, with a key and with a saved password, to a server on the same machine, also after the connection drops; copying files is tested on x64. Dragging between the panes, and from and to File Explorer, is tested on both, and so are renaming and copying a folder there and back over FTPS. Copying and resuming over FTP is tested on x64.
 
+Telnet is tested there on both, against a server on the same machine: typing, Break, resizing, a cut and a close. The serial port was tried by hand on x64 with two virtual ports joined to each other (com0com), and on ARM64 only with a port that does not exist; never with a real adapter.
+
 Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal: save it in the session.
 
 That needs OpenSSH 8.4 or later; a Windows 10 without updates has an older one. It should work on Linux, but nobody has tried it.

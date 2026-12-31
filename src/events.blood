@@ -972,8 +972,9 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
         }
         .Break => {
             if focus is .Some(i) && a.panes[i].host is .Some(h) && !h.ssh() && !h.sftp() && a.can_cast(i) {
-                if std.os.windows() { let _ = System.line_break(std.bytes.of_str(a.panes[i].retry.mark).view_of()) } else { send(mut r, a.panes[i].id, std.bytes.of_str(LINE_BREAK).view_of()) }
-                toast(mut a, a.t("Break sent"))
+                let ok = true
+                if std.os.windows() { ok = System.line_break(std.bytes.of_str(a.panes[i].retry.mark).view_of()) != 0 } else { send(mut r, a.panes[i].id, std.bytes.of_str(LINE_BREAK).view_of()) }
+                toast(mut a, a.t(if ok { "Break sent" } else { "Only an open telnet or serial session can send it" }))
             }
             else { toast(mut a, a.t("Only an open telnet or serial session can send it")) }
         }

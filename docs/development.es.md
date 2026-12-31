@@ -28,6 +28,8 @@ El uso diario fue sólo en macOS con Apple Silicon; la mitad para Intel sólo se
 
 En Windows, x64 y ARM64, cada cambio se compila, instala, abre, recibe teclas y se conecta por SSH, con clave y con contraseña guardada, a un servidor de la misma máquina, también después de un corte, en forma automática; la copia de archivos se prueba en x64. Arrastrar entre los paneles, y desde y hacia el Explorador de archivos, se prueba en las dos, igual que renombrar y llevar y traer una carpeta por FTPS. Copiar y seguir copias por FTP se prueba en x64.
 
+Telnet se prueba ahí en las dos, contra un servidor de la misma máquina: escribir, Break, cambiar el tamaño, un corte y un cierre. El puerto serie se probó a mano en x64 con dos puertos virtuales conectados entre sí (com0com), y en ARM64 sólo con un puerto que no existe; nunca con un adaptador de verdad.
+
 Nadie lo usó todavía ahí con servidores reales; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal: guardala en la sesión.
 
 Hace falta OpenSSH 8.4 o posterior; un Windows 10 sin actualizar trae uno más viejo. En Linux debería andar, pero nadie lo probó.

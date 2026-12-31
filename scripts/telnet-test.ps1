@@ -86,6 +86,24 @@ Start-Sleep 8
 Get-Shot 'line-bye'
 if (Wait-Heard '^open' 3 1) { throw 'Telnet connected again after the server closed' }
 'Telnet and serial: a closed session stays closed'
+# Closing a pane that is connected, with the program open, ends its connection and its process.
+function Get-Bridges { @(Get-Process bloodyterm -ErrorAction SilentlyContinue | Where-Object Id -NE $p.Id).Count }
+function Close-Pane([string]$what) {
+    if ((Get-Bridges) -lt 1) { throw "There is no process for $what" }
+    Set-Front
+    Send-Chord '^+w'
+    Start-Sleep 2
+    Get-Shot "line-close-$what"
+    foreach ($i in 1..20) { if (-not (Get-Bridges)) { break }; Start-Sleep -Milliseconds 500 }
+    if (Get-Bridges) { throw "Closing the pane of $what left its process" }
+    "Telnet and serial: closing the pane of $what ends it"
+}
+$closed = @(Get-Content $heard | Where-Object { $_ -eq 'closed' }).Count
+Open-Typed 'telnet 127.0.0.1 2323'
+Assert-Heard '^open' 'telnet connects in another tab' 3
+Start-Sleep 1
+Close-Pane 'telnet'
+Assert-Heard '^closed' 'the server notices' ($closed + 1)
 Open-Typed 'telnet 127.0.0.1 2399'
 Start-Sleep 6
 Get-Shot 'line-refused'
@@ -104,6 +122,16 @@ if ($near) {
     Open-Typed "$near 115200"
     Start-Sleep 4
     Get-Shot 'line-busy'
+    # The one that did not open first, and then the one that is using the port.
+    Set-Front
+    Send-Chord '^+w'
+    Start-Sleep 2
+    Close-Pane 'serial'
+    Open-Typed "$near 115200"
+    Start-Sleep 4
+    Send-Line 'otra'
+    'Telnet and serial: the port opens again after closing its pane'
+    Get-Shot 'line-serial-again'
 }
 # The form of a new session shows the kinds.
 Set-Front

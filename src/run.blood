@@ -101,7 +101,7 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
         let bundled = shell is .PowerShell && usable_dir("${r.modules}\\PSReadLine")
         configure_powershell(mut l, a.prefs.suggestions, if bundled { r.modules.clone() } else { "" }, std.sys.Env.var("PSModulePath") ?? "")
     }
-    if host is .Some(h) { l = host_launch(h, a) }
+    if host is .Some(h) { l = host_launch(h, a, id) }
     let retry = Retry {}
     retry.begin(pass_of(l), mark_of(l), note_of(l))
     l.env.push(("TERM_PROGRAM", "bloodyterm"))
@@ -129,26 +129,26 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
 }
 
 /// Cómo se abre `h`, sea del tipo que sea.
-priv fn host_launch(h: Host, a: App) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn host_launch(h: Host, a: App, id: u64) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if h.sftp() { return Launch { program: "sftp", args: sftp_tab_args(h, a.home), env: [] } }
-    if h.ssh() { return ssh_launch(h, a.home, a.data) }
+    if h.ssh() { return ssh_launch(h, a.home, a.data, id) }
     let l = line_launch(h, a.prefs.language)
     if std.os.windows() {
         // La consola puede quedarse con el aviso que en otros sistemas llega por la pantalla.
-        let mark = mark_path(a.data)
+        let mark = mark_path(a.data, id)
         if !mark.is_empty() { l.env.push((MARK_VAR, "\"$mark\"")) }
     }
     l
 }
 
 /// Cómo se abre una sesión remota. La carpeta `~/.ssh` guarda el socket que comparte con los archivos.
-priv fn ssh_launch(h: Host, home: str, data: str) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn ssh_launch(h: Host, home: str, data: str, id: u64) -> Launch needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let dir = std.path.join(home, ".ssh")
     if !usable_dir(dir) && (try std.sys.Fs.create_dir_mode(dir, 0x1C0)).ok() is .None {
         // Sin la carpeta ssh igual conecta; solo se pierde la conexión compartida.
     }
     let env = ask_env(h, data, true)
-    let mark = if std.os.windows() { login_mark(h, home, data) } else { "" }
+    let mark = if std.os.windows() { login_mark(h, home, data, id) } else { "" }
     // Las comillas van en la variable: una ruta puede tener espacios.
     if !mark.is_empty() { env.push((MARK_VAR, "\"$mark\"")) }
     Launch { program: "ssh", args: shell_args(h, home, !mark.is_empty()), env: move env }
@@ -157,18 +157,19 @@ priv fn ssh_launch(h: Host, home: str, data: str) -> Launch needs { std.sys.Fs, 
 priv const MARK_VAR: str = "BLOODYTERM_UP"
 
 /// Un nombre para el archivo que ssh crea al entrar, o vacío si no se puede: esa sesión no se reconecta sola.
-priv fn login_mark(h: Host, home: str, data: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn login_mark(h: Host, home: str, data: str, id: u64) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command("ssh")
     for x in config_args(h, home) { std.sys.arg(mut cmd, x) }
     let .Some(got) = (try std.sys.Process.run(cmd)).ok() else { return "" }
     if runs_own(got.stdout) { return "" }
-    mark_path(data)
+    mark_path(data, id)
 }
 
-priv fn mark_path(data: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+/// Con el panel en el nombre: dos sesiones que se abren juntas pueden caer en la misma hora, y un Break iría a la otra.
+priv fn mark_path(data: str, id: u64) -> str needs { std.sys.Fs, std.sys.Clock } {
     let dir = std.path.join(data, "ask")
     if (try std.sys.Fs.make_dir_all(dir)).ok() is .None { return "" }
-    std.path.join(dir, "up-${std.sys.Clock.now()}")
+    std.path.join(dir, "up-${std.sys.Clock.now()}-$id")
 }
 
 /// La consola de Windows empieza cada programa borrando la pantalla: lo que había sube antes al historial.
@@ -201,7 +202,7 @@ priv fn near_cursor(a: App, i: u64) -> str {
 pub fn reconnect(mut a: App, mut r: Rig, i: u64, auto: bool = false) needs { Sys } {
     a.panes[i].boot.begin(auto)
     let .Some(h) = a.panes[i].host.clone() else { return }
-    let l = host_launch(h, a)
+    let l = host_launch(h, a, a.panes[i].id)
     if std.os.windows() { clear_way(mut a, i) }
     a.panes[i].retry.begin(pass_of(l), mark_of(l), note_of(l))
     a.panes[i].log.say(a.t("Connecting again"))
