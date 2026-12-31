@@ -51,7 +51,13 @@ $shell = New-Object -ComObject WScript.Shell
 # After those questions Windows opens the Start menu, which would take the keys.
 $shell.SendKeys('{ESC}')
 Start-Sleep 2
-if (-not $shell.AppActivate($p.Id)) { 'Windows did not bring BloodyTerm to the front' }
+# The ARM64 machine also opens a window of its own to update WSL, whenever it likes.
+function Set-Front {
+    Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object { "Closing $($_.Name)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+    Start-Sleep 1
+    if (-not $shell.AppActivate($p.Id)) { 'Windows did not bring BloodyTerm to the front' }
+}
+Set-Front
 Start-Sleep 1
 $shell.SendKeys("echo works > `"$mark`"~")
 # The first command of a shell takes long on a slow machine.
@@ -62,23 +68,27 @@ if (-not (Test-Path $mark)) { Get-Process | Where-Object MainWindowHandle | Form
 "Typed text reached the shell: $(Get-Content $mark)"
 # Connect from the program, run something on the other side, and open its files.
 $far = "$HOME\bt-ssh-mark.txt"
+Set-Front
 $shell.SendKeys('^+n')
 Start-Sleep 2
 $shell.SendKeys('bt-trial')
 Start-Sleep 1
 $shell.SendKeys('~')
 Start-Sleep 8
+Set-Front
 $shell.SendKeys('echo works > bt-ssh-mark.txt~')
 foreach ($i in 1..20) { if (Test-Path $far) { break }; Start-Sleep 1 }
 Start-Sleep 1
 Get-Shot 'ssh'
 if (-not (Test-Path $far)) { throw 'What was typed did not reach the SSH session' }
 "The SSH session answered: $(Get-Content $far)"
+Set-Front
 $shell.SendKeys('^+u')
 Start-Sleep 6
 Get-Shot 'files'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
+Set-Front
 $shell.SendKeys('^,')
 Start-Sleep 3
 Get-Shot 'settings'
