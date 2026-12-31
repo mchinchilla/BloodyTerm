@@ -237,7 +237,7 @@ priv fn draw_form_field(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
         let st = v.style(ui.Style { bg: .Some(ink(if on { a.look.bg } else { a.look.control })), radius: a.look.r_small, clip_children: true })
         v.row("f", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             let room = w - 190.0
-            if on { draw_input(a, mut v, shown, hint, 13.0, room) } else {
+            if on { draw_input(a, mut v, shown, hint, a.look.font, room) } else {
                 let empty = a.form.vals[i].is_empty()
                 let x = txt(mut v, if empty { a.look.faint } else { a.look.text }, a.look.font, UI_REGULAR)
                 v.text("x", clip(mut v, if empty { hint } else { shown }, ui.Font.sized(a.look.font, UI_REGULAR), room), x)

@@ -10,6 +10,7 @@ pub const BUTTON_H: f32 = 26.0
 pub const BUTTON_Y: f32 = 7.0
 /// Centro de los tres botones de macOS, con la barra compacta.
 pub const LIGHTS_Y: f32 = 20.0
+pub const LIGHTS_END: f32 = 72.0
 
 pub struct Pane {
     pub id: u64,
@@ -212,6 +213,8 @@ pub struct App {
     pub ui_fonts: Vec<str>,
     /// Lo que giró la rueda sin llegar a una fila.
     pub wheel: f32,
+    /// Los tres botones de macOS: la altura de su centro y dónde terminan.
+    pub lights: (f32, f32),
     pub section: Section,
     /// Campo de la configuración que se está escribiendo; el texto va en `query`.
     pub field: Option<Field>,
@@ -311,7 +314,7 @@ pub struct TopBar {
 
 pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
     // Lo que ocupan los botones de la ventana a cada lado.
-    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0 * 100.0 / a.prefs.zoom.to_f32()), .MacOs => (80.0 * 100.0 / a.prefs.zoom.to_f32(), 8.0), _ => (8.0, 8.0) }
+    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0 * 100.0 / a.prefs.zoom.to_f32()), .MacOs => ((a.lights.1 + 8.0) * 100.0 / a.prefs.zoom.to_f32(), 8.0), _ => (8.0, 8.0) }
     let menu_x = std.f32.max(left + BUTTON_W * 3.0, a.win_w - right - BUTTON_W)
     let gear_x = menu_x - BUTTON_W - 2.0
     let files_x = gear_x - BUTTON_W - 2.0
@@ -322,7 +325,7 @@ pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
     let count = std.num.min(n, std.num.max<u64>(1, std.f32.floor(room / tab_w + 0.01).to_u64()))
     let first: u64 = if a.active >= count { a.active + 1 - count } else { 0 }
     // Los botones de macOS no se agrandan con la interfaz: el dibujo de al lado sigue su altura.
-    let toggle_y = if os is .MacOs { std.f32.max(0.0, std.f32.min(TOP_H - BUTTON_H, LIGHTS_Y * 100.0 / a.prefs.zoom.to_f32() - BUTTON_H / 2.0)) } else { BUTTON_Y }
+    let toggle_y = if os is .MacOs { std.f32.max(0.0, std.f32.min(TOP_H - BUTTON_H, a.lights.0 * 100.0 / a.prefs.zoom.to_f32() - BUTTON_H / 2.0)) } else { BUTTON_Y }
     TopBar { toggle_x: left, toggle_y, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, files_x, gear_x, menu_x }
 }
 

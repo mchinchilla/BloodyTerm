@@ -55,8 +55,18 @@ uint64_t bt_fonts(int32_t fixed, uint8_t *out, size_t cap) {
 }
 
 // La barra compacta mide casi lo mismo que la de pestañas, así que los tres botones quedan en su misma línea.
-void bt_compact_bar(void) {
+// Devuelve en puntos la altura de su centro (`out[0]`) y dónde termina el último (`out[1]`): cambian según la versión de macOS.
+void bt_compact_bar(float *out, size_t n) {
     @autoreleasepool {
-        for (NSWindow *w in NSApp.windows) if (w.toolbar) w.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+        for (NSWindow *w in NSApp.windows) {
+            if (!w.toolbar) continue;
+            w.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+            [w layoutIfNeeded];
+            NSButton *b = [w standardWindowButton:NSWindowZoomButton];
+            if (!b || n < 2) continue;
+            NSRect r = [b convertRect:b.bounds toView:nil];
+            out[0] = (float)(w.frame.size.height - NSMidY(r));
+            out[1] = (float)NSMaxX(r);
+        }
     }
 }

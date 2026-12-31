@@ -165,7 +165,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let sh = ui.Window.open(w, h, "BloodyTerm", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 260.0 })
     if !sh.is_open() { return 1 }
     let hwnd = own_window()
-    System.compact_bar()
+    let lights = place_lights()
     let fonts = font_dir(app_dir(home))
     // Los paquetes MSIX son de solo lectura y traen los módulos al lado de la app.
     let modules = std.path.join(app_dir(home), "modules")
@@ -190,7 +190,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let aliases = config_aliases((try std.sys.Fs.read_text("$home/.ssh/config")).ok() ?? "")
     let a = App {
         veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac,
-        prefs: move prefs, look, fonts: [], ui_fonts: [], wheel: 0.0, section: .Appearance, field: .None, capture: .None,
+        prefs: move prefs, look, fonts: [], ui_fonts: [], wheel: 0.0, lights, section: .Appearance, field: .None, capture: .None,
         win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, hosts: move hosts, buttons: move buttons, data: data.clone(), aliases: move aliases, form: HostForm {}, files: Files {}, script: Script.new(), tape: Tape.new(), scripts: list_scripts(data), closed: [], dirs: [], dirs_for: "", overlay: .None, files_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, skip_notes: load_skips(skips_path(data)), hits: [],
         find: .None, font, metrics, faces, now: std.sys.Clock.now(),
         toast: "", toast_until: 0, pending: [], dirty: true,

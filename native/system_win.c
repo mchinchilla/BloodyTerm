@@ -41,4 +41,4 @@ uint64_t bt_fonts(int32_t fixed, uint8_t *out, size_t cap) {
     return l.used;
 }
 
-void bt_compact_bar(void) {}
+void bt_compact_bar(float *out, size_t n) { (void)out; (void)n; }

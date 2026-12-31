@@ -224,7 +224,7 @@ pub fn draw_modes(a: App, mut v: ui.View<Msg>, seen: f32, paths: Vec<str>) {
                 v.row("num", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center }) { mut v =>
                     v.row("l", ui.Box { w: .Fixed { pt: 100.0 }, h: .Hug }) { mut v => v.text("t", a.t("As a number"), b) }
                     let box = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radius: a.look.r_small, clip_children: true })
-                    v.row("f", ui.Box { style: box, w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 32.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => draw_input(a, mut v, a.query, "", 13.0, 66.0) }
+                    v.row("f", ui.Box { style: box, w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 32.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => draw_input(a, mut v, a.query, "", a.look.font, 66.0) }
                 }
             }
             if m.dirs > 0 {
