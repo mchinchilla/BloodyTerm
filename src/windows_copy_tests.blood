@@ -1,0 +1,96 @@
+/// Lo mismo que `sftp_tests` y `resume_tests`, en Windows: acá un archivo abierto no se puede pisar ni borrar, y las rutas
+/// van con barra invertida. El servidor es el `sftp-server` de OpenSSH que trae Git, que ve los discos como `C:/`.
+namespace bloodyterm
+
+priv const GIT: str = "C:\\Program Files\\Git\\usr"
+
+/// La carpeta de prueba, como se la nombra de este lado y del otro.
+priv fn sides(dir: str) -> (str, str) { (dir.clone(), std.text.replace(dir, "\\", "/")) }
+
+priv fn git_server() -> Sftp needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { Fault } {
+    let env = with_env([("PATH", "$GIT\\bin;${std.sys.Env.var("PATH") ?? ""}")])
+    let s = Sftp.start("$GIT\\lib\\ssh\\sftp-server.exe", [], env.view_of())?
+    let r: Result<(), Fault> = try s.hello()
+    match move r { .Ok(_) => s, .Err(f) => { Sftp.abort(move s); fail f } }
+}
+
+@target(os: "windows")
+test "en Windows subir, bajar y reemplazar deja los mismos bytes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (d, far) = sides(tmp.path())
+        let s = git_server()?
+        defer Sftp.abort(move s)
+        s.make_dir("$far/remoto")?
+        for n in [0u64, 1, 32_768, 1_300_001] {
+            let data = noise(n)
+            std.sys.Fs.write("$d\\local", data.clone())?
+            let _ = s.put("$d\\local", "$far/remoto/f$n", false) { _, _ => true }?
+            let _ = s.get("$far/remoto/f$n", "$d\\vuelta$n", false) { _, _ => true }?
+            assert std.sys.Fs.read("$d\\vuelta$n")? == data
+        }
+        let (list, hidden) = s.list("$far/remoto")?
+        assert list.len() == 4 && hidden == 0
+        // Sobre algo que ya está: sin permiso no se toca, con permiso queda lo nuevo, de los dos lados.
+        std.sys.write_text("$d\\nuevo", "nuevo")?
+        std.sys.write_text("$d\\viejo", "viejo")?
+        std.sys.write_text("$d\\remoto\\viejo", "viejo")?
+        assert (try s.put("$d\\nuevo", "$far/remoto/viejo", false) { _, _ => true }) == .Err(.Exists)
+        assert (try s.get("$far/nuevo", "$d\\viejo", false) { _, _ => true }) == .Err(.Exists)
+        let _ = s.put("$d\\nuevo", "$far/remoto/viejo", true) { _, _ => true }?
+        let _ = s.get("$far/nuevo", "$d\\viejo", true) { _, _ => true }?
+        assert std.sys.Fs.read_text("$d\\remoto\\viejo")? == "nuevo" && std.sys.Fs.read_text("$d\\viejo")? == "nuevo"
+        s.move_to("$far/remoto/viejo", "$far/remoto/otro")?
+        assert (try s.move_to("$far/remoto/otro", "$far/remoto/f1")) is .Err(.Remote { .. })
+        s.remove("$far/remoto/otro")?
+        assert !std.sys.Fs.exists("$d\\remoto\\otro")?
+    }
+}
+
+@target(os: "windows")
+test "en Windows una copia cortada sigue donde quedó" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (d, far) = sides(tmp.path())
+        let data = noise(BIG)
+        std.sys.Fs.write("$d\\origen", data.clone())?
+        set_date("$d\\origen", WHEN)?
+        let s = git_server()?
+        defer Sftp.abort(move s)
+        for up in [true, false] {
+            let to: str = if up { "$far/subido" } else { "$d\\bajado" }
+            let (part, _) = part_name(to, BIG, WHEN)
+            std.sys.Fs.write(part, data.slice(0, 2_500_000))?
+            assert copied(mut s, if up { "$d\\origen" } else { "$far/origen" }, to, up)? == resume_from(2_500_000, BIG)
+            assert std.sys.Fs.read(to)? == data && !std.sys.Fs.exists(part)?
+            assert secs_of(stat_real(to)?.modified) == WHEN
+        }
+    }
+}
+
+@target(os: "windows")
+test "en Windows una carpeta va, vuelve y se borra" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (d, far) = sides(tmp.path())
+        std.sys.Fs.make_dir_all("$d\\a\\uno\\dos")?
+        std.sys.Fs.make_dir_all("$d\\a\\vacia")?
+        std.sys.write_text("$d\\a\\ñandú.txt", "1")?
+        std.sys.write_text("$d\\a\\uno\\dos\\z", "2")?
+        let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let s = git_server()?
+        defer Sftp.abort(move s)
+        s.copy_tree("$d\\a", "$far/subida", true, { move n => let _ = news.send(move n) }, { => true })?
+        s.copy_tree("$far/subida", "$d\\bajada", false, { move n => let _ = news.send(move n) }, { => true })?
+        let (clashes, skipped) = told(news)
+        assert clashes == 0 && skipped.is_empty()
+        assert std.sys.Fs.read_text("$d\\bajada\\ñandú.txt")? == "1" && std.sys.Fs.read_text("$d\\bajada\\uno\\dos\\z")? == "2"
+        assert std.sys.Fs.exists("$d\\bajada\\vacia")?
+        s.erase(["$far/subida"], { move n => let _ = news.send(move n) }, { => true })?
+        assert !std.sys.Fs.exists("$d\\subida")? && std.sys.Fs.exists("$d\\a\\uno\\dos\\z")?
+    }
+}
