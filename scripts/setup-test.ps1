@@ -289,6 +289,7 @@ foreach ($at in @(50, 171), @(747, 239)) {
 }
 Get-Shot 'fonts'
 Stop-Process -Id $p.Id
+if ($no) { Remove-Item $no }
 Stop-Service sshd
 Remove-LocalUser bt-saved
 foreach ($name in '127.0.0.1', 'localhost') { cmdkey "/delete:BloodyTerm:bt-saved@${name}:22022" }

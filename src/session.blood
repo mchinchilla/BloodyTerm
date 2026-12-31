@@ -160,7 +160,8 @@ pub fn rename_file(mut a: App, p: Place, from: str, name: str) needs { Sys } {
     if !plain_name(name) { toast(mut a, a.t("That name is not valid")); return }
     a.files.fresh_start()
     if p is .Remote { a.files.queue.push(.Rename { from: from.clone(), to: remote_join(remote_parent(from), name) }); return }
-    let to = std.path.join(above(from), name)
+    let up = above(from)
+    let to = std.path.join(if up.is_empty() { a.files.near.dir } else { up }, name)
     // En macOS "a" y "A" son el mismo archivo: cambiar solo mayúsculas no pisa nada.
     let there = (try std.sys.Fs.lstat(to)).ok()
     let same = there is .Some(x) && (try std.sys.Fs.lstat(from)).ok() is .Some(y) && x.inode == y.inode && x.dev == y.dev && fold(name) == fold(base_name(from))
