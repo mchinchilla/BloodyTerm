@@ -40,7 +40,7 @@ Set-Content "$data\sshd_config" 'Port 22022', 'ListenAddress 127.0.0.1', 'Passwo
 Copy-Item "$ssh\bt-user.pub" "$data\administrators_authorized_keys"
 icacls "$data\administrators_authorized_keys" /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
 Start-Service sshd
-Add-Content "$ssh\config" 'Host bt-trial', '  HostName 127.0.0.1', '  Port 22022', "  User $env:USERNAME", "  IdentityFile $("$ssh\bt-user".Replace('\', '/'))", '  StrictHostKeyChecking accept-new'
+Add-Content "$ssh\config" 'Host bt-trial', '  HostName 127.0.0.1', '  Port 22022', "  User $env:USERNAME", "  IdentityFile $("$ssh\bt-user".Replace('\', '/'))", '  StrictHostKeyChecking accept-new', 'Host bt-code', '  HostName 127.0.0.1', '  Port 22022', "  User $env:USERNAME", "  IdentityFile $("$ssh\bt-user".Replace('\', '/'))", '  RequestTTY no', '  RemoteCommand cmd'
 $said = cmd /c 'ssh -o BatchMode=yes bt-trial echo hello 2>&1' | Out-String
 "Plain ssh says: $said"
 if ($said -notmatch 'hello') { throw 'The SSH server of the trial does not work' }
@@ -241,7 +241,6 @@ function Stop-Sessions {
     $main = (Get-CimInstance Win32_Service -Filter "Name='sshd'").ProcessId
     foreach ($q in Get-Process sshd, sshd-session -ErrorAction SilentlyContinue) { if ($q.Id -ne $main) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue } }
 }
-function Get-Client { @(Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" | Where-Object CommandLine -Match 'bt-saved') }
 function Test-Back([string]$file) {
     foreach ($i in 1..50) { if ((Get-Entered 'Accepted') -gt $entered) { break }; Start-Sleep 1 }
     Start-Sleep 5
@@ -263,12 +262,17 @@ function Test-Back([string]$file) {
 }
 $script:last = Get-Content 'C:\Users\bt-saved*\zz-good.txt' | Out-String
 $wrong = Get-Entered 'Failed'
-"ssh runs with: $((Get-Client).CommandLine)"
 $entered = Get-Entered 'Accepted'
 Stop-Sessions
 Start-Sleep -Milliseconds 700
 Get-Shot 'drop-said'
 Test-Back 'drop-cut'
+# What was on the screen before the cut has to be in the history.
+[void][Native.Mouse]::SetCursorPos(600, 300)
+Start-Sleep -Milliseconds 300
+foreach ($i in 1..8) { [Native.Mouse]::mouse_event(0x800, 0, 0, 120, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
+Start-Sleep 1
+Get-Shot 'drop-history'
 $entered = Get-Entered 'Accepted'
 Stop-Service sshd -Force
 Stop-Sessions
@@ -276,15 +280,41 @@ Start-Sleep 12
 Get-Shot 'drop-refused'
 Start-Service sshd
 Test-Back 'drop-server'
-$entered = Get-Entered 'Accepted'
+# Logging out with 255, the code of a dropped connection. Windows' server loses the code of a session with a terminal, so this one has none.
+function Get-Code { @(Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" | Where-Object CommandLine -Match 'bt-code') }
 Set-Front
-$shell.SendKeys('exit 255~')
-Start-Sleep 12
-Get-Shot 'drop-exit'
-if ((Get-Client).Count -or (Get-Entered 'Accepted') -ne $entered) { throw 'It connected again after logging out with 255' }
-'Stayed out after logging out with 255'
+Send-Chord '^+n'
+Start-Sleep 2
+$shell.SendKeys('bt-code')
+Start-Sleep 1
 $shell.SendKeys('~')
-Test-Back 'drop-enter'
+Start-Sleep 8
+if (-not (Get-Code).Count) { Get-Shot 'drop-code'; throw 'The session bt-code did not open' }
+foreach ($try in 1..2) {
+    Set-Front
+    $shell.SendKeys('exit 255~')
+    foreach ($i in 1..10) { if (-not (Get-Code).Count) { break }; Start-Sleep 1 }
+    if (-not (Get-Code).Count) { break }
+}
+foreach ($i in 1..10) { if ((Get-Code).Count) { Get-Shot 'drop-exit'; throw 'It connected again after logging out with 255, or never left' }; Start-Sleep 1 }
+Get-Shot 'drop-exit'
+'Stayed out after logging out with 255'
+Set-Front
+$shell.SendKeys('~')
+foreach ($i in 1..15) { if ((Get-Code).Count) { break }; Start-Sleep 1 }
+Start-Sleep 5
+Get-Shot 'drop-enter'
+# If the tab had closed instead of waiting, Enter would have opened nothing.
+if (-not (Get-Code).Count) { throw 'Enter did not connect again' }
+'Enter connected again'
+foreach ($try in 1..2) {
+    Set-Front
+    $shell.SendKeys('exit 0~')
+    foreach ($i in 1..10) { if (-not (Get-Code).Count) { break }; Start-Sleep 1 }
+    if (-not (Get-Code).Count) { break }
+}
+Start-Sleep 2
+Get-Shot 'drop-closed'
 if ((Get-Entered 'Failed') -ne $wrong) { throw 'A password was rejected while reconnecting' }
 Set-Front
 Send-Chord '^+u'
