@@ -152,6 +152,7 @@ Test-Saved 'zz-good' {}
 Set-Front
 $shell.SendKeys('^+u')
 Start-Sleep 8
+Set-Front
 Get-Shot 'zz-good-files'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
@@ -169,12 +170,14 @@ Test-Saved 'zz-wrong' {
 Set-Front
 $shell.SendKeys('^+u')
 Start-Sleep 10
+Set-Front
 Get-Shot 'zz-wrong-files'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1
 Set-Front
 $shell.SendKeys('^+u')
 Start-Sleep 6
+Set-Front
 Get-Shot 'files'
 $shell.SendKeys('{ESC}')
 Start-Sleep 1

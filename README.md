@@ -11,7 +11,7 @@ It started from [Vein](https://github.com/DevModee/Vein), by DevModee (MIT), whi
 **Download:** [latest release](https://github.com/mchinchilla/BloodyTerm/releases/latest).
 
 - **macOS 15 or later**: `macos-arm64.dmg` for Apple Silicon, or `macos-universal.dmg`, which also runs on Intel. Signed and notarized by Apple.
-- **Windows 10 or 11**: `windows-x64-setup.exe`, or `windows-arm64-setup.exe` for ARM processors. They install for your user, without administrator rights. They are not signed yet, so Windows may show "Windows protected your PC": "More info", then "Run anyway". Windows is new and does less: no Telnet, serial port, FTP, scripts, saved passwords or automatic reconnection.
+- **Windows 10 or 11**: `windows-x64-setup.exe`, or `windows-arm64-setup.exe` for ARM processors. They install for your user, without administrator rights. They are not signed yet, so Windows may show "Windows protected your PC": "More info", then "Run anyway". Windows is new and does less: no Telnet, serial port, FTP, scripts or automatic reconnection.
 
 ![Two panes of an SSH session, with saved sessions on the left and command buttons below](docs/screenshots/terminal-en.png)
 
@@ -46,7 +46,7 @@ It started from [Vein](https://github.com/DevModee/Vein), by DevModee (MIT), whi
 - **Permissions**: shown in the list and changed with checkboxes or with the number, on both sides and on several files at once. With different files, what you do not touch stays as it was in each one. It does not follow links, and it keeps setuid, setgid and sticky; if the server removes them, it says so. For a folder you can choose whether to change only the folder or everything inside too, and then whether that means everything, only folders or only files. Applied to everything, a file only gets execute if someone already had it, like the `X` in `chmod`. If you stop it halfway, it warns that a part has already changed.
 - **Browsing while copying**: you can go into other folders on the server and add copies without waiting. It uses a second connection, opened only if you browse during a copy and closed when it ends. If the server does not accept another one, it says so and the folder opens when the current copy ends; it does not try again until you reconnect. Creating folders, renaming, deleting and changing permissions on the server wait their turn in the queue.
 - Copies keep the date of the original. When a folder is copied again, files with the same size and date are skipped, and it only asks about the different ones. If a server does not allow setting the date, BloodyTerm writes down which date each uploaded file ended up with, in the `dates` folder of its data, and only copies it again if it changed on either side. If the server does not even report the date, everything is copied every time.
-- **Saved passwords**: optional, in the macOS Keychain. With one saved, the terminal and the files connect with one click.
+- **Saved passwords**: optional, in the macOS Keychain or Windows Credential Manager. With one saved, the terminal and the files connect with one click.
 
 ## What is missing
 
@@ -72,8 +72,8 @@ It started from [Vein](https://github.com/DevModee/Vein), by DevModee (MIT), whi
 
 - FTPS uses the system's `libcurl`, with TLS 1.2: with 1.3 it cannot reuse the session, and many servers require that. It only uses 1.3 if the server accepts nothing else.
 - SSH encryption and authentication are done by the **system's OpenSSH**, not by Blood: Blood's cryptography has not been audited yet. Your agent, your keys, `known_hosts` and `~/.ssh/config` all apply.
-- Saved passwords go to the macOS Keychain (on Linux, to Secret Service with `secret-tool`, untested), never to `hosts.json` or to a process's arguments. ssh receives them through `SSH_ASKPASS`, and only if that user on that host asks: a jump host, a one-time code or the fingerprint of a new host are never answered automatically. It is tried once per connection; if it is wrong, the terminal asks.
-- Another program running as your user could ask the Keychain for that password. An SSH key with a passphrase is still safer.
+- Saved passwords go to the macOS Keychain or Windows Credential Manager (on Linux, to Secret Service with `secret-tool`, untested), never to `hosts.json` or to a process's arguments. ssh receives them through `SSH_ASKPASS`, and only if that user on that host asks: a jump host, a one-time code or the fingerprint of a new host are never answered automatically. It is tried once per connection; if it is wrong, the terminal asks.
+- Another program running as your user could ask the Keychain or Credential Manager for that password. On Windows nothing warns you when it happens. An SSH key with a passphrase is still safer.
 - Without a saved password, SSH asks for it in the terminal, and the file view uses that already open connection through a socket in `~/.ssh/bt-*` that lasts one minute after the last session closes.
 - If you did not save it, open its terminal first and the files afterwards.
 
@@ -115,7 +115,7 @@ Before sending a change:
 
 The copy, resume and synchronize tests can also run against an FTP server; it is explained in `src/sftp_tests.blood`.
 
-Daily use has only been on macOS with Apple Silicon; the Intel half has only been tried under Rosetta. On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH with a key to a server on the same machine; copying files is tested on x64. Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal. It should work on Linux, but nobody has tried it.
+Daily use has only been on macOS with Apple Silicon; the Intel half has only been tried under Rosetta. On Windows, x64 and ARM64, every change is built, installed, opened, typed in and connected over SSH, with a key and with a saved password, to a server on the same machine; copying files is tested on x64. Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal: save it in the session. That needs OpenSSH 8.4 or later; a Windows 10 without updates has an older one. It should work on Linux, but nobody has tried it.
 
 ## Adding a language
 

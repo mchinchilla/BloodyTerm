@@ -125,8 +125,11 @@ priv fn draw_offline(a: App, mut v: ui.View<Msg>, w: f32) {
         let m = txt(mut v, a.look.muted, a.look.font - 1.0, MONO)
         v.text("m", clip(mut v, a.t(a.files.trouble), ui.Font.sized(a.look.font - 1.0, MONO), w - 40.0), m)
         let n = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
-        v.text("n1", a.t("If it needs a password, save it in the session or sign in from its terminal."), n)
-        v.text("n2", a.t("Then try again: both share the same connection."), n)
+        // En Windows ssh no comparte la conexión: entrar por la terminal no alcanza.
+        if std.os.windows() { v.text("n1", a.t(FTP_NO_PASSWORD), n) } else {
+            v.text("n1", a.t("If it needs a password, save it in the session or sign in from its terminal."), n)
+            v.text("n2", a.t("Then try again: both share the same connection."), n)
+        }
         v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
             button(a, mut v, "term", a.t("Open its terminal"), true, .FileTerminal)
             button(a, mut v, "again", a.t("Try again"), false, .FileReload)

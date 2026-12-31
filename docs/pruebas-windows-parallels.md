@@ -10,9 +10,10 @@ Lista de lo que hay que probar en la Mac mini, en la máquina virtual de Windows
 | Instalar, abrir, escribir en la terminal, desinstalar | Sí | Sí |
 | Subir, bajar, reemplazar, renombrar, borrar, carpetas, seguir una copia cortada (`src/windows_copy_tests.blood`) | Sí, contra el `sftp-server` de Git | No corre ahí |
 | Conectarse por SSH desde BloodyTerm y ver los archivos | Sí, con clave y contra el OpenSSH de Windows | Sí, igual que en x64 |
+| SSH y archivos con contraseña guardada, y qué pasa si está mal | Sí, contra el OpenSSH de Windows | Sí, igual que en x64 |
 | SSH y archivos contra un servidor Linux real | **Falta** | **Falta** |
 
-En Windows todavía no hay Telnet, puerto serie, FTP, scripts, contraseñas guardadas ni reconexión automática: que no estén no es una falla.
+En Windows todavía no hay Telnet, puerto serie, FTP, scripts ni reconexión automática: que no estén no es una falla.
 
 ## Antes de empezar
 
@@ -37,11 +38,11 @@ En Windows todavía no hay Telnet, puerto serie, FTP, scripts, contraseñas guar
    gh run download NÚMERO -R mchinchilla/BloodyTerm -n setup-arm64
    ```
 
-   Anotar el número de la corrida y el commit. El instalador puede seguir diciendo 0.1.2 aunque traiga cambios posteriores.
+   Anotar el número de la corrida y el commit. El número de versión sólo cambia al publicar: puede ser el mismo aunque traiga cambios posteriores.
 
 4. **Un servidor Linux de prueba** con una cuenta que entre con clave y otra que entre con contraseña. Usar una carpeta nueva y vacía para las copias; nunca una con datos que importen.
 
-> **`scripts/setup-test.ps1` es para máquinas descartables.** Reemplaza la configuración y las claves del servidor OpenSSH de Windows, agrega un equipo a `~/.ssh/config`, cierra procesos y al final desinstala BloodyTerm. En esta máquina virtual sólo se corre con la instantánea hecha, y volviendo a ella al terminar.
+> **`scripts/setup-test.ps1` es para máquinas descartables.** Reemplaza la configuración y las claves del servidor OpenSSH de Windows, agrega un equipo a `~/.ssh/config`, crea y borra una cuenta de Windows (`bt-saved`), cierra procesos y al final desinstala BloodyTerm. En esta máquina virtual sólo se corre con la instantánea hecha, y volviendo a ella al terminar.
 
 ## Pruebas
 
@@ -78,6 +79,10 @@ De cada una: anotar si pasó, y si no, qué se esperaba, qué pasó y una captur
 - [ ] Un servidor nuevo muestra su huella y pregunta antes de seguir.
 - [ ] Conectar con contraseña: la pide en la terminal y no la muestra.
 - [ ] Una contraseña equivocada da un error claro y no cierra el programa.
+- [ ] Guardar la contraseña en la sesión: conecta sin preguntar, y también después de cerrar y abrir el programa. En el Administrador de credenciales, Credenciales de Windows, aparece como `BloodyTerm:usuario@equipo:puerto`.
+- [ ] Guardar una equivocada: se prueba una sola vez y después pregunta en la terminal.
+- [ ] Con la contraseña guardada y un servidor nuevo, la huella se pregunta igual en la terminal.
+- [ ] "Olvidar contraseña" y borrar la sesión la quitan del Administrador de credenciales.
 - [ ] Una sesión con túnel: el puerto local responde.
 - [ ] A través de un equipo de salto.
 - [ ] Cortar la red de la máquina virtual con la sesión abierta: avisa que terminó y Enter vuelve a conectar.
@@ -86,6 +91,7 @@ De cada una: anotar si pasó, y si no, qué se esperaba, qué pasó y una captur
 ### 5. Archivos, contra el servidor Linux
 
 - [ ] En una sesión con clave, la vista de archivos muestra los dos lados.
+- [ ] En una sesión con contraseña guardada, también. Con una equivocada lo dice y no se queda esperando.
 - [ ] En una sesión con contraseña escrita a mano **no** puede entrar, porque en Windows OpenSSH no comparte la conexión. Tiene que decirlo con un mensaje que se entienda, sin quedarse esperando.
 - [ ] Subir y bajar: un archivo vacío, uno chico y uno de más de 100 MB. Comparar las sumas:
 

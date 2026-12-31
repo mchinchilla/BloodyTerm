@@ -67,4 +67,5 @@ test "la contraseña nunca va en los argumentos y sin ella no se pregunta" {
     h.secret = true
     assert !sftp_args(h, "/h").contains("BatchMode=yes") && sftp_args(h, "/h").contains("NumberOfPasswordPrompts=1")
     assert sftp_args(h, "/h", false).contains("ControlPath=none") != std.os.windows()
+    assert sftp_args(h, "/h").contains("ConnectTimeout=15") != std.os.windows()
 }

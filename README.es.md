@@ -11,7 +11,7 @@ Parte de [Vein](https://github.com/DevModee/Vein), de DevModee (MIT), de donde s
 **Descargar:** [última versión](https://github.com/mchinchilla/BloodyTerm/releases/latest).
 
 - **macOS 15 o posterior**: `macos-arm64.dmg` para Apple Silicon, o `macos-universal.dmg`, que también corre en Intel. Firmadas y notarizadas por Apple.
-- **Windows 10 u 11**: `windows-x64-setup.exe`, o `windows-arm64-setup.exe` para procesadores ARM. Se instalan para tu usuario, sin permisos de administrador. Todavía no están firmados, así que Windows puede mostrar "Windows protegió su PC": "Más información" y después "Ejecutar de todas formas". Windows es nuevo y hace menos: no hay Telnet, puerto serie, FTP, scripts, contraseñas guardadas ni reconexión automática.
+- **Windows 10 u 11**: `windows-x64-setup.exe`, o `windows-arm64-setup.exe` para procesadores ARM. Se instalan para tu usuario, sin permisos de administrador. Todavía no están firmados, así que Windows puede mostrar "Windows protegió su PC": "Más información" y después "Ejecutar de todas formas". Windows es nuevo y hace menos: no hay Telnet, puerto serie, FTP, scripts ni reconexión automática.
 
 ![Dos paneles de una sesión SSH, con las sesiones guardadas a la izquierda y los botones abajo](docs/screenshots/terminal-es.png)
 
@@ -46,7 +46,7 @@ Parte de [Vein](https://github.com/DevModee/Vein), de DevModee (MIT), de donde s
 - **Permisos**: se ven en la lista y se cambian con casillas o con el número, en los dos lados y en varios archivos a la vez. Con archivos distintos, lo que no tocás queda como estaba en cada uno. No sigue enlaces, y conserva setuid, setgid y sticky; si el servidor los saca, avisa. En una carpeta podés elegir si cambia sólo ella o también todo lo de adentro, y ahí si va a todo, sólo a las carpetas o sólo a los archivos. Aplicado a todo, a un archivo sólo se le da ejecutar si alguien ya podía, como la `X` de `chmod`. Si lo detenés a la mitad, avisa que una parte ya cambió.
 - **Navegar mientras copia**: podés entrar en otras carpetas del servidor y agregar copias sin esperar. Usa una segunda conexión, que se abre sólo si navegás durante una copia y se cierra al terminar. Si el servidor no acepta otra, avisa y la carpeta se abre cuando termina la copia en curso; no vuelve a intentarlo hasta reconectar. Crear carpetas, renombrar, borrar y cambiar permisos en el servidor esperan su turno en la cola.
 - Las copias conservan la fecha del original. Al copiar otra vez una carpeta se saltan los archivos con igual tamaño y fecha, y sólo se pregunta por los distintos. Si un servidor no deja poner la fecha, BloodyTerm anota con cuál quedó cada archivo que subió, en la carpeta `dates` de los datos, y sólo lo vuelve a copiar si cambió de algún lado. Si el servidor ni siquiera dice la fecha, copia todo cada vez.
-- **Contraseñas guardadas**: opcionales, en el Llavero de macOS. Con una guardada, la terminal y los archivos se conectan con un clic.
+- **Contraseñas guardadas**: opcionales, en el Llavero de macOS o el Administrador de credenciales de Windows. Con una guardada, la terminal y los archivos se conectan con un clic.
 
 ## Qué falta
 
@@ -72,8 +72,8 @@ Parte de [Vein](https://github.com/DevModee/Vein), de DevModee (MIT), de donde s
 
 - FTPS usa la `libcurl` del sistema, con TLS 1.2: con 1.3 no puede reutilizar la sesión, y muchos servidores lo exigen. Sólo usa 1.3 si el servidor no acepta otra cosa.
 - El cifrado y la autenticación de SSH los hace el **OpenSSH del sistema**, no Blood: la criptografía de Blood todavía no está auditada. Valen tu agente, tus claves, `known_hosts` y `~/.ssh/config`.
-- Las contraseñas guardadas van al Llavero de macOS (en Linux, a Secret Service con `secret-tool`, sin probar), nunca a `hosts.json` ni a los argumentos de un proceso. ssh las recibe por `SSH_ASKPASS`, y sólo si las pide ese usuario en ese equipo: ni un equipo de salto, ni un código de un solo uso, ni la huella de un equipo nuevo se contestan solos. Se prueba una vez por conexión; si está mal, se pregunta en la terminal.
-- Otro programa que corra con tu usuario podría pedirle esa contraseña al Llavero. Una clave SSH con frase sigue siendo más segura.
+- Las contraseñas guardadas van al Llavero de macOS o al Administrador de credenciales de Windows (en Linux, a Secret Service con `secret-tool`, sin probar), nunca a `hosts.json` ni a los argumentos de un proceso. ssh las recibe por `SSH_ASKPASS`, y sólo si las pide ese usuario en ese equipo: ni un equipo de salto, ni un código de un solo uso, ni la huella de un equipo nuevo se contestan solos. Se prueba una vez por conexión; si está mal, se pregunta en la terminal.
+- Otro programa que corra con tu usuario podría pedirle esa contraseña al Llavero o al Administrador de credenciales. En Windows nada te avisa cuando pasa. Una clave SSH con frase sigue siendo más segura.
 - Sin contraseña guardada, SSH la pide en la terminal, y la vista de archivos usa esa conexión ya iniciada mediante un socket en `~/.ssh/bt-*` que dura un minuto después de cerrar la última sesión.
 - Si no la guardaste, abrí primero su terminal y después los archivos.
 
@@ -115,7 +115,7 @@ Antes de mandar un cambio:
 
 Las pruebas de copiar, seguir y sincronizar también pueden correr contra un servidor FTP; está explicado en `src/sftp_tests.blood`.
 
-El uso diario fue sólo en macOS con Apple Silicon; la mitad para Intel sólo se probó con Rosetta. En Windows, x64 y ARM64, cada cambio se compila, instala, abre, recibe teclas y se conecta por SSH con clave a un servidor de la misma máquina, en forma automática; la copia de archivos se prueba en x64. Nadie lo usó todavía ahí con servidores reales; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal. En Linux debería andar, pero nadie lo probó.
+El uso diario fue sólo en macOS con Apple Silicon; la mitad para Intel sólo se probó con Rosetta. En Windows, x64 y ARM64, cada cambio se compila, instala, abre, recibe teclas y se conecta por SSH, con clave y con contraseña guardada, a un servidor de la misma máquina, en forma automática; la copia de archivos se prueba en x64. Nadie lo usó todavía ahí con servidores reales; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal: guardala en la sesión. Hace falta OpenSSH 8.4 o posterior; un Windows 10 sin actualizar trae uno más viejo. En Linux debería andar, pero nadie lo probó.
 
 ## Agregar un idioma
 

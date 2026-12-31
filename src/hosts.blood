@@ -286,7 +286,11 @@ pub fn shell_args(h: Host, home: str) -> Vec<str> {
 /// Sin `share` abre una conexión propia en vez de usar la de la terminal.
 pub fn sftp_args(h: Host, home: str, share: bool = true) -> Vec<str> {
     let out = common_args(h, home, share)
-    for x in ["-o", "ControlMaster=no", "-o", if h.secret { "NumberOfPasswordPrompts=1" } else { "BatchMode=yes" }, "-o", "ConnectTimeout=15", "-o", "ClearAllForwardings=yes", "-s", "--"] { out.push(x.clone()) }
+    for x in ["-o", "ControlMaster=no", "-o", if h.secret { "NumberOfPasswordPrompts=1" } else { "BatchMode=yes" }, "-o", "ClearAllForwardings=yes"] { out.push(x.clone()) }
+    // El ssh de Windows, con un límite para conectar, no pasa a la dirección siguiente cuando la primera lo rechaza:
+    // `localhost` y los equipos con IPv6 a medias andarían en la terminal y no acá. Windows ya corta solo a los 21 s.
+    if !std.os.windows() { for x in ["-o", "ConnectTimeout=15"] { out.push(x.clone()) } }
+    for x in ["-s", "--"] { out.push(x.clone()) }
     out.push(h.host.clone())
     out.push("sftp")
     out
