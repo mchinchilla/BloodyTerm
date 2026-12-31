@@ -175,7 +175,7 @@ class _Session(_Strict):
     # Los dos avisos opcionales son los de SecureCRT: esperar a que entre, y no dar error si no se pudo.
     def Connect(self, arg='', wait=True, silent=False):
         _tabs.err = ''
-        try: _call('join', pane=self._p, text=str(arg or ''))
+        try: _call('join', pane=self._p, text=_mirror.told(str(arg or '')))
         except ScriptError as e:
             if isinstance(e, (Missing, SessionClosed)) or not silent: raise
             _tabs.err = str(e)
@@ -184,7 +184,7 @@ class _Session(_Strict):
         if wait in (None, True): _tabs.wait(self._p, silent)
     def ConnectInTab(self, arg='', wait=True, silent=False):
         _tabs.err = ''
-        t = _tabs.get(_call('open', text=str(arg or ''))['n'])
+        t = _tabs.get(_call('open', text=_mirror.told(str(arg or '')))['n'])
         if wait in (None, True): _tabs.wait(t._p, silent)
         return t
     def Disconnect(self): _call('leave', pane=self._p)
@@ -318,7 +318,7 @@ class _Config(_Strict):
     _name = 'crt.Session.Config'
     def __init__(self, path, pane=None):
         self._set, self._to, self._pane = {}, '', pane
-        self._from = path or ''
+        self._from = _mirror.real(path or '')
         self._load()
     def _load(self):
         if self._pane is None: r = _call('conf', value=self._from)
@@ -445,13 +445,18 @@ class _Config(_Strict):
 class _Mirror(object):
     # Muchos scripts recorren la carpeta de SecureCRT para saber qué sesiones hay. Esta es una copia para leer, sin
     # contraseñas; nunca la carpeta de SecureCRT. Un .ini que el script deje acá vale como sesión nueva cuando la abra.
-    def __init__(self): self.root, self.wrote = '', {}
+    def __init__(self): self.root, self.wrote, self.names = '', {}, {}
     def _file(self, path):
         parts = path.replace('\\', '/').strip('/').split('/')
         if any(x.strip() in ('', '.', '..') or '\0' in x for x in parts): return None
         # En Windows un nombre con dos puntos se iría a otro disco, y COM3 no es un archivo.
         if os.name == 'nt': parts = [re.sub(r'(?i)^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)', r'\1_', re.sub(r'[:<>|?*"\x00-\x1f]', '_', x)) for x in parts]
         return os.path.join(self.root, 'Sessions', *parts) + '.ini'
+    # El script conoce una sesión por su archivo, que en Windows puede no llamarse igual que ella.
+    def _key(self, path): return (self._file(path) or '').lower()
+    def real(self, path): return self.names.get(self._key(path), path) if self.root and os.name == 'nt' else path
+    def told(self, arg):
+        return re.sub(r'(?i)(?<!\S)(/S\s+)(?:"([^"]*)"|(\S+))', lambda m: '%s"%s"' % (m[1], self.real(m[2] or m[3] or '')), arg) if self.root and os.name == 'nt' else arg
     def _put(self, path, h):
         k = h['kind']
         clean = lambda v: str(v).replace('\r', ' ').replace('\n', ' ')
@@ -465,6 +470,9 @@ class _Mirror(object):
             with open(f, 'w', encoding='utf-8', newline='') as o: o.write(t)
         except OSError: return
         self.wrote[f] = t
+        # Si dos quedan iguales, vale la que se llama así de verdad.
+        if f == os.path.join(self.root, 'Sessions', *path.replace('\\', '/').strip('/').split('/')) + '.ini': self.names[f.lower()] = path
+        else: self.names.setdefault(f.lower(), path)
     def path(self):
         r = _call('confs')
         first, self.root = not self.root, r['text']

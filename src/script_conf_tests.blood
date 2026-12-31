@@ -172,7 +172,7 @@ for p in found:
     c.Save()
     say(p + " > " + (c.GetOption("Com Port") if c.GetOption("Protocol Name") == "Serial" else c.GetOption("Hostname")))
 "##)?
-        let want: Vec<str> = if std.os.windows() { ["COM3 9600 > COM7", "Rack/sw > nuevo", "ana@web9:2200 > nuevo", "fin"] } else { ["Rack/sw > nuevo", "ana@web9:2200 > nuevo", "dev/cu.usb 9600 > /dev/cu.dos", "fin"] }
+        let want: Vec<str> = if std.os.windows() { ["COM3 9600 > COM7", "Rack/sw > nuevo", "ana@web9_2200 > nuevo", "fin"] } else { ["Rack/sw > nuevo", "ana@web9:2200 > nuevo", "dev/cu.usb 9600 > /dev/cu.dos", "fin"] }
         assert said == want
         assert hosts.len() == 3 && hosts[0].name.is_empty() && hosts[0].address() == "ana@nuevo:2200" && !hosts[0].secret && std.text.replace(hosts[0].key, "\\", "/").ends_with("/Documents/claves/id")
         assert hosts[1].address() == "nuevo" && hosts[1].folder == "Rack" && hosts[2].host == (if std.os.windows() { "COM7" } else { "/dev/cu.dos" })
