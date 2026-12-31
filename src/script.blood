@@ -503,14 +503,14 @@ pub fn draw_script_box(a: App, mut v: ui.View<Msg>, seen: f32) {
     let .Some(q) = a.script.asked else { return }
     let ask = q.op == "ask"
     let w = std.f32.min(if ask { 440.0 } else { 520.0 }, a.win_w - 32.0)
-    let f = ui.Font.sized(12.0, MONO)
+    let f = ui.Font.sized(a.look.font - 1.0, MONO)
     panel(a, mut v, seen, w, a.win_h * (if ask { 0.24 } else { 0.12 })) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
-            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
-            v.text("h", clip(mut v, if q.title.is_empty() { a.script.name.clone() } else { wrap_rows(q.title, 80, 1)[0].clone() }, ui.Font.sized(15.0, UI_MEDIUM), w - 40.0), h)
+            let h = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
+            v.text("h", clip(mut v, if q.title.is_empty() { a.script.name.clone() } else { wrap_rows(q.title, 80, 1)[0].clone() }, ui.Font.sized(a.look.font + 2.0, UI_MEDIUM), w - 40.0), h)
             let b = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
             v.text("from", a.t2("From the script {} in {}", a.script.name, if a.pane_ix(a.script.pane) is .Some(i) { a.pane_name(i) } else { a.t("closed session") }), b)
-            let m = txt(mut v, a.look.text, 12.0, MONO)
+            let m = txt(mut v, a.look.text, a.look.font - 1.0, MONO)
             let wide = std.f32.max(10.0, (w - 44.0) / std.f32.max(1.0, v.measure_text("M", f))).to_u64()
             let tall = std.f32.max(3.0, (a.win_h * 0.88 - 170.0) / 18.0).to_u64()
             v.col("d", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
@@ -523,7 +523,7 @@ pub fn draw_script_box(a: App, mut v: ui.View<Msg>, seen: f32) {
             if ask {
                 let st = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radius: a.look.r_small, clip_children: true })
                 v.row("f", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    draw_input(a, mut v, if q.hidden { dots(a.query) } else { a.query.clone() }, "", 13.0, w - 70.0)
+                    draw_input(a, mut v, if q.hidden { dots(a.query) } else { a.query.clone() }, "", a.look.font, w - 70.0)
                 }
             }
             v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>

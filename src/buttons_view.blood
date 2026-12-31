@@ -86,7 +86,7 @@ pub fn draw_button_form(a: App, mut v: ui.View<Msg>, seen: f32) {
     let f = a.bform
     panel(a, mut v, seen, w, std.f32.min(70.0, a.win_h * 0.08)) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
-            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            let h = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
             v.text("h", a.t(if f.id == 0 { "New button" } else { "Edit button" }), h)
             v.row("kind", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 pick_chip(a, mut v, 0, a.t("Command"), !f.runs, .BtnKind(false))
@@ -149,9 +149,9 @@ priv fn draw_lines(a: App, mut v: ui.View<Msg>, text: str, hint: str, on: bool, 
     let first: u64 = if rows.len() > LINES_MAX { rows.len() - LINES_MAX } else { 0 }
     for i in first..rows.len() {
         v.row_at("ln", i, ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
-            if on && i + 1 == rows.len() { draw_input(a, mut v, rows[i], if text.is_empty() { hint } else { "" }, 13.0, w) } else {
-                let t = txt(mut v, if text.is_empty() { a.look.faint } else { a.look.text }, 13.0, UI_REGULAR)
-                v.text("t", clip(mut v, if text.is_empty() { hint } else { rows[i] }, ui.Font.sized(13.0, UI_REGULAR), w), t)
+            if on && i + 1 == rows.len() { draw_input(a, mut v, rows[i], if text.is_empty() { hint } else { "" }, a.look.font, w) } else {
+                let t = txt(mut v, if text.is_empty() { a.look.faint } else { a.look.text }, a.look.font, UI_REGULAR)
+                v.text("t", clip(mut v, if text.is_empty() { hint } else { rows[i] }, ui.Font.sized(a.look.font, UI_REGULAR), w), t)
             }
         }
     }

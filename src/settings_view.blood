@@ -54,8 +54,8 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
     let side = std.f32.max(16.0, std.f32.floor((a.win_w - nav - w) / 2.0))
     v.row("settings", ui.Box { style: back, w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: TOP_H, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("nav", ui.Box { w: .Fixed { pt: nav }, h: .Fill, gap: 2.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 4.0, bottom: 14.0 } }) { mut v =>
-            let t = txt(mut v, a.look.text, 17.0, UI_MEDIUM)
-            v.row("h", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", clip(mut v, a.t("Settings"), ui.Font.sized(17.0, UI_MEDIUM), nav - 36.0), t) }
+            let t = txt(mut v, a.look.text, a.look.font + 4.0, UI_MEDIUM)
+            v.row("h", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", clip(mut v, a.t("Settings"), ui.Font.sized(a.look.font + 4.0, UI_MEDIUM), nav - 36.0), t) }
             for s in SECTIONS { nav_row(a, mut v, s.label(), a.t(s.label()), a.section == s, nav - 36.0, .Section(s)) }
             v.spacer("gap", .Fill, .Fill)
             nav_row(a, mut v, "data", a.t("Settings file"), false, nav - 36.0, .OpenData)
@@ -64,7 +64,7 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
         v.scroll("page${a.section}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
             v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 28.0 } }) { mut v =>
                 v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, gap: 8.0 }) { mut v =>
-                    let t = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+                    let t = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
                     v.text("t", a.t(a.section.label()), t)
                     v.space()
                     if a.section is .Colors && !a.prefs.colors.is_empty() { chip(a, mut v, "clear", a.t("Reset colors"), .ClearColors) }

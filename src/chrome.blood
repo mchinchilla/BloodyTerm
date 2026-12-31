@@ -148,7 +148,8 @@ pub fn icon_button(a: App, mut v: ui.View<Msg>, key: str, icon: str, label: str,
 }
 
 pub fn symbol(mut v: ui.View<Msg>, name: str, size: f32, color: u32) {
-    if std.os.target() is .Linux { draw_icon(mut v, name, size + 3.0, color) } else { v.system_symbol("i", name, size + 5.0, size, 0u8, .Color { color: ink(color) }) }
+    // A Windows le falta este.
+    if std.os.target() is .Linux || std.os.target() is .Windows && name == "network" { draw_icon(mut v, name, size + 3.0, color) } else { v.system_symbol("i", name, size + 5.0, size, 0u8, .Color { color: ink(color) }) }
     v.decorative()
 }
 
@@ -384,7 +385,7 @@ priv fn draw_palette(a: App, mut v: ui.View<Msg>, seen: f32, hint: str, none: st
     let w = std.f32.min(560.0, a.win_w - 32.0)
     panel(a, mut v, seen, w, std.f32.min(84.0, a.win_h * 0.12)) { mut v =>
         v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 }, align: .Center, pad: ui.Insets { left: 20.0, top: 4.0, right: 20.0, bottom: 0.0 } }) { mut v =>
-            draw_input(a, mut v, a.query, hint, 14.0, w - 60.0)
+            draw_input(a, mut v, a.query, hint, a.look.font + 1.0, w - 60.0)
         }
         v.col("list", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 8.0 } }) { mut v =>
             if a.hits.is_empty() {
@@ -449,17 +450,17 @@ priv fn draw_confirm(a: App, mut v: ui.View<Msg>, seen: f32, title: str, body: s
     let w = std.f32.min(440.0, a.win_w - 32.0)
     panel(a, mut v, seen, w, a.win_h * 0.24) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
-            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            let h = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
             v.text("h", title, h)
             let b = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
             v.text("b", body, b)
             if !detail.is_empty() {
                 let st = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radius: a.look.r_small, clip_children: true })
-                let m = txt(mut v, a.look.text, 12.0, MONO)
+                let m = txt(mut v, a.look.text, a.look.font - 1.0, MONO)
                 v.col("d", ui.Box { style: st, w: .Fill, h: .Hug, gap: 3.0, pad: ui.Insets.xy(12.0, 9.0) }) { mut v =>
                     let n: u64 = 0
                     for row in detail.split("\n") {
-                        v.col_ix(n, ui.Box { w: .Fill, h: .Hug, min_h: 15.0 }) { mut v => v.text("t", clip(mut v, row, ui.Font.sized(12.0, MONO), w - 66.0), m) }
+                        v.col_ix(n, ui.Box { w: .Fill, h: .Hug, min_h: 15.0 }) { mut v => v.text("t", clip(mut v, row, ui.Font.sized(a.look.font - 1.0, MONO), w - 66.0), m) }
                         n += 1
                     }
                 }
@@ -485,11 +486,11 @@ priv fn draw_ask(a: App, mut v: ui.View<Msg>, seen: f32, title: str, hint: str, 
     let w = std.f32.min(400.0, a.win_w - 32.0)
     panel(a, mut v, seen, w, a.win_h * 0.24) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
-            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            let h = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
             v.text("h", title, h)
             let st = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radius: a.look.r_small, clip_children: true })
             v.row("f", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                draw_input(a, mut v, a.query, hint, 13.0, w - 70.0)
+                draw_input(a, mut v, a.query, hint, a.look.font, w - 70.0)
             }
             v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                 button(a, mut v, "no", a.t("Cancel"), false, .Dismiss)

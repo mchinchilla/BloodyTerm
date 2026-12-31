@@ -68,7 +68,7 @@ pub fn Opt.range(o: Opt) -> Option<(u64, u64, u64)> {
         .Zoom => .Some((80, 150, 5)),
         .SidebarWidth => .Some((220, 420, 20)),
         .FontSize => .Some((8, 32, 1)),
-        .UiFontSize => .Some((11, 17, 1)),
+        .UiFontSize => .Some((11, 16, 1)),
         .LineHeight => .Some((90, 180, 5)),
         .Padding => .Some((4, 40, 2)),
         .DimInactive => .Some((0, 80, 5)),

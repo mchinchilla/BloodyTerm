@@ -25,7 +25,7 @@ pub fn draw_files(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(ink(a.look.bg)), overlay: true })
     v.col("files", ui.Box { style: back, w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: TOP_H, right: 12.0, bottom: 0.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: HEAD_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            let t = txt(mut v, a.look.text, 17.0, UI_MEDIUM)
+            let t = txt(mut v, a.look.text, a.look.font + 4.0, UI_MEDIUM)
             v.text("t", a.t("File transfer"), t)
             let h = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
             v.text("h", if a.files.host is .Some(x) { x.title() } else { "" }, h)
@@ -122,8 +122,8 @@ priv fn draw_offline(a: App, mut v: ui.View<Msg>, w: f32) {
         if a.files.opening() { v.text("t", a.t("Connecting…"), t); return }
         if a.files.host is .Some(h) && h.ftp() { draw_ftp_offline(a, mut v, h, w); return }
         v.text("t", a.t("Could not connect"), t)
-        let m = txt(mut v, a.look.muted, 12.0, MONO)
-        v.text("m", clip(mut v, a.t(a.files.trouble), ui.Font.sized(12.0, MONO), w - 40.0), m)
+        let m = txt(mut v, a.look.muted, a.look.font - 1.0, MONO)
+        v.text("m", clip(mut v, a.t(a.files.trouble), ui.Font.sized(a.look.font - 1.0, MONO), w - 40.0), m)
         let n = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
         v.text("n1", a.t("If it needs a password, save it in the session or sign in from its terminal."), n)
         v.text("n2", a.t("Then try again: both share the same connection."), n)
@@ -138,8 +138,8 @@ priv fn draw_offline(a: App, mut v: ui.View<Msg>, w: f32) {
 priv fn draw_ftp_offline(a: App, mut v: ui.View<Msg>, h: Host, w: f32) {
     let t = txt(mut v, a.look.text, a.look.font, UI_MEDIUM)
     let n = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
-    let m = txt(mut v, a.look.muted, 12.0, MONO)
-    let f = ui.Font.sized(12.0, MONO)
+    let m = txt(mut v, a.look.muted, a.look.font - 1.0, MONO)
+    let f = ui.Font.sized(a.look.font - 1.0, MONO)
     if shown_pin(a.files.trouble) is .Some(pin) {
         let changed = a.files.trouble.starts_with(FTP_CHANGED)
         v.text("t", a.t(if changed { "The certificate is not the one you accepted" } else { "This server's certificate cannot be verified" }), t)

@@ -17,6 +17,8 @@ foreach ($f in 'bloodyterm.exe', 'conpty.dll', 'OpenConsole.exe', 'assets\fonts\
     if (-not (Test-Path "$dir\$f")) { throw "$f was not installed" }
 }
 if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\BloodyTerm.lnk")) { throw 'There is no Start menu entry' }
+# A fresh ARM64 runner covers the desktop with Windows' own first-run questions, which also take the keyboard.
+Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, msedgewebview2 -ErrorAction SilentlyContinue | ForEach-Object { "Closing $($_.Name)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
 $env:BLOODYTERM_DATA = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-data'
 $p = Start-Process "$dir\bloodyterm.exe" -PassThru
 Start-Sleep 15
@@ -28,13 +30,16 @@ if (-not ($mine | Where-Object Name -eq 'OpenConsole.exe')) { throw 'It is not u
 # Type in it: the file only appears if keyboard, console and shell all work.
 $mark = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-mark.txt'
 $shell = New-Object -ComObject WScript.Shell
-[void]$shell.AppActivate($p.Id)
+if (-not $shell.AppActivate($p.Id)) { 'Windows did not bring BloodyTerm to the front' }
 Start-Sleep 1
 $shell.SendKeys("echo works > `"$mark`"~")
 Start-Sleep 4
 Get-Shot 'typed'
-if (-not (Test-Path $mark)) { throw 'What was typed did not reach the shell' }
+if (-not (Test-Path $mark)) { Get-Process | Where-Object MainWindowHandle | Format-Table Id, Name, MainWindowTitle | Out-String; throw 'What was typed did not reach the shell' }
 "Typed text reached the shell: $(Get-Content $mark)"
+$shell.SendKeys('^,')
+Start-Sleep 3
+Get-Shot 'settings'
 Stop-Process -Id $p.Id
 Start-Sleep 2
 $p = Start-Process "$dir\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait

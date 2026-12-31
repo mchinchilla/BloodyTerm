@@ -189,7 +189,7 @@ pub fn draw_modes(a: App, mut v: ui.View<Msg>, seen: f32, paths: Vec<str>) {
     let m = a.modes
     panel(a, mut v, seen, w, a.win_h * 0.18) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
-            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            let h = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
             let b = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
             let e = txt(mut v, a.look.accent_text, a.look.font, UI_REGULAR)
             v.text("h", a.t("Permissions"), h)

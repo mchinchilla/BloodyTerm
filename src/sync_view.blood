@@ -20,17 +20,17 @@ pub fn draw_sync(a: App, mut v: ui.View<Msg>, seen: f32) {
     let f = a.files
     panel(a, mut v, seen, w, a.win_h * 0.14) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
-            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            let h = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
             let b = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
             let e = txt(mut v, a.look.accent_text, a.look.font, UI_REGULAR)
-            let m = txt(mut v, a.look.text, 12.0, MONO)
-            let mono = ui.Font.sized(12.0, MONO)
+            let m = txt(mut v, a.look.text, a.look.font - 1.0, MONO)
+            let mono = ui.Font.sized(a.look.font - 1.0, MONO)
             v.text("h", a.t("Synchronize folders"), h)
             v.text("n1", clip(mut v, "${a.t("This computer")}: ${short_path(f.near.dir, a.home, 60)}", mono, w - 44.0), m)
             v.text("n2", clip(mut v, "${a.t("Server")}: ${f.far.dir}", mono, w - 44.0), m)
             v.text("skl", a.t("Leave out, separated by commas. It is neither copied nor deleted."), b)
             let box = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radius: a.look.r_small, clip_children: true })
-            v.row("skf", ui.Box { style: box, w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => draw_input(a, mut v, a.query, ".git/, node_modules/, *.log", 13.0, w - 70.0) }
+            v.row("skf", ui.Box { style: box, w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => draw_input(a, mut v, a.query, ".git/, node_modules/, *.log", a.look.font, w - 70.0) }
             if (try skip_rules(a.query)).err() is .Some(bad) { v.text("skb", a.t(bad.why), e) }
             if f.plan is .Some(p) {
                 v.text("way", a.t(if p.up { "The server ends up like this computer." } else { "This computer ends up like the server." }), b)

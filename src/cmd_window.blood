@@ -280,10 +280,10 @@ pub fn draw_cmd(a: App, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_cmd_rows(a: App, mut v: ui.View<Msg>, on: bool, w: f32, rows: u64) {
-    let f = ui.Font.sized(13.0, UI_REGULAR)
+    let f = ui.Font.sized(a.look.font, UI_REGULAR)
     if a.cmd.text.is_empty() {
         let hint = clip(mut v, a.t("Write a command and press Enter"), f, w)
-        if on { draw_input(a, mut v, "", hint, 13.0, w) } else { let t = txt(mut v, a.look.faint, 13.0, UI_REGULAR); v.text("h", hint, t) }
+        if on { draw_input(a, mut v, "", hint, a.look.font, w) } else { let t = txt(mut v, a.look.faint, a.look.font, UI_REGULAR); v.text("h", hint, t) }
         return
     }
     let list: Vec<str> = []
@@ -294,7 +294,7 @@ priv fn draw_cmd_rows(a: App, mut v: ui.View<Msg>, on: bool, w: f32, rows: u64) 
     let first = cmd_first(row, list.len(), rows)
     for i in first..std.num.min(list.len(), first + rows) {
         v.row_at("ln", i, ui.Box { w: .Fill, h: .Fixed { pt: CMD_ROW }, align: .Center }) { mut v =>
-            let t = txt(mut v, a.look.text, 13.0, UI_REGULAR)
+            let t = txt(mut v, a.look.text, a.look.font, UI_REGULAR)
             if !on || i != row { v.text("t", clip(mut v, list[i], f, w), t) } else {
                 let caret = v.style(ui.Style { bg: .Some(ink(a.look.accent)) })
                 let from = tail_from(mut v, list[i][0..col], f, w - 4.0)

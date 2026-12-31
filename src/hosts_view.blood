@@ -239,8 +239,8 @@ priv fn draw_form_field(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
             let room = w - 190.0
             if on { draw_input(a, mut v, shown, hint, 13.0, room) } else {
                 let empty = a.form.vals[i].is_empty()
-                let x = txt(mut v, if empty { a.look.faint } else { a.look.text }, 13.0, UI_REGULAR)
-                v.text("x", clip(mut v, if empty { hint } else { shown }, ui.Font.sized(13.0, UI_REGULAR), room), x)
+                let x = txt(mut v, if empty { a.look.faint } else { a.look.text }, a.look.font, UI_REGULAR)
+                v.text("x", clip(mut v, if empty { hint } else { shown }, ui.Font.sized(a.look.font, UI_REGULAR), room), x)
             }
         }
         v.on_click(.FormAt(i))
@@ -252,7 +252,7 @@ pub fn draw_host_form(a: App, mut v: ui.View<Msg>, seen: f32) {
     let w = std.f32.min(520.0, a.win_w - 32.0)
     panel(a, mut v, seen, w, std.f32.min(70.0, a.win_h * 0.08)) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
-            let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
+            let h = txt(mut v, a.look.text, a.look.font + 2.0, UI_MEDIUM)
             v.text("h", a.t(if a.form.id == 0 { "New session" } else { "Edit session" }), h)
             if a.form.kind != "ftp" {
                 v.row("page", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
