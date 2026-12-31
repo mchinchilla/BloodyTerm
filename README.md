@@ -8,7 +8,10 @@ A native terminal with SSH sessions and file transfer over SFTP and FTP, written
 
 It started from [Vein](https://github.com/DevModee/Vein), by DevModee (MIT), which provides the window, tabs, panes and themes. What is new is the sessions, the SSH integration, the SFTP client and the file view.
 
-**Download for macOS:** [latest release](https://github.com/mchinchilla/BloodyTerm/releases/latest), signed and notarized by Apple. It needs macOS 15 or later and Apple Silicon.
+**Download:** [latest release](https://github.com/mchinchilla/BloodyTerm/releases/latest).
+
+- **macOS 15 or later**: `macos-arm64.dmg` for Apple Silicon, or `macos-universal.dmg`, which also runs on Intel. Signed and notarized by Apple.
+- **Windows 10 or 11**: `windows-x64-setup.exe`, or `windows-arm64-setup.exe` for ARM processors. They install for your user, without administrator rights. They are not signed yet, so Windows may show "Windows protected your PC": "More info", then "Run anyway". Windows is new and does less: no Telnet, serial port, FTP, scripts, saved passwords or automatic reconnection.
 
 ![Two panes of an SSH session, with saved sessions on the left and command buttons below](docs/screenshots/terminal-en.png)
 
@@ -16,7 +19,7 @@ It started from [Vein](https://github.com/DevModee/Vein), by DevModee (MIT), whi
 
 ## What works
 
-- **Terminal**: tabs, split panes, search, command palette, 11 themes, session restore. The interface is in English by default; Spanish, Brazilian Portuguese, French and German can be chosen in Settings.
+- **Terminal**: tabs, split panes, search, command palette, 11 themes, any installed font at the size you want (a Nerd Font for prompts with icons), session restore. The interface is in English by default; Spanish, Brazilian Portuguese, French and German can be chosen in Settings.
 - **Sessions**: saved in folders in the sidebar, with host, user, port, key, jump host and tunnels (`L8080:localhost:80`, `R…`, `D1080`). It also picks up the aliases in `~/.ssh/config` and addresses typed by hand (`user@host:port`).
 - **SSH**: each session is a tab. If it drops, it reconnects by itself, waiting 1 to 30 seconds between attempts, up to 30 attempts; Enter tries now and Esc stops it. It does not reconnect if you logged out, if the session never got to open, or if the password was rejected. If several panes of the same host drop, one logs in and the others use its connection. It can be turned off in Settings. Splitting a remote pane opens another one on the same host.
 - **Telnet and serial port**: chosen when creating the session, or typed in ⌘N: `telnet host 2001`, `/dev/cu.usbserial-10 115200`. For serial you can set speed, format (`8N1`) and flow control, and a port is never opened twice. Break is in the palette. If the network drops or the cable is unplugged, it reconnects by itself; if the other side closes, it waits for Enter. They do not work on Windows and do not transfer files.
@@ -112,7 +115,7 @@ Before sending a change:
 
 The copy, resume and synchronize tests can also run against an FTP server; it is explained in `src/sftp_tests.blood`.
 
-It has only been tested on macOS with Apple Silicon. It should work on Linux, but nobody has tried it. Windows is untested too; OpenSSH does not share connections there, so the files could not use a password already typed in the terminal.
+Daily use has only been on macOS with Apple Silicon; the Intel half has only been tried under Rosetta. On Windows, x64 and ARM64, every change is built, installed, opened and typed in automatically, but nobody has tried SSH sessions or file transfer there yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal. It should work on Linux, but nobody has tried it.
 
 ## Adding a language
 
@@ -128,9 +131,11 @@ It then appears by itself in Settings.
 
 Recordings stay in the `logs` folder of the data, unless you choose another; they are not deleted by themselves. Sessions are in `hosts.json`, what is left out when synchronizing in `sync.json`, buttons in `buttons.json` (unencrypted: do not store passwords in them) and settings in `settings.json`, inside `~/Library/Application Support/BloodyTerm` (macOS), `~/.local/share/bloodyterm` (Linux) or `%LOCALAPPDATA%\BloodyTerm` (Windows). `BLOODYTERM_DATA` changes that folder. There is no telemetry.
 
-## Releasing for macOS
+## Releasing
 
-`sh scripts/notarize.sh` signs the app, has it notarized and leaves a zip in `build/release` that opens without warnings or `xattr`. Before the first time you need a "Developer ID Application" certificate and `xcrun notarytool store-credentials bloodyterm`, which keeps the access in the Keychain. Without that, `scripts/app.sh` builds the app with a signature that only works on the same Mac.
+`sh scripts/notarize.sh` builds for both kinds of Mac, signs, has everything notarized and leaves two disk images in `build/release` that open without warnings or `xattr`. Before the first time you need a "Developer ID Application" certificate and `xcrun notarytool store-credentials bloodyterm`, which keeps the access in the Keychain. Without that, `scripts/app.sh` builds the app with a signature that only works on the same Mac.
+
+The Windows installers come from the `windows` workflow on GitHub, as artifacts of each run. On a Windows machine, `scripts/setup.ps1` makes one with Inno Setup 6.
 
 ## Licenses
 

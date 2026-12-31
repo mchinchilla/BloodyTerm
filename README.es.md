@@ -8,7 +8,10 @@ Terminal nativa con sesiones SSH y transferencia de archivos por SFTP y FTP, esc
 
 Parte de [Vein](https://github.com/DevModee/Vein), de DevModee (MIT), de donde salen la ventana, las pestañas, los paneles y los temas. Lo nuevo son las sesiones, la integración con SSH, el cliente SFTP y la vista de archivos.
 
-**Descargar para macOS:** [última versión](https://github.com/mchinchilla/BloodyTerm/releases/latest), firmada y notarizada por Apple. Requiere macOS 15 o posterior y Apple Silicon.
+**Descargar:** [última versión](https://github.com/mchinchilla/BloodyTerm/releases/latest).
+
+- **macOS 15 o posterior**: `macos-arm64.dmg` para Apple Silicon, o `macos-universal.dmg`, que también corre en Intel. Firmadas y notarizadas por Apple.
+- **Windows 10 u 11**: `windows-x64-setup.exe`, o `windows-arm64-setup.exe` para procesadores ARM. Se instalan para tu usuario, sin permisos de administrador. Todavía no están firmados, así que Windows puede mostrar "Windows protegió su PC": "Más información" y después "Ejecutar de todas formas". Windows es nuevo y hace menos: no hay Telnet, puerto serie, FTP, scripts, contraseñas guardadas ni reconexión automática.
 
 ![Dos paneles de una sesión SSH, con las sesiones guardadas a la izquierda y los botones abajo](docs/screenshots/terminal-es.png)
 
@@ -16,7 +19,7 @@ Parte de [Vein](https://github.com/DevModee/Vein), de DevModee (MIT), de donde s
 
 ## Qué funciona
 
-- **Terminal**: pestañas, paneles divididos, búsqueda, paleta de comandos, 11 temas, restaurar la sesión. La interfaz viene en inglés; en Configuración se puede elegir español, portugués de Brasil, francés o alemán.
+- **Terminal**: pestañas, paneles divididos, búsqueda, paleta de comandos, 11 temas, cualquier letra instalada y del tamaño que quieras (una Nerd Font para los prompts con íconos), restaurar la sesión. La interfaz viene en inglés; en Configuración se puede elegir español, portugués de Brasil, francés o alemán.
 - **Sesiones**: guardadas por carpeta en la barra lateral, con equipo, usuario, puerto, clave, equipo de salto y túneles (`L8080:localhost:80`, `R…`, `D1080`). También toma los alias de `~/.ssh/config` y direcciones escritas a mano (`usuario@equipo:puerto`).
 - **SSH**: cada sesión es una pestaña. Si se corta, vuelve a conectar sola, con esperas de 1 a 30 segundos y hasta 30 intentos; Enter prueba ya y Esc lo detiene. No lo hace si saliste vos, si la sesión nunca llegó a abrirse ni si rechazan la contraseña. Si se cortan varios paneles del mismo equipo, entra uno y los demás usan su conexión. Se apaga en Configuración. Dividir un panel remoto abre otro en el mismo equipo.
 - **Telnet y puerto serie**: se eligen al crear la sesión, o se escriben en ⌘N: `telnet equipo 2001`, `/dev/cu.usbserial-10 115200`. En serie se ajustan velocidad, formato (`8N1`) y control de flujo, y un puerto no se abre dos veces. Hay Break en la paleta. Si se corta la red o se desenchufa el cable, vuelve a conectar solo; si cierra el otro lado, espera un Enter. No funcionan en Windows ni transfieren archivos.
@@ -112,7 +115,7 @@ Antes de mandar un cambio:
 
 Las pruebas de copiar, seguir y sincronizar también pueden correr contra un servidor FTP; está explicado en `src/sftp_tests.blood`.
 
-Sólo está probado en macOS con Apple Silicon. En Linux debería andar, pero nadie lo probó. En Windows tampoco está probado; ahí OpenSSH no comparte conexiones, así que los archivos no podrían usar una contraseña ya escrita en la terminal.
+El uso diario fue sólo en macOS con Apple Silicon; la mitad para Intel sólo se probó con Rosetta. En Windows, x64 y ARM64, cada cambio se compila, instala, abre y recibe teclas en forma automática, pero nadie probó todavía sesiones SSH ni copias de archivos; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal. En Linux debería andar, pero nadie lo probó.
 
 ## Agregar un idioma
 
@@ -128,9 +131,11 @@ Después aparece solo en Configuración.
 
 Las grabaciones quedan en la carpeta `logs` de los datos, salvo que elijas otra; no se borran solas. Las sesiones están en `hosts.json`, lo que se deja afuera al sincronizar en `sync.json`, los botones en `buttons.json` (sin cifrar: no guardes contraseñas en ellos) y la configuración en `settings.json`, dentro de `~/Library/Application Support/BloodyTerm` (macOS), `~/.local/share/bloodyterm` (Linux) o `%LOCALAPPDATA%\BloodyTerm` (Windows). `BLOODYTERM_DATA` cambia esa carpeta. No hay telemetría.
 
-## Publicar para macOS
+## Publicar
 
-`sh scripts/notarize.sh` firma la app, la manda a notarizar y deja un zip en `build/release` que se abre sin avisos ni `xattr`. Antes, una sola vez, hacen falta un certificado "Developer ID Application" y `xcrun notarytool store-credentials bloodyterm`, que guarda el acceso en el Llavero. Sin eso, `scripts/app.sh` arma la app con una firma que sólo sirve en la misma Mac.
+`sh scripts/notarize.sh` compila para los dos tipos de Mac, firma, manda todo a notarizar y deja dos imágenes de disco en `build/release` que se abren sin avisos ni `xattr`. Antes, una sola vez, hacen falta un certificado "Developer ID Application" y `xcrun notarytool store-credentials bloodyterm`, que guarda el acceso en el Llavero. Sin eso, `scripts/app.sh` arma la app con una firma que sólo sirve en la misma Mac.
+
+Los instaladores de Windows salen del workflow `windows` de GitHub, como archivos de cada corrida. En una máquina con Windows, `scripts/setup.ps1` arma uno con Inno Setup 6.
 
 ## Licencias
 
