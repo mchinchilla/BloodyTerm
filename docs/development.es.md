@@ -24,7 +24,7 @@ Las pruebas de copiar, seguir y sincronizar también pueden correr contra un ser
 
 El uso diario fue sólo en macOS con Apple Silicon; la mitad para Intel sólo se probó con Rosetta.
 
-En Windows, x64 y ARM64, cada cambio se compila, instala, abre, recibe teclas y se conecta por SSH, con clave y con contraseña guardada, a un servidor de la misma máquina, en forma automática; la copia de archivos se prueba en x64. Arrastrar entre los paneles y desde el Explorador de archivos se prueba en las dos.
+En Windows, x64 y ARM64, cada cambio se compila, instala, abre, recibe teclas y se conecta por SSH, con clave y con contraseña guardada, a un servidor de la misma máquina, en forma automática; la copia de archivos se prueba en x64. Arrastrar entre los paneles, y desde y hacia el Explorador de archivos, se prueba en las dos.
 
 Nadie lo usó todavía ahí con servidores reales; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal: guardala en la sesión.
 

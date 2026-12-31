@@ -18,7 +18,9 @@ You can also drag files and folders from Finder, or from File Explorer on Window
 
 On macOS it works the other way too: drag from the server's pane out of the window and drop on a Finder folder. The download starts when you drop, and its progress shows in BloodyTerm. While it runs, the folder shows a file ending in `.bloodyterm-part`. If the name is already taken, Finder picks another one, such as `index 2.html`.
 
-It works like the Upload and Download buttons: it always copies, the original stays, and it asks before replacing a file. Dragging from the server to File Explorer on Windows does not work yet.
+It works like the Upload and Download buttons: it always copies, the original stays, and it asks before replacing a file.
+
+On Windows, drag from the server to a File Explorer folder or to the desktop. The files are first downloaded to a temporary folder, with the progress in BloodyTerm; then File Explorer copies them from there and the temporary folder is deleted. Meanwhile they take twice the space. Keep BloodyTerm open until it ends. Other programs may not accept them.
 
 ## FTP and FTPS
 

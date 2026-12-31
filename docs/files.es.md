@@ -18,7 +18,9 @@ También podés arrastrar archivos y carpetas desde el Finder, o desde el Explor
 
 En macOS también anda al revés: arrastrá del panel del servidor hacia afuera de la ventana y soltá en una carpeta del Finder. La bajada empieza al soltar, y el avance se ve en BloodyTerm. Mientras dura, en la carpeta aparece un archivo terminado en `.bloodyterm-part`. Si el nombre ya existe, el Finder elige otro, como `index 2.html`.
 
-Funciona igual que los botones Subir y Bajar: siempre copia, el original se queda, y pregunta antes de reemplazar un archivo. Todavía no se puede arrastrar del servidor al Explorador de archivos en Windows.
+Funciona igual que los botones Subir y Bajar: siempre copia, el original se queda, y pregunta antes de reemplazar un archivo.
+
+En Windows, arrastrá del servidor a una carpeta del Explorador de archivos o al escritorio. Los archivos primero se bajan a una carpeta temporal, con el avance en BloodyTerm; después el Explorador los copia de ahí y la carpeta temporal se borra. Mientras tanto ocupan el doble. Dejá BloodyTerm abierto hasta que termine. Otros programas pueden no aceptarlos.
 
 ## FTP y FTPS
 

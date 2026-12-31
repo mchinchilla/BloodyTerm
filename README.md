@@ -52,7 +52,7 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 **Files** · [details](docs/files.md)
 
 - Two panes over SFTP, FTP and FTPS, with whole folders.
-- Drag and drop between the panes, from Finder or File Explorer, and from the server to Finder.
+- Drag and drop between the panes, and with Finder or File Explorer, both ways.
 - Interrupted copies go on from where they were.
 - One-way folder synchronization, with exclusions.
 - Permissions, on both sides and on several files at once.
@@ -71,8 +71,7 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 | Terminal, SSH and SFTP | ✓ | ✓ |
 | Saved passwords | ✓ | ✓ |
 | Drag and drop between panes | ✓ | ✓ |
-| Drag and drop from Finder or File Explorer | ✓ | ✓ |
-| Drag and drop from the server to other apps | ✓ | – |
+| Drag and drop with Finder or File Explorer | ✓ | ✓ |
 | Automatic reconnection | ✓ | – |
 | Telnet and serial port | ✓ | – |
 | FTP and FTPS | ✓ | – |
@@ -113,7 +112,7 @@ Daily use has only been on macOS with Apple Silicon. Windows is new: every chang
 
 ## What is missing
 
-- Changing the owner; several copies at once; dragging files from the server to File Explorer on Windows.
+- Changing the owner; several copies at once.
 - Rlogin; Zmodem and similar; automatic user and password in telnet; pauses between lines when pasting into a serial port.
 - In scripts: `Screen.Print`, almost all the global options of `crt.Config`, and VBScript or JScript ones.
 - Several button bars; pauses between commands; importing SecureCRT's buttons; in recordings, overwriting the previous file when connecting.
