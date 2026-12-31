@@ -355,7 +355,7 @@ priv fn draw_terminal(a: App, mut v: ui.View<Msg>, w: f32) {
 
 priv fn draw_behavior(a: App, mut v: ui.View<Msg>) {
     toggle(a, mut v, .RestoreSession, a.t("Restore tabs when opening"), a.t("Brings back folders, names and splits"))
-    if !std.os.windows() { toggle(a, mut v, .Reconnect, a.t("Reconnect sessions that drop"), a.t("Never after logging out or a rejected password")) }
+    toggle(a, mut v, .Reconnect, a.t("Reconnect sessions that drop"), a.t("Never after logging out or a rejected password"))
     toggle(a, mut v, .LogSsh, a.t("Record every remote session"), a.t("Saves as text what appears in the terminal, private data included"))
     line(a, mut v, "logs", a.t("Folder for recordings"), a.t("Empty keeps them with the app data"), true) { mut v =>
         text_box(a, mut v, "v", .Choice(.LogFolder), short_path(a.prefs.log_folder, a.home, 30), a.t("App data"), std.f32.min(246.0, page_w(a.win_w)))

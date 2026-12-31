@@ -72,7 +72,7 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 | Saved passwords | ✓ | ✓ |
 | Drag and drop between panes | ✓ | ✓ |
 | Drag and drop with Finder or File Explorer | ✓ | ✓ |
-| Automatic reconnection | ✓ | – |
+| Automatic reconnection | ✓ | ✓ |
 | Telnet and serial port | ✓ | – |
 | FTP and FTPS | ✓ | ✓ |
 | Scripts | ✓ | – |
@@ -116,10 +116,9 @@ Daily use has only been on macOS with Apple Silicon. Windows is new: every chang
 - Rlogin; Zmodem and similar; automatic user and password in telnet; pauses between lines when pasting into a serial port.
 - In scripts: `Screen.Print`, almost all the global options of `crt.Config`, and VBScript or JScript ones.
 - Several button bars; pauses between commands; importing SecureCRT's buttons; in recordings, overwriting the previous file when connecting.
-- On Windows, a session asking for a password cannot be told apart from an open one: do not write in several at once or use buttons while one is asking.
+- On Windows, a session with its own `LocalCommand` in `~/.ssh/config` does not reconnect by itself, and while it asks for a password it cannot be told apart from an open one: do not write in several at once or use buttons then.
 - Synchronizing in both directions at once.
 - Passwords, keys, firewalls and tunnels are not imported from SecureCRT, nor are sessions other than SSH2, nor their history and recording options.
-- Automatic reconnection does not exist on Windows.
 - In FTP: active mode, proxy, client certificates, and choosing another encoding for servers that do not use UTF-8. Some servers do not say which files are links, do not report dates, do not allow changing permissions or do not show hidden files.
 
 ## Security

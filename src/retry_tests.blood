@@ -40,3 +40,17 @@ test "los intentos se espacian y se acaban" {
     let long = Retry { up: true, up_ns: 1_000_000_000, tries: 4 }
     assert long.ended(255, false, false, 90_000_000_000, 0) && long.tries == 1
 }
+
+test "en Windows un corte se distingue de salir por lo último que dice ssh" {
+    for t in ["Connection to web closed by remote host.   Connection to web closed.", "client_loop: send disconnect: Connection reset", "Read from remote host web: Connection reset by peer", "Timeout, server web not responding."] { assert says_dropped(t) }
+    for t in ["", "C:\\> exit 255   Connection to web closed."] { assert !says_dropped(t) }
+    assert ssh_code(0xFFFF_FFFF) == 255 && ssh_code(255) == 255 && ssh_code(3) == 3
+}
+
+test "sin aviso de que entró, la sesión queda como antes" {
+    let r = Retry {}
+    r.begin("", "C:\\x\\up-1")
+    assert r.tracks(true) && r.tracks(false)
+    r.begin("")
+    assert !r.tracks(true) && r.tracks(false)
+}

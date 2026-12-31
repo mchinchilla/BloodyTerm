@@ -10,7 +10,9 @@ Saved in folders in the sidebar, with host, user, port, key, jump host and tunne
 
 Each session is a tab. If it drops, it reconnects by itself, waiting 1 to 30 seconds between attempts, up to 30 attempts; Enter tries now and Esc stops it.
 
-It does not reconnect if you logged out, if the session never got to open, or if the password was rejected. If several panes of the same host drop, one logs in and the others use its connection. It can be turned off in Settings.
+It does not reconnect if you logged out, if the session never got to open, or if the password was rejected. If several panes of the same host drop, one logs in first and the others wait; on macOS they then use its connection, and on Windows each one opens its own. It can be turned off in Settings.
+
+On Windows, a session whose `~/.ssh/config` already has a `LocalCommand` does not reconnect by itself: BloodyTerm needs that option to know when ssh logged in, and leaves yours in place.
 
 Splitting a remote pane opens another one on the same host.
 

@@ -10,8 +10,8 @@ pub const CAST_H: f32 = 32.0
 pub fn cast_ready(ended: bool, remote: bool, up: bool, tracks: bool) -> bool { !ended && (!remote || up || !tracks) }
 
 pub fn App.can_cast(a: App, i: u64) -> bool {
-    // En Windows ssh no avisa cuándo entró.
-    cast_ready(a.panes[i].act.ended, a.panes[i].host is .Some(_), a.panes[i].retry.up, !std.os.windows())
+    // En Windows ssh no siempre puede avisar cuándo entró.
+    cast_ready(a.panes[i].act.ended, a.panes[i].host is .Some(_), a.panes[i].retry.up, a.panes[i].retry.tracks(std.os.windows()))
 }
 
 /// Los demás paneles que reciben lo que se escribe en `id`. Ninguno si `id` no es del grupo.

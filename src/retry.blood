@@ -17,6 +17,8 @@ pub struct Retry {
     pub at_ns: u64 = 0,
     /// Pase de un solo uso de la contraseña guardada: si ya no está, la contraseña se mandó.
     pub pass: str = "",
+    /// En Windows, el archivo que ssh crea al entrar. Vacío si esta sesión no puede avisarlo.
+    pub mark: str = "",
     /// Lo último que dijo el intento en curso.
     pub tail: Vec<u8> = [],
     /// Cuándo avisó `sftp` que perdió la conexión. No termina: se queda en su prompt contestando con lo que recuerda.
@@ -56,14 +58,31 @@ pub fn Retry.hear(mut r: Retry, bytes: [u8]) {
 }
 
 /// Empieza un intento: olvida lo que pasó en el anterior, menos cuántos van.
-pub fn Retry.begin(mut r: Retry, pass: str) {
+pub fn Retry.begin(mut r: Retry, pass: str, mark: str = "") {
     r.up = false
     r.at_ns = 0
     r.asked_ns = 0
     r.tail = []
     r.gone_ns = 0
     r.pass = pass.clone()
+    r.mark = mark.clone()
 }
+
+/// Si se puede saber cuándo entra. En Windows no siempre.
+pub fn Retry.tracks(r: Retry, windows: bool) -> bool { !windows || !r.mark.is_empty() }
+
+/// Si ssh dice al final de `text` que perdió la conexión. En Windows no hay conexión compartida a la que preguntarle, y
+/// `exit` después de un comando que dio 255 termina igual que un corte: ahí ssh solo dice "Connection to x closed.".
+pub fn says_dropped(text: str) -> bool {
+    let b = std.bytes.of_str(text)
+    for t in [" closed by remote host.", "Read from remote host ", "client_loop: ", "ssh_dispatch_run_fatal: ", " not responding."] {
+        if has(b.view_of(), t) { return true }
+    }
+    false
+}
+
+/// El ssh de Windows termina con -1 entero donde los demás dan 255.
+pub fn ssh_code(code: u32) -> u32 { if code == 0xFFFF_FFFF { 255 } else { code } }
 
 pub fn Retry.stop(mut r: Retry) { r.at_ns = 0; r.tries = 0 }
 

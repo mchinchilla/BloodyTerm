@@ -103,7 +103,7 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
     }
     if host is .Some(h) { l = host_launch(h, a) }
     let retry = Retry {}
-    retry.begin(pass_of(l))
+    retry.begin(pass_of(l), mark_of(l))
     l.env.push(("TERM_PROGRAM", "bloodyterm"))
     let act = Activity {}
     let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
@@ -139,7 +139,51 @@ priv fn ssh_launch(h: Host, home: str, data: str) -> Launch needs { std.sys.Fs, 
     if !usable_dir(dir) && (try std.sys.Fs.create_dir_mode(dir, 0x1C0)).ok() is .None {
         // Sin la carpeta ssh igual conecta; solo se pierde la conexión compartida.
     }
-    Launch { program: "ssh", args: shell_args(h, home), env: ask_env(h, data, true) }
+    let env = ask_env(h, data, true)
+    let mark = if std.os.windows() { login_mark(h, home, data) } else { "" }
+    // Las comillas van en la variable: una ruta puede tener espacios.
+    if !mark.is_empty() { env.push((MARK_VAR, "\"$mark\"")) }
+    Launch { program: "ssh", args: shell_args(h, home, !mark.is_empty()), env: move env }
+}
+
+priv const MARK_VAR: str = "BLOODYTERM_UP"
+
+/// Un nombre para el archivo que ssh crea al entrar, o vacío si no se puede: esa sesión no se reconecta sola.
+priv fn login_mark(h: Host, home: str, data: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("ssh")
+    for x in config_args(h, home) { std.sys.arg(mut cmd, x) }
+    let .Some(got) = (try std.sys.Process.run(cmd)).ok() else { return "" }
+    if runs_own(got.stdout) { return "" }
+    let dir = std.path.join(data, "ask")
+    if (try std.sys.Fs.make_dir_all(dir)).ok() is .None { return "" }
+    std.path.join(dir, "up-${std.sys.Clock.now()}")
+}
+
+/// La consola de Windows empieza cada programa borrando la pantalla: lo que había sube antes al historial.
+priv fn clear_way(mut a: App, i: u64) {
+    let rows = a.panes[i].state.term.size().rows
+    let used = a.panes[i].state.term.cursor().row + 1
+    let text: str = "\x1b[$rows;1H"
+    for _ in 0..used { text.push("\n") }
+    let none: Vec<ui.terminal.PaneAction> = []
+    a.panes[i].state.feed(std.bytes.of_str("$text\x1b[H").view_of(), a.now, mut none)
+}
+
+/// Lo que se lee desde un poco antes del cursor, con los renglones cortados otra vez unidos.
+priv fn near_cursor(a: App, i: u64) -> str {
+    let term = a.panes[i].state.term
+    let at = term.cursor().row
+    let cols = term.size().cols
+    let out: str = ""
+    for y in 0..at + 1 {
+        if y + 6 < at { continue }
+        let row = term.row_text(y)
+        let n: u64 = 0
+        for _ in row.chars() { n += 1 }
+        out.push(row)
+        while n < cols { out.push(" "); n += 1 }
+    }
+    out
 }
 
 /// Vuelve a conectar un panel que se cortó, sin borrar lo que tenía en pantalla.
@@ -147,7 +191,8 @@ pub fn reconnect(mut a: App, mut r: Rig, i: u64, auto: bool = false) needs { Sys
     a.panes[i].boot.begin(auto)
     let .Some(h) = a.panes[i].host.clone() else { return }
     let l = host_launch(h, a)
-    a.panes[i].retry.begin(pass_of(l))
+    if std.os.windows() { clear_way(mut a, i) }
+    a.panes[i].retry.begin(pass_of(l), mark_of(l))
     a.panes[i].log.say(a.t("Connecting again"))
     l.env.push(("TERM_PROGRAM", "bloodyterm"))
     let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
@@ -169,6 +214,20 @@ pub fn reconnect(mut a: App, mut r: Rig, i: u64, auto: bool = false) needs { Sys
 priv fn pass_of(l: Launch) -> str {
     for (k, v) in l.env { if k == "BLOODYTERM_ASK_ONCE" { return v.clone() } }
     ""
+}
+
+priv fn mark_of(l: Launch) -> str {
+    for (k, v) in l.env { if k == MARK_VAR { return v[1..v.len() - 1].clone() } }
+    ""
+}
+
+/// Si la sesión ssh del panel `i` ya entró.
+priv fn logged_in(a: App, i: u64, h: Host) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if !std.os.windows() { return master_alive(h, a.home) }
+    let mark = a.panes[i].retry.mark.clone()
+    if mark.is_empty() || !((try std.sys.Fs.exists(mark)).ok() ?? false) { return false }
+    let _ = try std.sys.Fs.remove(mark)
+    true
 }
 
 /// Si la conexión compartida con `h` está abierta. En Windows ssh no la tiene, así que nunca.
@@ -196,7 +255,7 @@ pub fn tend_retries(mut a: App, mut r: Rig) needs { Sys } {
         // Solo después de que haya dicho algo nuevo, y como mucho una vez por segundo.
         if a.panes[i].retry.up || a.panes[i].act.last_out_ns <= a.panes[i].retry.asked_ns || elapsed(a.panes[i].retry.asked_ns, a.now) < 1_000_000_000 { continue }
         a.panes[i].retry.asked_ns = a.now
-        if master_alive(h, a.home) {
+        if logged_in(a, i, h) {
             a.panes[i].retry.up = true
             a.panes[i].retry.up_ns = a.now
             a.panes[i].retry.tail = []
@@ -208,7 +267,7 @@ pub fn tend_retries(mut a: App, mut r: Rig) needs { Sys } {
 /// Si otro panel del mismo equipo está entrando ahora. Los demás esperan: cuando entre usan su conexión sin
 /// mandar la contraseña otra vez, y si se la rechazan no la repiten.
 priv fn App.someone_trying(a: App, h: Host) -> bool {
-    for p in a.panes { if !p.act.ended && !p.retry.up && p.host is .Some(o) && o.vault_key() == h.vault_key() { return true } }
+    for p in a.panes { if !p.act.ended && !p.retry.up && p.retry.tracks(std.os.windows()) && p.host is .Some(o) && o.vault_key() == h.vault_key() { return true } }
     false
 }
 
@@ -524,10 +583,14 @@ priv fn on_exit(mut a: App, mut r: Rig, id: u64) needs { Sys } {
     let none: Vec<ui.terminal.PaneAction> = []
     if a.panes[p].host.clone() is .Some(h) {
         let alt = a.panes[p].state.term.is_alt_screen()
+        if h.ssh() { code = ssh_code(code) }
+        // Entró y se cortó sin que diera tiempo a notarlo.
+        if std.os.windows() && h.ssh() && !a.panes[p].retry.up && logged_in(a, p, h) { a.panes[p].retry.up = true; a.panes[p].retry.up_ns = a.now }
+        let said = near_cursor(a, p)
         a.panes[p].state.feed(std.bytes.of_str(calm(alt)).view_of(), a.now, mut none)
         let sent = a.panes[p].retry.sent()
         let entered = a.panes[p].retry.up
-        let alive = h.ssh() && code == 255 && a.panes[p].retry.up && master_alive(h, a.home)
+        let alive = h.ssh() && code == 255 && a.panes[p].retry.up && (if std.os.windows() { !says_dropped(said) } else { master_alive(h, a.home) })
         // Un `get` a medias no se retoma solo: la pestaña SFTP espera a que la vuelvas a abrir.
         if a.prefs.reconnect && !h.sftp() && (if h.ssh() { a.panes[p].retry.ended(code, alive, sent, a.now, id * 137) } else { a.panes[p].retry.line_ended(code, a.now, id * 137) }) {
             let n = a.panes[p].retry.tries

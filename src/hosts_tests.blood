@@ -75,3 +75,12 @@ test "elegir un acento borra la letra que ya estaba escrita" {
     assert split_erase("á") == (0, "á") && split_erase("") == (0, "")
     assert split_erase("\u{7f}\u{7f}ñu") == (2, "ñu")
 }
+
+test "ssh avisa que entró sin pisar una orden propia" {
+    let h = Host { id: 1, name: "", host: "web", user: "ana" }
+    let a = shell_args(h, "/h", true)
+    assert a.contains("PermitLocalCommand=yes") && a.contains("LocalCommand=2>nul type nul>%%BLOODYTERM_UP%%") && a[a.len() - 2] == "--"
+    assert !shell_args(h, "/h").contains("PermitLocalCommand=yes")
+    assert runs_own("host web\npermitlocalcommand yes\nlocalcommand notify me\n")
+    assert !runs_own("permitlocalcommand no\nlocalcommand notify me\n") && !runs_own("permitlocalcommand yes\n") && !runs_own("")
+}

@@ -267,9 +267,32 @@ pub fn check_args(h: Host, home: str) -> Vec<str> {
     out
 }
 
-/// Argumentos de la sesión interactiva.
-pub fn shell_args(h: Host, home: str) -> Vec<str> {
+/// Pregunta a ssh con qué opciones abriría `h`, contando `~/.ssh/config`.
+pub fn config_args(h: Host, home: str) -> Vec<str> {
     let out = common_args(h, home)
+    for x in ["-G", "--"] { out.push(x.clone()) }
+    out.push(h.host.clone())
+    out
+}
+
+/// Si lo que contestó `ssh -G` trae una orden propia para correr al entrar. ssh admite una sola, y la suya va primero.
+pub fn runs_own(config: str) -> bool {
+    let (allowed, some) = (false, false)
+    for l in config.lines() {
+        if l.trim() == "permitlocalcommand yes" { allowed = true }
+        if l.starts_with("localcommand ") { some = true }
+    }
+    allowed && some
+}
+
+/// Lo que ssh corre en esta computadora apenas entra, en Windows: crea el archivo que dice la variable. La ruta no va acá,
+/// así no hay que protegerla de tres lectores distintos; ssh convierte cada `%%` en `%`.
+priv const NOTE_LOGIN: str = "LocalCommand=2>nul type nul>%%BLOODYTERM_UP%%"
+
+/// Argumentos de la sesión interactiva. Con `note`, ssh avisa cuando entró.
+pub fn shell_args(h: Host, home: str, note: bool = false) -> Vec<str> {
+    let out = common_args(h, home)
+    if note { for x in ["-o", "PermitLocalCommand=yes", "-o", NOTE_LOGIN] { out.push(x.clone()) } }
     if std.os.target() is .Windows {} else {
         for x in ["-o", "ControlMaster=auto", "-o", "ControlPersist=60"] { out.push(x.clone()) }
     }

@@ -233,6 +233,59 @@ $odd = "a$([char]0xF1)o.txt"
 Set-Content "$drag\zfolder\inside.txt" 'inside a folder'
 Set-Content "$drag\$odd" 'from Explorer'
 Test-Saved 'zz-good' {}
+# Connections that drop: the program has to come back by itself, and to stay out after logging out.
+function Get-Entered([string]$what) {
+    @(Get-WinEvent -FilterHashtable @{ LogName = 'OpenSSH/Operational' } -ErrorAction SilentlyContinue | Where-Object Message -Match "$what password for bt-saved from 127").Count
+}
+function Stop-Sessions {
+    $main = (Get-CimInstance Win32_Service -Filter "Name='sshd'").ProcessId
+    foreach ($q in Get-Process sshd, sshd-session -ErrorAction SilentlyContinue) { if ($q.Id -ne $main) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue } }
+}
+function Get-Client { @(Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" | Where-Object CommandLine -Match 'bt-saved') }
+function Test-Back([string]$file) {
+    foreach ($i in 1..50) { if ((Get-Entered 'Accepted') -gt $entered) { break }; Start-Sleep 1 }
+    Start-Sleep 5
+    foreach ($try in 1..2) {
+        Set-Front
+        $shell.SendKeys("echo {%}USERNAME{%} {%}SSH_CONNECTION{%} > $file.txt~")
+        foreach ($i in 1..15) { if (Test-Path "C:\Users\bt-saved*\$file.txt") { break }; Start-Sleep 1 }
+        if (Test-Path "C:\Users\bt-saved*\$file.txt") { break }
+        "The session did not answer after $file, try $try"
+    }
+    Get-Shot $file
+    $got = Get-Content "C:\Users\bt-saved*\$file.txt" -ErrorAction SilentlyContinue | Out-String
+    if ($got -notmatch 'bt-saved .*22022') { throw "The session did not come back after $file" }
+    if ($got -eq $script:last) { throw "The session never dropped in $file" }
+    $script:last = $got
+    $now = Get-Entered 'Accepted'
+    "Came back after ${file}: $($got.Trim()), passwords sent: $($now - $entered)"
+    if ($now - $entered -ne 1) { throw "The password was not sent exactly once after $file" }
+}
+$script:last = Get-Content 'C:\Users\bt-saved*\zz-good.txt' | Out-String
+$wrong = Get-Entered 'Failed'
+"ssh runs with: $((Get-Client).CommandLine)"
+$entered = Get-Entered 'Accepted'
+Stop-Sessions
+Start-Sleep -Milliseconds 700
+Get-Shot 'drop-said'
+Test-Back 'drop-cut'
+$entered = Get-Entered 'Accepted'
+Stop-Service sshd -Force
+Stop-Sessions
+Start-Sleep 12
+Get-Shot 'drop-refused'
+Start-Service sshd
+Test-Back 'drop-server'
+$entered = Get-Entered 'Accepted'
+Set-Front
+$shell.SendKeys('exit 255~')
+Start-Sleep 12
+Get-Shot 'drop-exit'
+if ((Get-Client).Count -or (Get-Entered 'Accepted') -ne $entered) { throw 'It connected again after logging out with 255' }
+'Stayed out after logging out with 255'
+$shell.SendKeys('~')
+Test-Back 'drop-enter'
+if ((Get-Entered 'Failed') -ne $wrong) { throw 'A password was rejected while reconnecting' }
 Set-Front
 Send-Chord '^+u'
 Start-Sleep 8
