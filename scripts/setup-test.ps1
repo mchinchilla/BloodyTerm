@@ -66,7 +66,7 @@ $ftpd = Start-Process python "`"$PSScriptRoot\ftp-test-server.py`"", '2122', 'bt
 $hosts = @(
     @{ id = 1; name = 'zz-good'; host = '127.0.0.1'; user = 'bt-saved'; port = 22022; secret = $true },
     @{ id = 2; name = 'zz-wrong'; host = 'localhost'; user = 'bt-saved'; port = 22022; secret = $true },
-    @{ id = 3; name = 'zz-ftps'; host = '127.0.0.1'; user = 'bt'; port = 2122; secret = $true; kind = 'ftp'; tls = 'explicit' })
+    @{ id = 3; name = 'zz-ftps'; host = '127.0.0.1'; user = 'bt'; port = 2122; secret = $true; kind = 'ftp' })
 [IO.File]::WriteAllText("$env:BLOODYTERM_DATA\hosts.json", (@{ version = 1; hosts = $hosts } | ConvertTo-Json -Depth 5))
 # First without windows: ssh asks the program, which answers once and cuts the connection the second time.
 function Invoke-Saved([string]$name, [bool]$turn) {
