@@ -73,7 +73,7 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 | Arrastrar entre los paneles | ✓ | ✓ |
 | Arrastrar con el Finder o el Explorador | ✓ | ✓ |
 | Reconexión automática | ✓ | ✓ |
-| Telnet y puerto serie | ✓ | – |
+| Telnet y puerto serie | ✓ | ✓ |
 | FTP y FTPS | ✓ | ✓ |
 | Scripts | ✓ | – |
 

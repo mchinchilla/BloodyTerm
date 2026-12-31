@@ -73,7 +73,7 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 | Drag and drop between panes | ✓ | ✓ |
 | Drag and drop with Finder or File Explorer | ✓ | ✓ |
 | Automatic reconnection | ✓ | ✓ |
-| Telnet and serial port | ✓ | – |
+| Telnet and serial port | ✓ | ✓ |
 | FTP and FTPS | ✓ | ✓ |
 | Scripts | ✓ | – |
 

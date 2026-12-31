@@ -13,7 +13,7 @@ Lista de lo que hay que probar en la Mac mini, en la máquina virtual de Windows
 | SSH y archivos con contraseña guardada, y qué pasa si está mal | Sí, contra el OpenSSH de Windows | Sí, igual que en x64 |
 | SSH y archivos contra un servidor Linux real | **Falta** | **Falta** |
 
-En Windows todavía no hay Telnet, puerto serie ni scripts: que no estén no es una falla.
+En Windows todavía no hay scripts: que no estén no es una falla.
 
 ## Antes de empezar
 

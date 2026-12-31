@@ -1,6 +1,6 @@
 """A telnet server for scripts/setup-test.ps1: telnet-test-server.py PORT LOG [SERIAL]. It writes to LOG what arrives.
 Lines it obeys: "cut" breaks the connection, "bye" closes it, "big" sends a lot. With SERIAL it answers there too."""
-import ctypes.wintypes, socket, struct, sys, threading, time
+import socket, struct, sys, threading, time
 
 log_lock = threading.Lock()
 
@@ -66,7 +66,7 @@ def serve(c):
         while data := c.recv(4096):
             end = t.feed(data)
             if end == "cut":
-                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH", 1, 0))
+                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0))
             if end:
                 break
     except OSError:
@@ -76,6 +76,7 @@ def serve(c):
 
 
 def serial_side(name):
+    import ctypes.wintypes
     import serial
     from serial import win32
 
