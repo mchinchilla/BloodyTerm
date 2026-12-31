@@ -1,0 +1,12 @@
+namespace bloodyterm
+
+test "las tarjetas de los temas entran en la página, con sus colores adentro" {
+    // 420 es el ancho mínimo de la ventana.
+    for px in 420u64..1400u64 {
+        let w = page_w(px.to_f32())
+        let per = themes_per_row(w).to_f32()
+        let card = theme_w(w)
+        assert card * per + 10.0 * (per - 1.0) <= w
+        assert dot_gap(card) >= 2.0 && 7.0 * DOT + 6.0 * dot_gap(card) <= card - 26.0 + 0.01
+    }
+}

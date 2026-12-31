@@ -60,6 +60,11 @@ priv fn oops(what: str, why: str) -> u8 needs { std.os.Libc } {
 
 /// El programa cuando hace de puente. `lang` es el idioma de los avisos.
 pub fn line_main(args: [str], lang: str) -> u8 needs { LineSys } {
+    // En Windows no hay puente (`has_lines` no deja crear estas sesiones), y así tampoco se compila.
+    match std.os.target() { .Windows => LINE_REFUSED, _ => line_run(args, lang) }
+}
+
+priv fn line_run(args: [str], lang: str) -> u8 needs { LineSys } {
     if args.len() == 5 && args[0] == "--serial" {
         let speed = (try std.num.parse_u64(args[2])).ok() ?? 0
         return serial_main(args[1], speed, args[3], args[4], lang)

@@ -1,0 +1,87 @@
+name: windows
+
+# Builds the Windows installers and tries each one on a real machine of its kind.
+on:
+  push:
+    branches: [main, "windows*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.27"
+  # Runs on any 64-bit CPU, not only on ones like the runner's.
+  BLOOD_CPU: generic
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, triple: x86_64-pc-windows-msvc, vcvars: amd64 }
+          - { arch: arm64, triple: aarch64-pc-windows-msvc, vcvars: amd64_arm64 }
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose the Windows SDK
+        # wchar.h of 10.0.26100 brings inline assembly, which Blood refuses: https://github.com/anomalyco/blood/issues/214
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          Set-Content "$env:RUNNER_TEMP\env.bat" "@call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" ${{ matrix.vcvars }} 10.0.22621.0 >nul", "@echo INCLUDE=%INCLUDE%", "@echo LIB=%LIB%"
+          cmd /c "$env:RUNNER_TEMP\env.bat" >> $env:GITHUB_ENV
+      - name: Install Blood
+        run: |
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
+          & "$env:RUNNER_TEMP\install-blood.ps1" -Version $env:BLOOD_VERSION -NoPathUpdate
+          "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+          "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
+      - name: Build
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          blood pkg fetch; if ($LASTEXITCODE) { exit 1 }
+          blood build bloodyterm.main --target ${{ matrix.triple }} -o build/bloodyterm-${{ matrix.arch }}.exe; if ($LASTEXITCODE) { exit 1 }
+      - name: Test
+        if: matrix.arch == 'x64'
+        run: blood test; if ($LASTEXITCODE) { exit 1 }
+      - name: Make the installer
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          ./scripts/setup.ps1 -Arch ${{ matrix.arch }} -Program build/bloodyterm-${{ matrix.arch }}.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-${{ matrix.arch }}
+          path: build/release/*-setup.exe
+          if-no-files-found: error
+
+  try:
+    needs: build
+    if: ${{ !cancelled() }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-${{ matrix.arch }}
+          path: setup
+      - name: Install it, open it, type in it and uninstall it
+        shell: pwsh
+        run: ./scripts/setup-test.ps1 -Setup (Get-ChildItem setup -Filter *-setup.exe).FullName -Shots shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.arch }}
+          path: shots

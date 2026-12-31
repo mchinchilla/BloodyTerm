@@ -21,6 +21,9 @@ pub const SLOT_NAMES: [str; 21] = [
 
 priv const CONTROL_H: f32 = 30.0
 priv const THEME_H: f32 = 74.0
+pub const DOT: f32 = 10.0
+/// Con menos ancho que este, un control ancho va debajo de su título.
+priv const STACK_W: f32 = 380.0
 
 /// Opciones para elegir: lo que se guarda y lo que se muestra.
 pub fn App.options(a: App, o: Opt) -> Vec<(str, str)> {
@@ -45,10 +48,19 @@ pub fn App.options(a: App, o: Opt) -> Vec<(str, str)> {
     out
 }
 
+/// Ancho del menú de secciones y de la página, según el de la ventana.
+pub fn nav_w(win: f32) -> f32 { if win < 520.0 { 136.0 } else if win < 720.0 { 172.0 } else { 196.0 } }
+pub fn page_w(win: f32) -> f32 { std.f32.min(720.0, win - nav_w(win) - 44.0) }
+
+/// Cuántos temas entran por fila, con sus siete colores adentro de la tarjeta.
+pub fn themes_per_row(w: f32) -> u64 { if w >= 560.0 { 4 } else if w >= 380.0 { 3 } else { 2 } }
+pub fn theme_w(w: f32) -> f32 { let per = themes_per_row(w).to_f32(); std.f32.floor((w - 10.0 * (per - 1.0)) / per) }
+pub fn dot_gap(card: f32) -> f32 { std.f32.min(5.0, (card - 26.0 - 7.0 * DOT) / 6.0) }
+
 pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(ink(a.look.bg)), overlay: true })
-    let nav: f32 = if a.win_w < 520.0 { 136.0 } else if a.win_w < 720.0 { 172.0 } else { 196.0 }
-    let w = std.f32.min(720.0, a.win_w - nav - 44.0)
+    let nav = nav_w(a.win_w)
+    let w = page_w(a.win_w)
     let side = std.f32.max(16.0, std.f32.floor((a.win_w - nav - w) / 2.0))
     v.row("settings", ui.Box { style: back, w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: TOP_H, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("nav", ui.Box { w: .Fixed { pt: nav }, h: .Fill, gap: 2.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 4.0, bottom: 14.0 } }) { mut v =>
@@ -103,24 +115,37 @@ pub fn chip(a: App, mut v: ui.View<Msg>, key: str, label: str, msg: Msg) {
 }
 
 /// Una opción: nombre y explicación a la izquierda, control a la derecha.
-priv fn line(a: App, mut v: ui.View<Msg>, key: str, title: str, note: str, control: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { w: .Fill, h: .Hug, min_h: 48.0, align: .Center, gap: 16.0 }) { mut v =>
-        v.col("l", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-            let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
-            v.text("t", title, t)
-            if !note.is_empty() {
-                let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
-                v.text("n", note, n)
-            }
+/// `wide` es para los controles que en una ventana angosta no dejan lugar al título.
+priv fn line(a: App, mut v: ui.View<Msg>, key: str, title: str, note: str, wide: bool, control: |mut ui.View<Msg>| -> ()) {
+    let tight = page_w(a.win_w) < STACK_W
+    if wide && tight {
+        v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+            line_title(a, mut v, title, note)
+            v.row("c", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0 }) { mut v => control(mut v) }
         }
+        return
+    }
+    v.row(key, ui.Box { w: .Fill, h: .Hug, min_h: 48.0, align: .Center, gap: if tight { 8.0 } else { 16.0 }, pad: ui.Insets.xy(0.0, if tight { 5.0 } else { 0.0 }) }) { mut v =>
+        line_title(a, mut v, title, note)
         v.row("c", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0 }) { mut v => control(mut v) }
     }
 }
 
+priv fn line_title(a: App, mut v: ui.View<Msg>, title: str, note: str) {
+    v.col("l", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        let t = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
+        v.text("t", title, t)
+        if !note.is_empty() {
+            let n = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            v.text("n", note, n)
+        }
+    }
+}
+
 priv fn stepper(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str, unit: str) {
-    line(a, mut v, "$o", title, note) { mut v =>
+    line(a, mut v, "$o", title, note, false) { mut v =>
         step_button(a, mut v, "less", "minus", a.t1("Less: {}", title), .Step(o, -1))
-        v.row("n", ui.Box { w: .Fixed { pt: 74.0 }, h: .Hug, justify: .Center }) { mut v =>
+        v.row("n", ui.Box { w: .Fixed { pt: if page_w(a.win_w) < STACK_W { 52.0 } else { 74.0 } }, h: .Hug, justify: .Center }) { mut v =>
             let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
             v.text("t", "${a.prefs.number(o)}$unit", t)
         }
@@ -137,7 +162,7 @@ priv fn step_button(a: App, mut v: ui.View<Msg>, key: str, icon: str, label: str
 
 priv fn toggle(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
     let on = a.prefs.flag(o) ?? false
-    line(a, mut v, "$o", title, note) { mut v =>
+    line(a, mut v, "$o", title, note, false) { mut v =>
         let st = v.style(ui.Style { radius: 11.0, animate: a.prefs.motion, bg: .Some(ink(if on { a.look.button } else { a.look.selected })), hover_bg: .Some(ink(if on { a.look.button_hot } else { a.look.pressed })) })
         v.row("s", ui.Box { style: st, w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: if on { .End } else { .Start }, pad: ui.Insets.xy(3.0, 0.0) }) { mut v =>
             let knob = v.style(ui.Style { radius: 8.0, animate: a.prefs.motion, bg: .Some(ink(if on { a.look.on_button } else { a.look.muted })) })
@@ -152,7 +177,7 @@ priv fn toggle(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
 /// `short` muestra lo que se guarda en vez del nombre, para cuando no entran todos.
 priv fn segments(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str, short: bool = false) {
     let now = a.prefs.choice(o)
-    line(a, mut v, "$o", title, note) { mut v =>
+    line(a, mut v, "$o", title, note, true) { mut v =>
         let bar = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)) })
         v.row("s", ui.Box { style: bar, w: .Hug, h: .Fixed { pt: CONTROL_H }, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0) }) { mut v =>
             let list = a.options(o)
@@ -186,9 +211,9 @@ priv fn text_box(a: App, mut v: ui.View<Msg>, key: str, field: Field, shown: str
 
 /// Letra: las flechas recorren las instaladas y el nombre también se escribe.
 priv fn font_line(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
-    line(a, mut v, "$o", title, note) { mut v =>
+    line(a, mut v, "$o", title, note, true) { mut v =>
         step_button(a, mut v, "prev", "chevron.left", a.t("Previous font"), .Step(o, -1))
-        text_box(a, mut v, "name", .Choice(o), a.prefs.choice(o), a.t("Font name"), 178.0)
+        text_box(a, mut v, "name", .Choice(o), a.prefs.choice(o), a.t("Font name"), std.f32.min(178.0, page_w(a.win_w) - 68.0))
         step_button(a, mut v, "next", "chevron.right", a.t("Next font"), .Step(o, 1))
     }
 }
@@ -205,8 +230,8 @@ priv fn draw_appearance(a: App, mut v: ui.View<Msg>, w: f32) {
 
 priv fn draw_themes(a: App, mut v: ui.View<Msg>, w: f32) {
     let list = presets()
-    let per: u64 = if w >= 560.0 { 4 } else { 3 }
-    let cw = std.f32.floor((w - 10.0 * (per - 1).to_f32()) / per.to_f32())
+    let per = themes_per_row(w)
+    let cw = theme_w(w)
     v.col("themes", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 12.0 } }) { mut v =>
         for r in 0..(list.len() + per - 1) / per {
             v.row_at("r", r, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
@@ -226,10 +251,10 @@ priv fn draw_theme(a: App, mut v: ui.View<Msg>, p: Preset, i: u64, w: f32) {
             let t = txt(mut v, p.fg, FONT_UI, UI_MEDIUM)
             v.text("t", clip(mut v, p.name, ui.Font.sized(FONT_UI, UI_MEDIUM), w - 26.0), t)
             v.space()
-            v.row("dots", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+            v.row("dots", ui.Box { w: .Fill, h: .Hug, gap: dot_gap(w) }) { mut v =>
                 for c in 0u64..7u64 {
                     let dot = v.style(ui.Style { radius: 5.0, bg: .Some(ink(if c == 0 { p.accent } else { p.ansi[c] })) })
-                    v.rect("d$c", ui.Box { style: dot, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 } })
+                    v.rect("d$c", ui.Box { style: dot, w: .Fixed { pt: DOT }, h: .Fixed { pt: DOT } })
                 }
             }
         }
@@ -310,8 +335,8 @@ priv fn draw_terminal(a: App, mut v: ui.View<Msg>, w: f32) {
     stepper(a, mut v, .DimInactive, a.t("Dim the other panes"), "", "%")
     stepper(a, mut v, .Scrollback, a.t("Lines to remember"), a.t("For new panes"), "")
     segments(a, mut v, .Shell, a.t("Shell for new tabs"), a.t("Automatic keeps the one in use"))
-    line(a, mut v, "folder", a.t("Folder for new tabs"), a.t("Empty keeps the one in use")) { mut v =>
-        text_box(a, mut v, "v", .Choice(.StartFolder), short_path(a.prefs.start_folder, a.home, 30), a.t("The one in use"), 246.0)
+    line(a, mut v, "folder", a.t("Folder for new tabs"), a.t("Empty keeps the one in use"), true) { mut v =>
+        text_box(a, mut v, "v", .Choice(.StartFolder), short_path(a.prefs.start_folder, a.home, 30), a.t("The one in use"), std.f32.min(246.0, page_w(a.win_w)))
     }
 }
 
@@ -319,8 +344,8 @@ priv fn draw_behavior(a: App, mut v: ui.View<Msg>) {
     toggle(a, mut v, .RestoreSession, a.t("Restore tabs when opening"), a.t("Brings back folders, names and splits"))
     if !std.os.windows() { toggle(a, mut v, .Reconnect, a.t("Reconnect sessions that drop"), a.t("Never after logging out or a rejected password")) }
     toggle(a, mut v, .LogSsh, a.t("Record every remote session"), a.t("Saves as text what appears in the terminal, private data included"))
-    line(a, mut v, "logs", a.t("Folder for recordings"), a.t("Empty keeps them with the app data")) { mut v =>
-        text_box(a, mut v, "v", .Choice(.LogFolder), short_path(a.prefs.log_folder, a.home, 30), a.t("App data"), 246.0)
+    line(a, mut v, "logs", a.t("Folder for recordings"), a.t("Empty keeps them with the app data"), true) { mut v =>
+        text_box(a, mut v, "v", .Choice(.LogFolder), short_path(a.prefs.log_folder, a.home, 30), a.t("App data"), std.f32.min(246.0, page_w(a.win_w)))
     }
     toggle(a, mut v, .ConfirmClose, a.t("Ask before closing something that is running"), "")
     toggle(a, mut v, .ConfirmPaste, a.t("Ask before pasting several lines"), a.t("Only in shells that would run them one by one"))

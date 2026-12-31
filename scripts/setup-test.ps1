@@ -1,0 +1,43 @@
+# Installs a setup, opens the program, checks that a shell runs inside, and uninstalls it. For a throwaway machine.
+param([Parameter(Mandatory)][string]$Setup, [string]$Shots = 'shots')
+$ErrorActionPreference = 'Stop'
+[void](New-Item -ItemType Directory -Force $Shots)
+$Shots = (Resolve-Path $Shots).Path
+$dir = "$env:LOCALAPPDATA\Programs\BloodyTerm"
+function Get-Shot([string]$name) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
+    [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+    $b.Save("$Shots\$name.png")
+}
+$p = Start-Process $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$Shots\install.log" -PassThru -Wait
+if ($p.ExitCode) { throw "The setup ended with $($p.ExitCode)" }
+foreach ($f in 'bloodyterm.exe', 'conpty.dll', 'OpenConsole.exe', 'assets\fonts\VeinSans-Regular.ttf', 'assets\modules\PSReadLine') {
+    if (-not (Test-Path "$dir\$f")) { throw "$f was not installed" }
+}
+if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\BloodyTerm.lnk")) { throw 'There is no Start menu entry' }
+$env:BLOODYTERM_DATA = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-data'
+$p = Start-Process "$dir\bloodyterm.exe" -PassThru
+Start-Sleep 15
+Get-Shot 'open'
+if ($p.HasExited) { throw "BloodyTerm closed by itself with code $($p.ExitCode)" }
+$mine = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$dir\*" }
+$mine | Select-Object ProcessId, Name, ExecutablePath | Format-Table | Out-String
+if (-not ($mine | Where-Object Name -eq 'OpenConsole.exe')) { throw 'It is not using its console host' }
+# Type in it: the file only appears if keyboard, console and shell all work.
+$mark = Join-Path ([IO.Path]::GetTempPath()) 'bloodyterm-mark.txt'
+$shell = New-Object -ComObject WScript.Shell
+[void]$shell.AppActivate($p.Id)
+Start-Sleep 1
+$shell.SendKeys("echo works > `"$mark`"~")
+Start-Sleep 4
+Get-Shot 'typed'
+if (-not (Test-Path $mark)) { throw 'What was typed did not reach the shell' }
+"Typed text reached the shell: $(Get-Content $mark)"
+Stop-Process -Id $p.Id
+Start-Sleep 2
+$p = Start-Process "$dir\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+Start-Sleep 3
+if (Test-Path "$dir\bloodyterm.exe") { throw 'The uninstaller left the program' }
+'Installed, opened, typed and uninstalled'
