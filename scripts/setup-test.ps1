@@ -53,7 +53,7 @@ $shell.SendKeys('{ESC}')
 Start-Sleep 2
 # The ARM64 machine also opens a window of its own to update WSL, whenever it likes.
 function Set-Front {
-    Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object { "Closing $($_.Name)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+    Get-Process wsl -ErrorAction SilentlyContinue | ForEach-Object { "Closing $($_.Name)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
     Start-Sleep 1
     if (-not $shell.AppActivate($p.Id)) { 'Windows did not bring BloodyTerm to the front' }
 }
