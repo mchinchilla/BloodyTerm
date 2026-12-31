@@ -331,7 +331,6 @@ function Invoke-Named([string]$name) {
 }
 # Renaming, on this computer's side and on the server's. Both show the same folder, with pane.txt in the second row.
 Invoke-Click 160 140
-Invoke-Named 'Select none'
 foreach ($side in @(31, $here), @(537, $far)) {
     Invoke-Click $side[0] 168
     Get-Shot "rename-$($side[0])"
