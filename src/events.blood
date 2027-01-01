@@ -824,6 +824,8 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
             .Capture(n) => { a.field = .None; a.capture = if a.capture == .Some(n) { .None } else { .Some(n) }; a.dirty = true }
             .ResetKeys => { a.capture = .None; a.prefs.shortcuts = []; save_prefs(mut a, mut r) }
             .OpenData => open_folder(mut a, r.data.clone()),
+            .OpenWeb(w) => open_link(mut a, .Url(w.url())),
+            .CopyVersion => { if r.sh.clipboard_write(this_version()) { toast(mut a, a.t("Copied")) } else { toast(mut a, a.t("Could not write to the clipboard")) } }
             .AskReset => { a.field = .None; a.capture = .None; a.overlay = .Reset; a.dirty = true }
             .Accept => accept(mut a, mut r),
             .Dismiss => dismiss(mut a, mut r),
@@ -873,6 +875,11 @@ priv fn open_settings(mut a: App, mut r: Rig) needs { Sys } {
     a.query = ""
     a.overlay = .Settings
     relayout(mut a, mut r)
+}
+
+/// El menú de macOS pidió ver la versión. Un cuadro que espera una respuesta no se tapa.
+pub fn tend_menu(mut a: App, mut r: Rig) needs { Sys } {
+    if System.about_asked() != 0 && (!a.overlay.shown() || a.overlay is .Palette | .Files | .Settings | .Connect) { run(mut a, mut r, .About) }
 }
 
 pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
@@ -1023,6 +1030,7 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
             relayout(mut a, mut r)
         }
         .Settings => open_settings(mut a, mut r),
+        .About => { open_settings(mut a, mut r); show_section(mut a, .About) }
         .ZoomIn => step_opt(mut a, mut r, .FontSize, 1),
         .ZoomOut => step_opt(mut a, mut r, .FontSize, -1),
         .ZoomReset => { a.prefs.font_size = Prefs {}.font_size; save_prefs(mut a, mut r) },

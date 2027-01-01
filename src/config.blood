@@ -83,6 +83,7 @@ pub fn apply_prefs(mut a: App, mut r: Rig) needs { Sys } {
     a.font = a.prefs.font_size.to_f32()
     a.metrics = measure(r.sh, a.faces, a.font, a.prefs)
     a.load_commands()
+    tell_menu(a)
     let cursor = a.prefs.cursor != was.cursor
     for i in 0..a.panes.len() { style_pane(mut a, i, cursor) }
     r.applied = a.prefs.clone()

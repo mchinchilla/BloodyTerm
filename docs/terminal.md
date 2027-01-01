@@ -6,6 +6,8 @@ Tabs, split panes, search, command palette, 11 themes plus the ones you make you
 
 The interface is in English by default; Spanish, Brazilian Portuguese, French and German can be chosen in Settings.
 
+Settings > About shows the version, with a button to copy it when you report a problem. It also opens from the palette and, on macOS, from the BloodyTerm menu.
+
 ## Accents on macOS
 
 Hold a letter and choose with its number, the arrows or the mouse, as in any other app: the letter is replaced, not doubled. It works in the terminal, also inside programs that hide the cursor, and in every field.

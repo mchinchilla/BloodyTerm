@@ -6,6 +6,9 @@ pub extern service System {
     fn compact_bar(mut lights: [f32]) = "bt_compact_bar"
     /// Solo en macOS: que mantener una letra apretada muestre sus acentos, o que la repita.
     pub fn hold_letters(on: i32) = "bt_hold_letters"
+    /// Solo en macOS: pone "Acerca de" en el menú de la app, con ese texto, y dice si lo eligieron desde la última vez.
+    pub fn about_menu(title: [u8]) = "bt_about_menu"
+    pub fn about_asked() -> i32 = "bt_about_asked"
     /// Dónde se aceptan archivos arrastrados, en partes de la ventana (que solo hace falta en Windows): el servidor, para los del Finder o el Explorador, y este
     /// equipo, para los que salieron del servidor. Los bits: 1 hay algo sobre el servidor, 2 sobre este equipo, 4 se soltó ahí,
     /// 8 sigue el arrastre propio. El resto, cuántos bytes esperan.

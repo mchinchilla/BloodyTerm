@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const GERMAN: [(str, str); 590] = [
+pub const GERMAN: [(str, str); 601] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -592,4 +592,15 @@ pub const GERMAN: [(str, str); 590] = [
     ("Password saved", "Passwort gespeichert"),
     ("Connect", "Verbinden"),
     ("The port looks like COM3", "Der Port hat die Form COM3"),
+    ("About", "Info"),
+    ("About BloodyTerm", "Über BloodyTerm"),
+    ("Version {}", "Version {}"),
+    ("Copy version", "Version kopieren"),
+    ("Project page", "Projektseite"),
+    ("What's new in this version", "Neu in dieser Version"),
+    ("Documentation", "Dokumentation"),
+    ("Report a problem", "Ein Problem melden"),
+    ("A terminal with SSH, Telnet and serial sessions, file transfer and scripts.", "Ein Terminal mit SSH-, Telnet- und seriellen Sitzungen, Dateiübertragung und Skripten."),
+    ("Free software under the MIT license. Based on Vein, by DevModee.", "Freie Software unter der MIT-Lizenz. Basiert auf Vein von DevModee."),
+    ("Written in Blood. Its font is JetBrains Mono, with the Nerd Fonts symbols.", "Geschrieben in Blood. Die Schrift ist JetBrains Mono mit den Symbolen von Nerd Fonts."),
 ]

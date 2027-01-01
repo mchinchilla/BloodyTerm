@@ -1,0 +1,18 @@
+namespace bloodyterm
+
+test "la versión que se muestra es la del paquete" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let text = std.sys.Fs.read_text("package.blood")?
+        assert text.contains("    version: \"$VERSION\"\n") || text.contains("    version: \"$VERSION\"\r\n")
+    }
+}
+
+test "los enlaces son de este proyecto y la novedad es la de esta versión" {
+    for w in WEBS { assert w.url().starts_with("https://github.com/mchinchilla/BloodyTerm") && translate("es", w.label()) != w.label() }
+    assert Web.News.url().ends_with("/releases/tag/v$VERSION")
+}
+
+test "lo que se copia dice la versión y el sistema" {
+    assert version_details("macOS", "arm64") == "BloodyTerm $VERSION, macOS, arm64"
+    assert version_details("Linux", "") == "BloodyTerm $VERSION, Linux"
+}

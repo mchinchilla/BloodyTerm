@@ -2,12 +2,12 @@
 namespace bloodyterm
 
 @derive(Copy, Eq, Show)
-pub enum Section { Appearance, Colors, Terminal, Behavior, Shortcuts }
+pub enum Section { Appearance, Colors, Terminal, Behavior, Shortcuts, About }
 
-pub const SECTIONS: [Section; 5] = [.Appearance, .Colors, .Terminal, .Behavior, .Shortcuts]
+pub const SECTIONS: [Section; 6] = [.Appearance, .Colors, .Terminal, .Behavior, .Shortcuts, .About]
 
 pub fn Section.label(s: Section) -> str {
-    match s { .Appearance => "Appearance", .Colors => "Colors", .Terminal => "Terminal", .Behavior => "Behavior", .Shortcuts => "Shortcuts" }
+    match s { .Appearance => "Appearance", .Colors => "Colors", .Terminal => "Terminal", .Behavior => "Behavior", .Shortcuts => "Shortcuts", .About => "About" }
 }
 
 /// Campo de la configuración que se escribe a mano.
@@ -60,6 +60,11 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
             v.spacer("gap", .Fill, .Fill)
             nav_row(a, mut v, "data", a.t("Settings file"), false, nav - 36.0, .OpenData)
             nav_row(a, mut v, "reset", a.t("Reset everything"), false, nav - 36.0, .AskReset)
+            v.row("version", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                let n = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
+                v.text("t", clip(mut v, a.t1("Version {}", VERSION), ui.Font.sized(a.look.small, UI_REGULAR), nav - 36.0), n)
+            }
+            v.on_click(.Section(.About))
         }
         v.scroll("page${a.section}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
             v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 28.0 } }) { mut v =>
@@ -79,6 +84,7 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
                     .Terminal => draw_terminal(a, mut v, w),
                     .Behavior => draw_behavior(a, mut v),
                     .Shortcuts => draw_shortcuts(a, mut v),
+                    .About => draw_about(a, mut v),
                 }
             }
         }

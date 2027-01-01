@@ -558,6 +558,17 @@ foreach ($at in @(50, 171), @(747, 239)) {
 }
 Get-Shot 'fonts'
 $shell.SendKeys('{ESC}')
+Start-Sleep 2
+# The version, on screen and copied.
+Invoke-Named 'About'
+Start-Sleep 2
+Get-Shot 'about'
+Invoke-Named 'Copy version'
+Start-Sleep 1
+$version = [regex]::Match((Get-Content -Raw "$PSScriptRoot\..\package.blood"), '(?m)^\s*version: "(.*)"').Groups[1].Value
+$copied = Get-Clipboard -Raw
+if ($copied -ne "BloodyTerm $version, Windows, $($env:PROCESSOR_ARCHITECTURE.ToLower())") { Get-Shot 'about-failed'; throw "About copied: $copied" }
+"About copied: $copied"
 Start-Sleep 1
 . "$PSScriptRoot\scripts-test.ps1"
 Stop-Process -Id $p.Id

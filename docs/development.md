@@ -48,6 +48,8 @@ It then appears by itself in Settings.
 
 ## Releasing
 
+The version goes in `package.blood` and in `src/about.blood`, which is what the app shows; `blood test` fails if they differ.
+
 `sh scripts/notarize.sh` builds for both kinds of Mac, signs, has everything notarized and leaves two disk images in `build/release` that open without warnings or `xattr`. Before the first time you need a "Developer ID Application" certificate and `xcrun notarytool store-credentials bloodyterm`, which keeps the access in the Keychain. Without that, `scripts/app.sh` builds the app with a signature that only works on the same Mac.
 
 The Windows installers come from the `windows` workflow on GitHub, as artifacts of each run. On a Windows machine, `scripts/setup.ps1` makes one with Inno Setup 6.

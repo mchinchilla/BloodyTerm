@@ -47,6 +47,7 @@ pub enum Action {
     Tape,
     TapeDrop,
     Settings,
+    About,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -72,7 +73,7 @@ pub fn Action.id(a: Action) -> str {
 }
 
 /// Comandos fijos, en el orden en que los muestra la paleta sin texto: título, atajo y atajo en macOS.
-priv const CATALOG: [(Action, str, str, str); 45] = [
+priv const CATALOG: [(Action, str, str, str); 46] = [
     (.NewVein, "New tab", "Ctrl+Shift+T", "⌘T"),
     (.OpenIn, "New tab in a folder", "Ctrl+Shift+O", "⌘O"),
     (.Closed, "Reopen a closed tab", "Ctrl+Shift+H", "⇧⌘H"),
@@ -117,6 +118,7 @@ priv const CATALOG: [(Action, str, str, str); 45] = [
     (.ClosePane, "Close pane", "Ctrl+Shift+W", "⌘W"),
     (.CloseVein, "Close tab", "", "⌃⌘W"),
     (.Palette, "Command palette", "Ctrl+Shift+P", "⇧⌘P"),
+    (.About, "About BloodyTerm", "", ""),
     (.Quit, "Quit BloodyTerm", "", "⌘Q"),
 ]
 

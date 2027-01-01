@@ -6,6 +6,8 @@ Pestañas, paneles divididos, búsqueda, paleta de comandos, 11 temas y los que 
 
 La interfaz viene en inglés; en Configuración se puede elegir español, portugués de Brasil, francés o alemán.
 
+Configuración > Acerca de muestra la versión, con un botón para copiarla al avisar de un problema. También se abre desde la paleta y, en macOS, desde el menú BloodyTerm.
+
 ## Acentos en macOS
 
 Mantené una letra apretada y elegí con su número, las flechas o el mouse, como en cualquier otra app: la letra se reemplaza, no se duplica.

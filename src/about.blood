@@ -1,0 +1,102 @@
+/// Qué versión es esta, de dónde sale y a dónde avisar si algo anda mal. Es una sección más de la configuración.
+namespace bloodyterm
+
+/// La misma que dice `package.blood`: una prueba avisa si no coinciden.
+pub const VERSION: str = "0.1.13"
+
+priv const PAGE: str = "https://github.com/mchinchilla/BloodyTerm"
+
+/// Las páginas que se abren desde acá.
+@derive(Copy, Eq, Show)
+pub enum Web { Project, News, Help, Issues }
+
+pub const WEBS: [Web; 4] = [.Project, .News, .Help, .Issues]
+
+pub fn Web.url(w: Web) -> str {
+    match w {
+        .Project => PAGE.clone(),
+        .News => "$PAGE/releases/tag/v$VERSION",
+        .Help => "$PAGE/wiki",
+        .Issues => "$PAGE/issues",
+    }
+}
+
+pub fn Web.label(w: Web) -> str {
+    match w { .Project => "Project page", .News => "What's new in this version", .Help => "Documentation", .Issues => "Report a problem" }
+}
+
+/// Lo que conviene poner al avisar de un problema.
+pub fn version_details(system: str, cpu: str) -> str {
+    if cpu.is_empty() { "BloodyTerm $VERSION, $system" } else { "BloodyTerm $VERSION, $system, $cpu" }
+}
+
+pub fn this_version() -> str needs { std.sys.Env } {
+    let system = match std.os.target() { .Windows => "Windows", .MacOs => "macOS", _ => "Linux" }
+    let cpu: str = if std.os.windows() { (std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "").lower() } else {
+        match std.os.host_arch() { .Some(.Aarch64) => "arm64", .Some(.X86_64) => "x64", .None => "" }
+    }
+    version_details(system, cpu)
+}
+
+/// El menú de macOS pide esta pantalla por su cuenta.
+pub fn tell_menu(a: App) needs { System } { System.about_menu(std.bytes.of_str(a.t("About BloodyTerm")).view_of()) }
+
+priv const LOGO: f32 = 72.0
+
+priv fn spot(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+/// El icono, simplificado. Sus colores no cambian con el tema.
+priv fn draw_icon_big(mut v: ui.View<Msg>) {
+    let red = ink(0xB3040F)
+    v.stack("icon", ui.Box { w: .Fixed { pt: LOGO }, h: .Fixed { pt: LOGO } }) { mut v =>
+        let tile = v.style(ui.Style { radius: 16.0, bg: .Some(ink(0x140B0D)) })
+        let top = v.style(ui.Style { radius: 16.0, bg: .Some(red) })
+        let cut = v.style(ui.Style { bg: .Some(ink(0x140B0D)) })
+        v.rect("tile", ui.Box { style: tile, w: .Fill, h: .Fill })
+        // Una banda con las puntas de arriba redondeadas: se tapa su mitad de abajo.
+        v.rect("top", ui.Box { style: top, w: .Fill, h: .Fixed { pt: 34.0 } })
+        v.col("cut", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 15.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("c", ui.Box { style: cut, w: .Fill, h: .Fixed { pt: 20.0 } }) }
+        v.canvas("drips", ui.Size { w: LOGO, h: LOGO }) { mut c, _ =>
+            for (x, y, w) in [(16.0f32, 26.0f32, 8.0f32), (36.0, 21.0, 8.0), (55.0, 38.0, 10.0)] {
+                c.line(spot(x, 11.0), spot(x, y), ui.canvas.StrokeStyle { width: w, ink: red })
+                c.arc(spot(x, y), w / 4.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: w / 2.0, ink: red })
+            }
+            let s = ui.canvas.StrokeStyle { width: 6.5, ink: ink(0xF4ECE6) }
+            c.line(spot(18.0, 38.0), spot(30.0, 47.0), s)
+            c.line(spot(30.0, 47.0), spot(18.0, 56.0), s)
+            c.line(spot(37.0, 56.0), spot(53.0, 56.0), ui.canvas.StrokeStyle { width: 6.5, ink: red })
+        }
+    }
+    v.decorative()
+}
+
+pub fn draw_about(a: App, mut v: ui.View<Msg>) {
+    v.row("who", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 18.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+        draw_icon_big(mut v)
+        v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            let t = txt(mut v, a.look.text, a.look.font + 8.0, UI_MEDIUM)
+            v.text("name", "BloodyTerm", t)
+            let n = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
+            v.text("version", a.t1("Version {}", VERSION), n)
+            v.row("copy", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v => chip(a, mut v, "c", a.t("Copy version"), .CopyVersion) }
+        }
+    }
+    let p = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
+    v.text("what", a.t("A terminal with SSH, Telnet and serial sessions, file transfer and scripts."), p)
+    v.spacer("s1", .Fill, .Fixed { pt: 8.0 })
+    for w in WEBS {
+        let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)), hover_bg: .Some(ink(a.look.selected)), pressed_bg: .Some(ink(a.look.pressed)) })
+        v.row(w.label(), ui.Box { style: st, w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            let t = txt(mut v, a.look.text, a.look.font, UI_REGULAR)
+            v.text("t", a.t(w.label()), t)
+            v.space()
+            symbol(mut v, "chevron.right", 9.0, a.look.muted)
+        }
+        v.on_click(.OpenWeb(w))
+        v.describe(0u8, a.t(w.label()))
+    }
+    v.spacer("s2", .Fill, .Fixed { pt: 8.0 })
+    let n = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
+    v.text("license", a.t("Free software under the MIT license. Based on Vein, by DevModee."), n)
+    v.text("made", a.t("Written in Blood. Its font is JetBrains Mono, with the Nerd Fonts symbols."), n)
+}

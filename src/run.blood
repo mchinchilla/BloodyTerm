@@ -470,7 +470,7 @@ priv fn open_url_linux(url: str) needs { std.sys.Process } fails { std.sys.IoErr
     open_outside(url)?
 }
 
-priv fn open_link(mut a: App, t: ui.terminal.LinkTarget) needs { Sys, ui.desktop.Host } {
+pub fn open_link(mut a: App, t: ui.terminal.LinkTarget) needs { Sys, ui.desktop.Host } {
     let linux = std.os.target() is .Linux
     let done = match t {
         // La biblioteca no abre enlaces en Linux.

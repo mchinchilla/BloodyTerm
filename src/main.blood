@@ -202,6 +202,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     a.cmd.shown = a.prefs.command_window
     a.cmd.room = a.cmd.shown
     a.load_commands()
+    tell_menu(a)
     let scene = ui.Scene.open<Msg>(1024, w, h)
     scene.prefer(.Full)
     let hooks: str = if std.os.target() is .Windows { "" } else { (try write_hooks(data, a.home)).ok() ?? "" }
@@ -308,6 +309,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str, jobs: std.sync.Cha
         }
         list_dirs(mut a)
         tend_drops(mut a, mut r)
+        tend_menu(mut a, mut r)
         pump_look(mut a, looks, seen_news, look_pid)
         pump_files(mut a, mut r, jobs, news, stop)
         pump_script(mut a, mut r, scripts, script_news, answers, script_pid)

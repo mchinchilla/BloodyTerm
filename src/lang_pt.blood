@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const PORTUGUESE: [(str, str); 590] = [
+pub const PORTUGUESE: [(str, str); 601] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -592,4 +592,15 @@ pub const PORTUGUESE: [(str, str); 590] = [
     ("Password saved", "Senha salva"),
     ("Connect", "Conectar"),
     ("The port looks like COM3", "A porta tem a forma COM3"),
+    ("About", "Sobre"),
+    ("About BloodyTerm", "Sobre o BloodyTerm"),
+    ("Version {}", "Versão {}"),
+    ("Copy version", "Copiar a versão"),
+    ("Project page", "Página do projeto"),
+    ("What's new in this version", "Novidades desta versão"),
+    ("Documentation", "Documentação"),
+    ("Report a problem", "Relatar um problema"),
+    ("A terminal with SSH, Telnet and serial sessions, file transfer and scripts.", "Um terminal com sessões SSH, Telnet e seriais, transferência de arquivos e scripts."),
+    ("Free software under the MIT license. Based on Vein, by DevModee.", "Software livre com licença MIT. Baseado no Vein, da DevModee."),
+    ("Written in Blood. Its font is JetBrains Mono, with the Nerd Fonts symbols.", "Escrito em Blood. Sua fonte é a JetBrains Mono, com os símbolos da Nerd Fonts."),
 ]

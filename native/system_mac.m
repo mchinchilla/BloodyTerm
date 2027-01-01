@@ -410,3 +410,36 @@ void bt_line_hold(void) {}
 int32_t bt_line_break(const uint8_t *mark, size_t len) { (void)mark; (void)len; return 0; }
 uint64_t bt_line_ports(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
 uint64_t bt_pythons(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
+
+// "Acerca de" en el menú de la app, que arma la biblioteca sin él. Abre la pantalla propia, no el panel de macOS.
+static bool about_asked;
+
+@interface BTAbout : NSObject
+@end
+@implementation BTAbout
+- (void)show:(id)sender { (void)sender; about_asked = true; }
+@end
+
+void bt_about_menu(const uint8_t *title, size_t n) {
+    @autoreleasepool {
+        static BTAbout *target;
+        static NSMenuItem *item;
+        NSMenu *menu = NSApp.mainMenu.numberOfItems > 0 ? [NSApp.mainMenu itemAtIndex:0].submenu : nil;
+        NSString *text = [[NSString alloc] initWithBytes:title length:n encoding:NSUTF8StringEncoding];
+        if (!menu || !text) return;
+        if (!item) {
+            target = [BTAbout new];
+            item = [[NSMenuItem alloc] initWithTitle:text action:@selector(show:) keyEquivalent:@""];
+            item.target = target;
+            [menu insertItem:item atIndex:0];
+            [menu insertItem:[NSMenuItem separatorItem] atIndex:1];
+        }
+        item.title = text;
+    }
+}
+
+int32_t bt_about_asked(void) {
+    bool was = about_asked;
+    about_asked = false;
+    return was;
+}
