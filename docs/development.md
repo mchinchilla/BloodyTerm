@@ -4,7 +4,7 @@
 
 ## Building
 
-It needs Blood 0.0.27 and OpenSSH (`ssh` in the PATH). On Linux, also the `libcurl` development files.
+It needs Blood 0.0.27 and OpenSSH (`ssh` in the PATH). On Ubuntu 24.04 or Debian 13, `sh scripts/linux-deps.sh` installs the rest; then build with `BLOOD_CC=clang-19`.
 
 On Windows it also needs `libcurl`: `scripts\curl.ps1 -Arch x64` (or `arm64`) downloads and builds it, only with FTP and with Windows' own encryption. Run it in the same Visual Studio prompt where you will build BloodyTerm.
 
@@ -34,7 +34,11 @@ Scripts are tested there on both, against that Telnet server and over SSH: readi
 
 Nobody has used it there with real servers yet; OpenSSH does not share connections on Windows, so the files cannot use a password already typed in the terminal: save it in the session.
 
-That needs OpenSSH 8.4 or later; a Windows 10 without updates has an older one. It should work on Linux, but nobody has tried it.
+That needs OpenSSH 8.4 or later; a Windows 10 without updates has an older one.
+
+On Linux, x64 and ARM64, every change is built and tested on Ubuntu 24.04, also copying over FTP. The `.deb` and the AppImage, built on Ubuntu 22.04, are installed and opened on a virtual screen (X11): typing with accents, selecting and pasting, SSH with a key, with a saved password and with one typed in the dialog, reconnecting, a serial port that is not a real one, Telnet, the scripts, and dragging files both ways with Thunar. The ARM64 ones were also tried by hand on Debian 13 and Fedora 43, and dragging with a Qt file manager (PCManFM-Qt).
+
+Nobody has used it on a real Linux desktop yet, nor with a real graphics card, and dragging has not been tried with Wayland programs. It opens through X11 or XWayland, and through Wayland only if there is no X11 or with `BLOODYTERM_WAYLAND=1`: there, GNOME gives it no title bar and files are not dragged with other programs. There is no screen reader support on Linux.
 
 ## Adding a language
 
@@ -53,3 +57,5 @@ The version goes in `package.blood` and in `src/about.blood`, which is what the 
 `sh scripts/notarize.sh` builds for both kinds of Mac, signs, has everything notarized and leaves two disk images in `build/release` that open without warnings or `xattr`. Before the first time you need a "Developer ID Application" certificate and `xcrun notarytool store-credentials bloodyterm`, which keeps the access in the Keychain. Without that, `scripts/app.sh` builds the app with a signature that only works on the same Mac.
 
 The Windows installers come from the `windows` workflow on GitHub, as artifacts of each run. On a Windows machine, `scripts/setup.ps1` makes one with Inno Setup 6.
+
+The Linux packages come from the `linux` workflow. `sh scripts/linux-package.sh` makes them for the computer it runs on.

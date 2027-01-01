@@ -85,3 +85,12 @@ test "cada campo de la configuración se distingue de los demás" {
     }
     assert Field.Color(0) != Field.Color(5) && Field.Color(0) != .ThemeName
 }
+
+test "seleccionar copia, salvo que se apague; lo guardado por versiones anteriores no cuenta" {
+    assert Prefs {}.flag(.CopyOnSelect) == .Some(true)
+    let p = std.json.decode<Prefs>("{\"copy_on_select\":false}")?
+    assert p.flag(.CopyOnSelect) == .Some(true)
+    p.flip(.CopyOnSelect)
+    let saved = std.json.decode<Prefs>(std.json.encode_pretty(p))?
+    assert saved.flag(.CopyOnSelect) == .Some(false)
+}

@@ -14,13 +14,15 @@ Drag a row to the other pane to upload or download it. If it is checked, everyth
 
 ![Two marked files on their way to the server](screenshots/drag.png)
 
-You can also drag files and folders from Finder, or from File Explorer on Windows, to the server's pane: they are uploaded to the folder that is open there.
+You can also drag files and folders from Finder, or from File Explorer on Windows or the file manager on Linux, to the server's pane: they are uploaded to the folder that is open there.
 
 On macOS it works the other way too: drag from the server's pane out of the window and drop on a Finder folder. The download starts when you drop, and its progress shows in BloodyTerm. While it runs, the folder shows a file ending in `.bloodyterm-part`. If the name is already taken, Finder picks another one, such as `index 2.html`.
 
 It works like the Upload and Download buttons: it always copies, the original stays, and it asks before replacing a file.
 
 On Windows, drag from the server to a File Explorer folder or to the desktop. The files are first downloaded to a temporary folder, with the progress in BloodyTerm; then File Explorer copies them from there and the temporary folder is deleted. Meanwhile they take twice the space. Keep BloodyTerm open until it ends. Other programs may not accept them.
+
+On Linux it is the same: when you drop, the files are first downloaded to `~/.cache/bloodyterm`, and only then the other program is told, so it takes a moment to react. What was left there is deleted the next time you drag, after an hour. It needs X11 or XWayland, which nearly every desktop has.
 
 ## FTP and FTPS
 

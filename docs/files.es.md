@@ -14,13 +14,15 @@ Arrastrá una fila al otro panel para subirla o bajarla. Si está marcada, va co
 
 ![Dos archivos marcados, camino al servidor](screenshots/drag.png)
 
-También podés arrastrar archivos y carpetas desde el Finder, o desde el Explorador de archivos en Windows, al panel del servidor: se suben a la carpeta que esté abierta ahí.
+También podés arrastrar archivos y carpetas desde el Finder, desde el Explorador de archivos en Windows o desde el administrador de archivos en Linux, al panel del servidor: se suben a la carpeta que esté abierta ahí.
 
 En macOS también anda al revés: arrastrá del panel del servidor hacia afuera de la ventana y soltá en una carpeta del Finder. La bajada empieza al soltar, y el avance se ve en BloodyTerm. Mientras dura, en la carpeta aparece un archivo terminado en `.bloodyterm-part`. Si el nombre ya existe, el Finder elige otro, como `index 2.html`.
 
 Funciona igual que los botones Subir y Bajar: siempre copia, el original se queda, y pregunta antes de reemplazar un archivo.
 
 En Windows, arrastrá del servidor a una carpeta del Explorador de archivos o al escritorio. Los archivos primero se bajan a una carpeta temporal, con el avance en BloodyTerm; después el Explorador los copia de ahí y la carpeta temporal se borra. Mientras tanto ocupan el doble. Dejá BloodyTerm abierto hasta que termine. Otros programas pueden no aceptarlos.
+
+En Linux es igual: al soltar, los archivos primero se bajan a `~/.cache/bloodyterm`, y recién entonces se le avisa al otro programa, así que tarda un momento en reaccionar. Lo que quedó ahí se borra la próxima vez que arrastres, pasada una hora. Necesita X11 o XWayland, que trae casi cualquier escritorio.
 
 ## FTP y FTPS
 

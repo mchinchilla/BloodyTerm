@@ -1,7 +1,8 @@
 """Tries an installed BloodyTerm on Linux, on a virtual screen. For a throwaway machine: it adds a user and an SSH server.
    python3 scripts/linux-test.py SHOTS [PROGRAM]     leaves the screenshots in SHOTS; PROGRAM is `bloodyterm` if it is not said
+BT_MANAGER=pcmanfm-qt tries dragging with that file manager and not with Thunar.
 Needs sudo without a password and: xvfb openbox xdotool x11-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools"""
-import json, os, pwd, secrets, shutil, subprocess, sys, tempfile, time
+import json, os, pty, pwd, secrets, shutil, subprocess, sys, tempfile, time, tty
 from pathlib import Path
 
 if "DBUS_SESSION_BUS_ADDRESS" not in os.environ or os.environ.get("BT_TRIAL") != "1":
@@ -17,7 +18,7 @@ home = tmp / "home"
 data = tmp / "data & más"
 started = []
 env = {**os.environ, "DISPLAY": ":97", "HOME": str(home), "BLOODYTERM_DATA": str(data), "LC_ALL": "C.UTF-8", "XDG_RUNTIME_DIR": str(tmp / "run"), "XDG_CACHE_HOME": str(tmp / "cache")}
-for k in ("WAYLAND_DISPLAY", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "WAYLAND_DISPLAY", "APPDIR", "ARGV0", "OWD", "APPIMAGE"):
     env.pop(k, None)
 W, H = 1000, 740
 
@@ -33,8 +34,8 @@ def need(*cmd, **more):
     return r.stdout
 
 
-def start(*cmd, **more):
-    p = subprocess.Popen([str(c) for c in cmd], env=env, **more)
+def start(*cmd, wayland=None, **more):
+    p = subprocess.Popen([str(c) for c in cmd], env={**env, "WAYLAND_DISPLAY": wayland} if wayland else env, **more)
     started.append(p)
     return p
 
@@ -92,7 +93,7 @@ def corner(win):
     return int(at["Absolute upper-left X"]), int(at["Absolute upper-left Y"])
 
 
-def drag(a, b, name=None, pause=1.0):
+def drag(a, b, name=None, before=None):
     need("xdotool", "mousemove", *a)
     time.sleep(0.4)
     need("xdotool", "mousedown", 1)
@@ -102,9 +103,11 @@ def drag(a, b, name=None, pause=1.0):
     for i in (3, 0, 2):
         need("xdotool", "mousemove", b[0] + i, b[1] + i)
         time.sleep(0.15)
-    time.sleep(pause)
+    time.sleep(1)
     if name:
         shot(name)
+    if before:
+        before()
     need("xdotool", "mouseup", 1)
 
 
@@ -129,21 +132,27 @@ def trial():
     need("sudo", "-n", "chpasswd", input=f"bt-saved:{word}\n")
     need("sudo", "-n", "mkdir", "-p", far_home / ".far")
     need("sudo", "-n", "tee", far_home / ".far" / "inside.txt", input="from the server\n")
+    need("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", tmp / "userkey")
+    need("sudo", "-n", "mkdir", far_home / ".ssh")
+    need("sudo", "-n", "tee", far_home / ".ssh" / "authorized_keys", input=(tmp / "userkey.pub").read_text())
     need("sudo", "-n", "chown", "-R", "bt-saved", far_home)
     need("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", tmp / "hostkey")
     # ssh reads the real home of the user, whatever HOME says: what an earlier trial left there is another server.
     run("ssh-keygen", "-R", "[127.0.0.1]:22022", "-f", Path(pwd.getpwuid(os.getuid()).pw_dir) / ".ssh" / "known_hosts")
+    run("ssh-keygen", "-R", "[localhost]:22022", "-f", Path(pwd.getpwuid(os.getuid()).pw_dir) / ".ssh" / "known_hosts")
     (tmp / "sshd_config").write_text(f"Port 22022\nListenAddress 127.0.0.1\nHostKey {tmp}/hostkey\nPidFile {tmp}/sshd.pid\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nSubsystem sftp internal-sftp\n")
     need("sudo", "-n", "mkdir", "-p", "/run/sshd")
     need("sudo", "-n", "/usr/sbin/sshd", "-f", tmp / "sshd_config")
     need("secret-tool", "store", "--label=trial", "service", "BloodyTerm", "account", "bt-saved@127.0.0.1:22022", input=word.encode().hex())
-    (data / "hosts.json").write_text(json.dumps({"version": 1, "hosts": [{"id": 1, "name": "zz-good", "host": "127.0.0.1", "user": "bt-saved", "port": 22022, "secret": True}]}))
+    (data / "hosts.json").write_text(json.dumps({"version": 1, "hosts": [{"id": 1, "name": "zz-good", "host": "127.0.0.1", "user": "bt-saved", "port": 22022, "secret": True},
+        {"id": 2, "name": "zz-ask", "host": "localhost", "user": "bt-saved", "port": 22022},
+        {"id": 3, "name": "zz-key", "host": "127.0.0.1", "user": "bt-saved", "port": 22022, "key": str(tmp / "userkey")}]}))
 
     start("Xvfb", ":97", "-screen", "0", "1700x900x24", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
     start("openbox", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1)
-    app = start(program, stdout=open(shots / "app.log", "w"), stderr=subprocess.STDOUT, cwd=home)
+    app = start(program, stdout=open(shots / "app.log", "w"), stderr=subprocess.STDOUT, cwd=home, wayland="wayland-none")
     check(wait(lambda: window("BloodyTerm"), 40), "the window opens")
     win = window("BloodyTerm")[0]
     place(win, 0, 20, W, H)
@@ -157,6 +166,22 @@ def trial():
     words(f"\" > '{tmp}/mark'")
     check(wait(lambda: (tmp / "mark").read_text() == "works mañaná\n"), "what is typed reaches the shell, accents included")
     shot("typed")
+    words(f"echo \"$WAYLAND_DISPLAY $APPDIR$ARGV0$OWD$APPIMAGE $TERM_PROGRAM\" > '{tmp}/env'")
+    check(wait(lambda: (tmp / "env").read_text() == "wayland-none  bloodyterm\n"), "the window goes through X11, and the shell gets the variables as they were")
+
+    # Selecting copies, and the right button pastes it.
+    words("printf '\\033[H\\033[2J'; echo picked-word")
+    time.sleep(1)
+    need("xdotool", "mousemove", *at(330, 57), "click", "--repeat", 2, "--delay", 80, 1)
+    time.sleep(1)
+    shot("selected")
+    picked = run("timeout", "5", "xclip", "-o", "-selection", "clipboard").stdout
+    check(picked and picked in "picked-word" and picked.strip() == picked, f"selecting copies: {picked!r}")
+    words("echo '", False)
+    need("xdotool", "click", 3)
+    time.sleep(1)
+    words(f"' > '{tmp}/clicked'")
+    check(wait(lambda: (tmp / "clicked").read_text() == picked + "\n"), "the right button pastes what was selected")
 
     # The server's key is new: ssh asks for it in the terminal.
     key("ctrl+shift+n")
@@ -170,6 +195,48 @@ def trial():
     check(wait(lambda: (far(far_home / "mark.txt") or "").startswith("bt-saved 127.0.0.1")), "an SSH session enters with the saved password")
     shot("ssh")
 
+    key("ctrl+shift+n")
+    time.sleep(1.5)
+    words("zz-key")
+    time.sleep(4)
+    words("echo $SSH_CONNECTION > key.txt")
+    check(wait(lambda: (far(far_home / "key.txt") or "").startswith("127.0.0.1")), "an SSH session enters with a key")
+
+    # The connection drops and comes back by itself.
+    run("sudo", "-n", "rm", far_home / "key.txt")
+    run("sudo", "-n", "pkill", "-KILL", "-u", "bt-saved", "sshd")
+    time.sleep(1)
+    shot("dropped")
+    time.sleep(8)
+    words("echo $SSH_CONNECTION > key.txt")
+    check(wait(lambda: (far(far_home / "key.txt") or "").startswith("127.0.0.1")), "a session that drops connects again")
+    shot("again")
+
+    # Without a password saved, it asks and keeps it.
+    key("ctrl+shift+n")
+    time.sleep(1.5)
+    words("zz-ask")
+    time.sleep(5)
+    words("yes")
+    time.sleep(4)
+    shot("password")
+    a, b = word.split("ñ")
+    words(a, False)
+    key("ntilde")
+    words(b, False)
+    need("xdotool", "mousemove", *at(679, 308))  # Save password.
+    time.sleep(0.5)
+    need("xdotool", "click", 1)
+    time.sleep(0.5)
+    shot("password-typed")
+    key("Return")
+    time.sleep(4)
+    words("echo asked > asked.txt")
+    check(wait(lambda: far(far_home / "asked.txt") == "asked\n"), "the password typed in the dialog enters")
+    kept = lambda: run("secret-tool", "lookup", "service", "BloodyTerm", "account", "bt-saved@localhost:22022").stdout.strip()
+    check(wait(lambda: kept() == word.encode().hex()), "and it is kept in the keyring")
+    run("sudo", "-n", "rm", far_home / "asked.txt", far_home / "key.txt")
+
     key("ctrl+shift+u")
     time.sleep(6)
     shot("files")
@@ -178,9 +245,10 @@ def trial():
     drag(local, low_remote, "drag-panes")
     check(wait(lambda: far(far_home / ".aaa" / "sub ñ" / "deep.txt") == "from this computer\n"), "a folder dragged from one pane to the other arrives")
 
-    start("thunar", tmp / "out", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    check(wait(lambda: window("out - Thunar") or window("^out"), 30), "the file manager opens")
-    box = (window("out - Thunar") or window("^out"))[0]
+    manager = os.environ.get("BT_MANAGER", "thunar")
+    start(manager, tmp / "out", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    check(wait(lambda: window("^out"), 30), f"{manager} opens")
+    box = window("^out")[0]
     place(box, W + 30, 20, 620, 500)
     bx, by = corner(box)
     need("xdotool", "windowactivate", "--sync", box)
@@ -189,10 +257,9 @@ def trial():
     shot("manager")
     key("ctrl+a")
     time.sleep(0.5)
-    first = None
-    for y in range(by + 60, by + 220, 12):  # Where the row is depends on its version.
-        need("xdotool", "mousemove", bx + 300, y)
-        drag((bx + 300, y), low_remote, "drag-in" if first is None else None)
+    first, across = None, 300 if manager == "thunar" else 240
+    for y in range(by + 60, by + 250, 12):  # Where the row is depends on its version.
+        drag((bx + across, y), low_remote, "drag-in" if first is None else None)
         first = y
         if wait(lambda: far(far_home / "from outside ñ 100%.txt") == "from the file manager\n", 2):
             break
@@ -202,7 +269,18 @@ def trial():
     need("xdotool", "windowactivate", "--sync", win)
     shot("before-out")
     # `.aaa` is the first row of the server by now, and `.far` the second.
-    drag(at(W * 3 // 4, 168), (bx + 400, by + 420), "drag-out")
+    # The server stops answering for a while: the other program has to wait for the files.
+    hold = lambda how: run("sudo", "-n", "pkill", how, "-u", "bt-saved", "sshd")
+    drag(at(W * 3 // 4, 168), (bx + 400, by + 420), "drag-out", lambda: hold("-STOP"))
+    time.sleep(9)
+    shot("drag-out-waiting")
+    early = (tmp / "out" / ".far").exists()
+    hold("-CONT")
+    check(not early, "nothing is copied before it is here")
+    if manager == "pcmanfm-qt":  # It asks whether to copy or to move.
+        wait(lambda: False, 4)
+        shot("drag-out-asks")
+        need("xdotool", "mousemove", bx + 460, by + 437, "click", 1)
     check(wait(lambda: (tmp / "out" / ".far" / "inside.txt").read_text() == "from the server\n", 40), "a folder dragged from the server to the file manager arrives")
     time.sleep(1)
     shot("drag-out-after")
@@ -232,6 +310,37 @@ def trial():
     time.sleep(1)
     words("hello")
     check(wait(lambda: "line hello" in heard.read_text()), "telnet: what is typed arrives")
+    # Two ends of a line: one for the program, as if it were a serial port, and one here.
+    far_end, near_end = pty.openpty()
+    tty.setraw(near_end)
+    need("sudo", "-n", "ln", "-sf", os.ttyname(near_end), "/dev/ttyBT0")
+    key("ctrl+shift+n")
+    time.sleep(1.5)
+    words("/dev/ttyBT0 115200")
+    time.sleep(3)
+    words("serial")
+    os.set_blocking(far_end, False)
+    came = bytearray()
+
+    def listen():
+        try:
+            came.extend(os.read(far_end, 4096))
+        except BlockingIOError:
+            pass
+        return came == b"serial\r"
+
+    good = wait(listen)
+    os.write(far_end, b"from the other end\r\n")
+    time.sleep(1)
+    shot("serial")
+    run("sudo", "-n", "rm", "/dev/ttyBT0")
+    check(good, f"a serial port: what is typed arrives: {bytes(came)}")
+    key("ctrl+shift+w")
+    time.sleep(1)
+    key("Return")  # If it asks whether to close it.
+    time.sleep(1)
+    shot("serial-closed")
+
     shutil.copy(here / "scripts-test.py", data / "scripts" / "zz-all.py")
     key("ctrl+shift+p")
     time.sleep(1.5)
@@ -253,11 +362,37 @@ def trial():
     shot("script-end")
     check(done and not any(l.startswith("BAD") for l in lines()), "the whole script")
 
+    # Long texts go in parts.
+    long = "".join(f"{n:05} ñ€ {'x' * 50}\n" for n in range(8000))
+    (tmp / "long").write_text(long, encoding="utf-8")
+    (data / "scripts" / "zz-clip.py").write_text(f"crt.Clipboard.Text = open({str(tmp / 'long')!r}, encoding='utf-8').read()\n")
+    key("ctrl+shift+p")
+    time.sleep(1.5)
+    words("zz-clip")
+    time.sleep(3)
+    check(run("timeout", "20", "xclip", "-o", "-selection", "clipboard").stdout == long, "a long text copied there reaches other programs")
+    start("xclip", "-selection", "clipboard", "-i", tmp / "long")
+    key("ctrl+shift+t")
+    time.sleep(2)
+    words(f"cat > '{tmp}/pasted'")
+    key("ctrl+shift+v")
+    time.sleep(3)
+    shot("paste")
+    key("Return")  # It asks before pasting several lines.
+    got = lambda: (tmp / "pasted").read_text(encoding="utf-8")
+    wait(lambda: len(got()) >= len(long) - 4096, 30)
+    key("ctrl+d")
+    check(wait(lambda: got() == long, 10), "a long text copied in another program is pasted whole")
+
     key("ctrl+comma")
     time.sleep(1.5)
     need("xdotool", "mousemove", *at(60, 180), "click", 1)
     time.sleep(1)
     shot("settings")
+    need("xdotool", "mousemove", *at(735, 242), "click", 1)
+    time.sleep(1.5)
+    shot("fonts")
+    key("Escape")
     key("Escape")
     time.sleep(1)
     check(app.poll() is None, "it is still open")

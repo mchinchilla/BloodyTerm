@@ -20,7 +20,7 @@ Dividir un panel remoto abre otro en el mismo equipo.
 
 ## Telnet y puerto serie
 
-Se eligen al crear la sesión, o se escriben en ⌘N: `telnet equipo 2001`, `/dev/cu.usbserial-10 115200`, que en Windows es `COM3 115200`. En serie se ajustan velocidad, formato (`8N1`) y control de flujo, y un puerto no se abre dos veces. Hay Break en la paleta.
+Se eligen al crear la sesión, o se escriben en ⌘N: `telnet equipo 2001`, `/dev/cu.usbserial-10 115200`, que en Windows es `COM3 115200` y en Linux `/dev/ttyUSB0 115200` (tu usuario tiene que estar en el grupo `dialout`, o `uucp` en algunos sistemas). En serie se ajustan velocidad, formato (`8N1`) y control de flujo, y un puerto no se abre dos veces. Hay Break en la paleta.
 
 Si se corta la red o se desenchufa el cable, vuelve a conectar solo; si cierra el otro lado, espera un Enter. No transfieren archivos.
 

@@ -56,7 +56,8 @@ pub struct Prefs {
     pub command_window: bool = false,
     pub confirm_close: bool = true,
     pub confirm_paste: bool = true,
-    pub copy_on_select: bool = false,
+    /// Hasta la 0.1.13 era `copy_on_select` y venía apagada: con otro nombre, lo que quedó guardado entonces no la apaga.
+    pub select_copies: bool = true,
     pub right_click_paste: bool = true,
     pub suggestions: bool = true,
     pub shortcuts: Vec<Bind> = [],
@@ -113,7 +114,7 @@ pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
     match o {
         .Motion => .Some(p.motion), .Ligatures => .Some(p.ligatures), .Accents => .Some(p.accents), .CursorBlink => .Some(p.cursor_blink),
         .RestoreSession => .Some(p.restore_session), .Reconnect => .Some(p.reconnect), .LogSsh => .Some(p.log_ssh), .ConfirmClose => .Some(p.confirm_close), .ConfirmPaste => .Some(p.confirm_paste),
-        .CopyOnSelect => .Some(p.copy_on_select), .RightClickPaste => .Some(p.right_click_paste),
+        .CopyOnSelect => .Some(p.select_copies), .RightClickPaste => .Some(p.right_click_paste),
         .Suggestions => .Some(p.suggestions), _ => .None,
     }
 }
@@ -123,7 +124,7 @@ pub fn Prefs.flip(mut p: Prefs, o: Opt) {
         .Motion => p.motion = !p.motion, .Ligatures => p.ligatures = !p.ligatures, .Accents => p.accents = !p.accents,
         .CursorBlink => p.cursor_blink = !p.cursor_blink, .RestoreSession => p.restore_session = !p.restore_session, .Reconnect => p.reconnect = !p.reconnect, .LogSsh => p.log_ssh = !p.log_ssh,
         .ConfirmClose => p.confirm_close = !p.confirm_close, .ConfirmPaste => p.confirm_paste = !p.confirm_paste,
-        .CopyOnSelect => p.copy_on_select = !p.copy_on_select, .RightClickPaste => p.right_click_paste = !p.right_click_paste,
+        .CopyOnSelect => p.select_copies = !p.select_copies, .RightClickPaste => p.right_click_paste = !p.right_click_paste,
         .Suggestions => p.suggestions = !p.suggestions, _ => {}
     }
 }

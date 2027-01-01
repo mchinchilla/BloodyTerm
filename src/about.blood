@@ -2,7 +2,7 @@
 namespace bloodyterm
 
 /// La misma que dice `package.blood`: una prueba avisa si no coinciden.
-pub const VERSION: str = "0.1.13"
+pub const VERSION: str = "0.1.14"
 
 priv const PAGE: str = "https://github.com/mchinchilla/BloodyTerm"
 

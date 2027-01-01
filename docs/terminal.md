@@ -8,6 +8,10 @@ The interface is in English by default; Spanish, Brazilian Portuguese, French an
 
 Settings > About shows the version, with a button to copy it when you report a problem. It also opens from the palette and, on macOS, from the BloodyTerm menu.
 
+## Copying and pasting
+
+Selecting text copies it, and right click pastes. To copy only when you ask, turn off Settings > Behavior > Copy when selecting: then right click copies if something is selected, and pastes if not.
+
 ## Accents on macOS
 
 Hold a letter and choose with its number, the arrows or the mouse, as in any other app: the letter is replaced, not doubled. It works in the terminal, also inside programs that hide the cursor, and in every field.

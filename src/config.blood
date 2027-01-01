@@ -101,7 +101,7 @@ pub fn style_pane(mut a: App, i: u64, cursor: bool) {
     a.panes[i].state.italic_face = a.faces.italic
     a.panes[i].state.bold_italic_face = a.faces.bold_italic
     a.panes[i].state.cursor_blink_enabled = a.prefs.cursor_blink
-    a.panes[i].state.copy_on_select = a.prefs.copy_on_select
+    a.panes[i].state.copy_on_select = a.prefs.select_copies
     if cursor {
         let none: Vec<ui.terminal.PaneAction> = []
         let shape: str = if a.prefs.cursor == "bar" { "5" } else if a.prefs.cursor == "underline" { "3" } else { "1" }

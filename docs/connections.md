@@ -18,7 +18,7 @@ Splitting a remote pane opens another one on the same host.
 
 ## Telnet and serial port
 
-Chosen when creating the session, or typed in ⌘N: `telnet host 2001`, `/dev/cu.usbserial-10 115200`, which on Windows is `COM3 115200`. For serial you can set speed, format (`8N1`) and flow control, and a port is never opened twice. Break is in the palette.
+Chosen when creating the session, or typed in ⌘N: `telnet host 2001`, `/dev/cu.usbserial-10 115200`, which on Windows is `COM3 115200` and on Linux `/dev/ttyUSB0 115200` (your user must be in the `dialout` group, or `uucp` on some systems). For serial you can set speed, format (`8N1`) and flow control, and a port is never opened twice. Break is in the palette.
 
 If the network drops or the cable is unplugged, it reconnects by itself; if the other side closes, it waits for Enter. They do not transfer files.
 

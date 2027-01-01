@@ -4,7 +4,7 @@
 
 ## Compilar
 
-Necesita Blood 0.0.27 y OpenSSH (`ssh` en el PATH). En Linux, también los archivos de desarrollo de `libcurl`.
+Necesita Blood 0.0.27 y OpenSSH (`ssh` en el PATH). En Ubuntu 24.04 o Debian 13, `sh scripts/linux-deps.sh` instala lo demás; después se compila con `BLOOD_CC=clang-19`.
 
 En Windows también necesita `libcurl`: `scripts\curl.ps1 -Arch x64` (o `arm64`) la baja y la compila, sólo con FTP y con el cifrado de Windows. Corrélo en la misma consola de Visual Studio donde vayas a compilar BloodyTerm.
 
@@ -34,7 +34,11 @@ Los scripts se prueban ahí en los dos, contra ese servidor telnet y por SSH: le
 
 Nadie lo usó todavía ahí con servidores reales; ahí OpenSSH no comparte conexiones, así que los archivos no pueden usar una contraseña ya escrita en la terminal: guardala en la sesión.
 
-Hace falta OpenSSH 8.4 o posterior; un Windows 10 sin actualizar trae uno más viejo. En Linux debería andar, pero nadie lo probó.
+Hace falta OpenSSH 8.4 o posterior; un Windows 10 sin actualizar trae uno más viejo.
+
+En Linux, x64 y ARM64, cada cambio se compila y se prueba en Ubuntu 24.04, también copiando por FTP. El `.deb` y el AppImage, hechos en Ubuntu 22.04, se instalan y se abren en una pantalla virtual (X11): escribir con acentos, seleccionar y pegar, SSH con clave, con contraseña guardada y con una escrita en el cuadro, la reconexión, un puerto serie que no es de verdad, Telnet, los scripts, y arrastrar archivos en los dos sentidos con Thunar. Los de ARM64 se probaron también a mano en Debian 13 y Fedora 43, y arrastrar con un administrador de archivos hecho con Qt (PCManFM-Qt).
+
+Nadie lo usó todavía en un escritorio Linux real, ni con una placa de video real, y arrastrar no se probó con programas de Wayland. Se abre por X11 o XWayland, y por Wayland sólo si no hay X11 o con `BLOODYTERM_WAYLAND=1`: ahí GNOME no le pone barra de título y no se arrastran archivos con otros programas. En Linux no hay soporte para lectores de pantalla.
 
 ## Agregar un idioma
 
@@ -53,3 +57,5 @@ La versión va en `package.blood` y en `src/about.blood`, que es la que muestra 
 `sh scripts/notarize.sh` compila para los dos tipos de Mac, firma, manda todo a notarizar y deja dos imágenes de disco en `build/release` que se abren sin avisos ni `xattr`. Antes, una sola vez, hacen falta un certificado "Developer ID Application" y `xcrun notarytool store-credentials bloodyterm`, que guarda el acceso en el Llavero. Sin eso, `scripts/app.sh` arma la app con una firma que sólo sirve en la misma Mac.
 
 Los instaladores de Windows salen del workflow `windows` de GitHub, como archivos de cada corrida. En una máquina con Windows, `scripts/setup.ps1` arma uno con Inno Setup 6.
+
+Los paquetes de Linux salen del flujo `linux`. `sh scripts/linux-package.sh` los hace para el equipo donde corre.

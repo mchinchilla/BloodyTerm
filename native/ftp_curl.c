@@ -122,7 +122,11 @@ int32_t bt_ftp_begin(int32_t op, const uint8_t *u, size_t un, const uint8_t *q, 
     done = ended = in_paused = out_paused = 0; result = 0; said_n = 0; print_[0] = 0;
     char *url = copy_of(u, un), *cmd = copy_of(q, qn);
     curl_easy_setopt(easy, CURLOPT_URL, url);
+#if LIBCURL_VERSION_NUM >= 0x075500
     curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "ftp,ftps");
+#else
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS, (long)(CURLPROTO_FTP | CURLPROTO_FTPS));
+#endif
     curl_easy_setopt(easy, CURLOPT_PROXY, "");
     curl_easy_setopt(easy, CURLOPT_NETRC, (long)CURL_NETRC_IGNORED);
     curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);

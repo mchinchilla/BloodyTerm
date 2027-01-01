@@ -1,9 +1,9 @@
 name: linux
 
-# Builds and tests on Ubuntu, and opens the window on a virtual screen. There are no packages for Linux yet.
+# Builds and tests on Ubuntu, makes the .deb and the AppImage, and tries each one installed: terminal, SSH, files, dragging and scripts.
 on:
   push:
-    branches: ["linux*"]
+    branches: [main, "linux*"]
   workflow_dispatch:
 
 permissions:
@@ -16,19 +16,19 @@ env:
   BLOOD_CPU: generic
 
 jobs:
-  build:
+  test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { arch: x64, os: ubuntu-24.04 }
-          - { arch: arm64, os: ubuntu-24.04-arm }
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v4
       - name: Install what it needs
-        run: sh scripts/linux-deps.sh
+        run: |
+          sh scripts/linux-deps.sh
+          sudo apt-get install -yq --no-install-recommends fonts-dejavu-core dbus gnome-keyring libsecret-tools python3-venv
       - name: Install Blood
         run: |
           curl -sfL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
@@ -41,13 +41,92 @@ jobs:
           blood build bloodyterm.main -o build/bloodyterm
       - name: Test
         run: blood test
-      - name: Open it and type in it
-        if: ${{ !cancelled() }}
+      - name: Test copying over FTP
         run: |
-          sudo apt-get install -yq --no-install-recommends xvfb xdotool imagemagick mesa-vulkan-drivers
-          sh scripts/linux-test.py shots
+          python3 -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/pip" -q install pyftpdlib==2.2.0
+          cat > "$RUNNER_TEMP/ftp.sh" <<'S'
+          set -e
+          printf trial | gnome-keyring-daemon --unlock --components=secrets
+          printf secret | od -An -tx1 | tr -d ' \n' | secret-tool store --label=trial service BloodyTerm account bt-ftp-test
+          "$RUNNER_TEMP/v/bin/python" scripts/ftp-test-server.py 2121 bt secret / > "$RUNNER_TEMP/ftp.log" 2>&1 &
+          sleep 3
+          BLOODYTERM_FTP=bt-ftp-test BLOOD_NO_VERDICT_CACHE=1 BLOODYTERM_TEST_FTP="$PWD/build/bloodyterm 127.0.0.1 2121 bt" blood test
+          kill $!
+          grep -q STOR "$RUNNER_TEMP/ftp.log"
+          S
+          dbus-run-session -- sh "$RUNNER_TEMP/ftp.sh"
+
+  package:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest that there is, so that it runs on older systems too.
+          - { arch: x64, os: ubuntu-22.04 }
+          - { arch: arm64, os: ubuntu-22.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what it needs
+        run: |
+          sudo curl -sfL https://apt.llvm.org/llvm-snapshot.gpg.key -o /etc/apt/trusted.gpg.d/llvm.asc
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sh scripts/linux-deps.sh
+          sudo apt-get install -yq --no-install-recommends patchelf squashfs-tools binutils
+      - name: Install Blood
+        run: |
+          curl -sfL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Make the packages
+        run: |
+          mkdir -p build
+          sh scripts/linux-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: build/release/*
+          if-no-files-found: error
+
+  try:
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        kind: [deb, AppImage]
+        include:
+          - { arch: x64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: got
+      - name: Install what the trial needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends xvfb openbox xdotool x11-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools fonts-dejavu-core desktop-file-utils
+      - name: Install and try the .deb
+        if: matrix.kind == 'deb'
+        run: |
+          sudo apt-get install -yq --no-install-recommends ./got/*.deb
+          desktop-file-validate /usr/share/applications/bloodyterm.desktop
+          python3 scripts/linux-test.py shots
+          sudo apt-get remove -yq bloodyterm
+          test ! -e /usr/bin/bloodyterm && test ! -e /usr/lib/bloodyterm
+      - name: Try the AppImage
+        if: matrix.kind == 'AppImage'
+        run: |
+          chmod +x got/*.AppImage
+          python3 scripts/linux-test.py shots "$(realpath got/*.AppImage)"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: shots-${{ matrix.arch }}
+          name: shots-${{ matrix.arch }}-${{ matrix.kind }}
           path: shots

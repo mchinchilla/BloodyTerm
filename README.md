@@ -26,9 +26,12 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 | Mac with Intel, macOS 15 or later | `macos-universal.dmg` |
 | Windows 10 (1809 or later) or 11 | `windows-x64-setup.exe` |
 | Windows 11 on ARM | `windows-arm64-setup.exe` |
+| Ubuntu 22.04, Debian 12 or later | `linux-x64.deb` or `linux-arm64.deb` |
+| Another Linux with a desktop, from 2022 or later | `linux-x64.AppImage` or `linux-arm64.AppImage` |
 
 - **macOS**: signed and notarized by Apple.
 - **Windows**: installs for your user, without administrator rights. The installers are not signed yet, so Windows may show "Windows protected your PC": "More info", then "Run anyway".
+- **Linux**: `sudo apt install ./BloodyTerm-*.deb`. The AppImage needs no installation: `chmod +x` and open it. Saving passwords needs `secret-tool` (`libsecret-tools` or `libsecret`) and a keyring such as GNOME Keyring or KWallet.
 
 ## Features
 
@@ -37,6 +40,7 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 - Tabs, split panes, search, command palette and session restore.
 - 11 themes plus the ones you make, and JetBrains Mono with the Nerd Fonts icons, or any installed font.
 - Saved command buttons, and writing in several sessions at once.
+- Selecting copies, unless you turn it off.
 - Session recording to a file.
 - On macOS, hold a letter to choose its accent: it is replaced, not doubled.
 - In English, Spanish, Brazilian Portuguese, French and German.
@@ -46,13 +50,13 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 - SSH, Telnet and serial port, with sessions saved in folders.
 - Keys, jump hosts, tunnels and your `~/.ssh/config`.
 - Automatic reconnection.
-- Saved passwords, in the macOS Keychain or Windows Credential Manager.
+- Saved passwords, in the macOS Keychain, Windows Credential Manager or the Linux keyring.
 - Import of SSH2 sessions from SecureCRT.
 
 **Files** · [details](docs/files.md)
 
 - Two panes over SFTP, FTP and FTPS, with whole folders.
-- Drag and drop between the panes, and with Finder or File Explorer, both ways.
+- Drag and drop between the panes, and with Finder, File Explorer or the Linux file manager, both ways.
 - Interrupted copies go on from where they were.
 - One-way folder synchronization, with exclusions.
 - Permissions, on both sides and on several files at once.
@@ -66,18 +70,18 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 
 ### By system
 
-| | macOS | Windows |
-|---|:---:|:---:|
-| Terminal, SSH and SFTP | ✓ | ✓ |
-| Saved passwords | ✓ | ✓ |
-| Drag and drop between panes | ✓ | ✓ |
-| Drag and drop with Finder or File Explorer | ✓ | ✓ |
-| Automatic reconnection | ✓ | ✓ |
-| Telnet and serial port | ✓ | ✓ |
-| FTP and FTPS | ✓ | ✓ |
-| Scripts | ✓ | ✓ |
+| | macOS | Windows | Linux |
+|---|:---:|:---:|:---:|
+| Terminal, SSH and SFTP | ✓ | ✓ | ✓ |
+| Saved passwords | ✓ | ✓ | ✓ |
+| Drag and drop between panes | ✓ | ✓ | ✓ |
+| Drag and drop with the system's file manager | ✓ | ✓ | ✓ |
+| Automatic reconnection | ✓ | ✓ | ✓ |
+| Telnet and serial port | ✓ | ✓ | ✓ |
+| FTP and FTPS | ✓ | ✓ | ✓ |
+| Scripts | ✓ | ✓ | ✓ |
 
-Daily use has only been on macOS with Apple Silicon. Windows is new: every change is tested there automatically, but nobody has used it yet with real servers. It should work on Linux, but nobody has tried it. [What has been tested](docs/development.md#what-has-been-tested).
+Daily use has only been on macOS with Apple Silicon. Windows is new: every change is tested there automatically, but nobody has used it yet with real servers. Linux is newer still: every change is tested there automatically, on a virtual screen, but nobody has used it yet on a real desktop. [What has been tested](docs/development.md#what-has-been-tested).
 
 ## Documentation
 
@@ -126,7 +130,7 @@ Daily use has only been on macOS with Apple Silicon. Windows is new: every chang
 - **A script is a program**: it can do on this computer everything your user can. Read it before running it.
 - **Telnet encrypts nothing**, not even the password. **Unencrypted FTP** sends the password and the files in plain sight.
 - SSH encryption and authentication are done by the **system's OpenSSH**, not by Blood.
-- Saved passwords go to the macOS Keychain or Windows Credential Manager, never to a BloodyTerm file.
+- Saved passwords go to the macOS Keychain, Windows Credential Manager or the Linux keyring, never to a BloodyTerm file.
 - There is no telemetry.
 
 More in [Security and your data](docs/security.md).

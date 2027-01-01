@@ -16,3 +16,14 @@ test "macOS lista sus letras, y para la terminal solo las de ancho fijo" {
         for n in mono { assert all.contains(n) && !n.starts_with(".") }
     }
 }
+
+@target(os: "linux")
+test "Linux lista sus letras, y para la terminal solo las de ancho fijo" {
+    provide { System } {
+        let all = system_fonts(false)
+        let mono = system_fonts(true)
+        assert all.contains("DejaVu Sans") && all.contains("DejaVu Sans Mono")
+        assert mono.contains("DejaVu Sans Mono") && !mono.contains("DejaVu Sans")
+        for n in mono { assert all.contains(n) }
+    }
+}

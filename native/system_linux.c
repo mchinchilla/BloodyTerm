@@ -36,6 +36,14 @@ uint64_t bt_fonts(int32_t fixed, uint8_t *out, size_t cap) {
         if (FcPatternGetCharSet(all->fonts[i], FC_CHARSET, 0, &has) != FcResultMatch || !FcCharSetHasChar(has, 'a') || !FcCharSetHasChar(has, 'Z') || !FcCharSetHasChar(has, '5')) continue;
         size_t n = strlen((const char *)name);
         if (used + n + 1 > cap) continue;
+        // Viene una por cada variante.
+        bool seen = false;
+        for (uint64_t at = 0; at < used && !seen;) {
+            uint64_t len = (uint64_t)((uint8_t *)memchr(out + at, '\n', used - at) - (out + at));
+            seen = len == n && !memcmp(out + at, name, n);
+            at += len + 1;
+        }
+        if (seen) continue;
         memcpy(out + used, name, n);
         out[used + n] = '\n';
         used += n + 1;
@@ -112,6 +120,8 @@ static int64_t landing_since;
 
 static Drag *drags, *now, *given;  // Todos, el que está en marcha y el último que se soltó afuera.
 static xcb_window_t target, target_box;  // Sobre quién está, y a qué ventana suya se le escribe.
+static xcb_window_t held, held_box; // Dónde se soltó, mientras se baja lo que se soltó.
+static xcb_timestamp_t held_time;
 static bool accepted, waiting, moved, releasing;
 static int16_t move_x, move_y;
 static int64_t release_since;
@@ -303,9 +313,10 @@ static void on_text(bool refused) {
     finish_landing(note_paths((const char *)text));
 }
 
-// Lo que sale hacia otra app. No se puede saber en qué carpeta cae: la otra app pide una lista de archivos ya hechos. Recién
-// ahí se bajan a una carpeta propia, y la lista se contesta al terminar. Mientras tanto se le mandan renglones de comentario,
-// que la lista permite, para que no crea que nos colgamos.
+// Lo que sale hacia otra app. No se puede saber en qué carpeta cae: la otra app pide una lista de archivos ya hechos. Al soltar
+// se bajan a una carpeta propia y recién cuando están se le avisa que se soltó, porque las hechas con Qt esperan la lista solo
+// 5 segundos. Si la pide antes (con Wayland, el escritorio ve el botón y no nos espera), se le contesta al terminar, y mientras
+// tanto se le mandan renglones de comentario, que la lista permite, para que no crea que nos colgamos.
 
 static int wipe_one(const char *path, const struct stat *st, int kind, struct FTW *at) { (void)st; (void)kind; (void)at; return remove(path); }
 
@@ -431,11 +442,26 @@ static void drag_move(int16_t x, int16_t y) {
 static void drag_end(bool drop) {
     if (!now) return;
     if (drop && target == win) own_dropped = over[1];
-    else if (drop && target_box && accepted) { tell(target_box, target, atom[DROP], helper, 0, last_time, 0, 0); given = now; }
+    else if (drop && target_box && accepted) {
+        given = now;
+        held = target;
+        held_box = target_box;
+        held_time = last_time;
+        if (!given->asked) ask_for(given);
+    }
     else if (target_box) tell(target_box, target, atom[LEAVE], helper, 0, 0, 0, 0);
     now = NULL;
     target = target_box = 0;
     accepted = waiting = moved = releasing = over[1] = outside = false;
+    xcb_flush(con);
+}
+
+// Avisa que se soltó, cuando ya está todo; si no bajó nada, que se fue.
+static void let_go(bool cancel) {
+    if (!held_box || (given->left && !cancel)) return;
+    bool any = !cancel && given->list && *given->list;
+    tell(held_box, held, atom[any ? DROP : LEAVE], helper, 0, any ? held_time : 0, 0, 0);
+    held = held_box = 0;
     xcb_flush(con);
 }
 
@@ -571,8 +597,9 @@ static bool take(const xcb_generic_event_t *ev) {
         const xcb_property_notify_event_t *e = (const void *)ev;
         if (e->window == win) return false;
         if (e->window == helper) { if (e->atom == atom[MINE] && e->state == XCB_PROPERTY_NEW_VALUE && in_parts) on_text(false); return true; }
-        for (int i = 0; i < 8; i++) if (replies[i].of && replies[i].to == e->window && replies[i].prop == e->atom && e->state == XCB_PROPERTY_DELETE) replies[i].room = true;
-        return true;
+        for (int i = 0; i < 8; i++) if (replies[i].of && replies[i].to == e->window && replies[i].prop == e->atom && e->state == XCB_PROPERTY_DELETE) { replies[i].room = true; return true; }
+        // Los demás son de la biblioteca de ventanas, como el cambio de teclado, que llega por la raíz.
+        return false;
     }
     default: return false;
     }
@@ -601,6 +628,7 @@ int64_t bt_drop_zone(uint64_t window, const float *zone, size_t n) {
     if (landing && t - landing_since > 30000) finish_landing(false);
     // No contestó: se lo da por rechazado.
     if (releasing && t - release_since > 3000) drag_end(false);
+    let_go(false);
     send_replies();
     int64_t state = (int64_t)dropped_len * 16 + (over[0] ? 1 : 0) + (over[1] ? 2 : 0) + (own_dropped ? 4 : 0) + (now ? 8 : 0);
     own_dropped = false;
@@ -634,6 +662,7 @@ int32_t bt_drag_out(const uint8_t *data, size_t n) {
     g->first = last_id + 1;
     last_id += (int64_t)g->count;
     g->next = drags;
+    let_go(true);
     drags = now = g;
     char *home = drag_home();
     if (home) {

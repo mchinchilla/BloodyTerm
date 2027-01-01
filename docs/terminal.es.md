@@ -8,6 +8,10 @@ La interfaz viene en inglés; en Configuración se puede elegir español, portug
 
 Configuración > Acerca de muestra la versión, con un botón para copiarla al avisar de un problema. También se abre desde la paleta y, en macOS, desde el menú BloodyTerm.
 
+## Copiar y pegar
+
+Seleccionar un texto lo copia, y el clic derecho pega. Para copiar sólo cuando vos quieras, apagá Configuración > Comportamiento > Copiar al seleccionar: entonces el clic derecho copia si hay algo seleccionado, y si no, pega.
+
 ## Acentos en macOS
 
 Mantené una letra apretada y elegí con su número, las flechas o el mouse, como en cualquier otra app: la letra se reemplaza, no se duplica.

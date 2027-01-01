@@ -26,9 +26,12 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 | Mac con Intel, macOS 15 o posterior | `macos-universal.dmg` |
 | Windows 10 (1809 o posterior) u 11 | `windows-x64-setup.exe` |
 | Windows 11 en ARM | `windows-arm64-setup.exe` |
+| Ubuntu 22.04, Debian 12 o posteriores | `linux-x64.deb` o `linux-arm64.deb` |
+| Otro Linux con escritorio, de 2022 o posterior | `linux-x64.AppImage` o `linux-arm64.AppImage` |
 
 - **macOS**: firmada y notarizada por Apple.
 - **Windows**: se instala para tu usuario, sin permisos de administrador. Los instaladores todavía no están firmados, así que Windows puede mostrar "Windows protegió su PC": "Más información" y después "Ejecutar de todas formas".
+- **Linux**: `sudo apt install ./BloodyTerm-*.deb`. El AppImage no se instala: `chmod +x` y se abre. Guardar contraseñas necesita `secret-tool` (`libsecret-tools` o `libsecret`) y un llavero como GNOME Keyring o KWallet.
 
 ## Funciones
 
@@ -37,6 +40,7 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 - Pestañas, paneles divididos, búsqueda, paleta de comandos y restaurar la sesión.
 - 11 temas y los que armes vos, y JetBrains Mono con los íconos de Nerd Fonts, o cualquier letra instalada.
 - Botones con comandos guardados, y escribir en varias sesiones a la vez.
+- Seleccionar copia, salvo que lo apagues.
 - Registro de la sesión en un archivo.
 - En macOS, mantené una letra para elegir su acento: se reemplaza, no se duplica.
 - En inglés, español, portugués de Brasil, francés y alemán.
@@ -46,13 +50,13 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 - SSH, Telnet y puerto serie, con sesiones guardadas por carpeta.
 - Claves, equipos de salto, túneles y tu `~/.ssh/config`.
 - Reconexión automática.
-- Contraseñas guardadas, en el Llavero de macOS o el Administrador de credenciales de Windows.
+- Contraseñas guardadas, en el Llavero de macOS, el Administrador de credenciales de Windows o el llavero de Linux.
 - Importar las sesiones SSH2 de SecureCRT.
 
 **Archivos** · [detalles](docs/files.es.md)
 
 - Dos paneles por SFTP, FTP y FTPS, con carpetas enteras.
-- Arrastrar y soltar entre los paneles, y con el Finder o el Explorador de archivos, en los dos sentidos.
+- Arrastrar y soltar entre los paneles, y con el Finder, el Explorador de archivos o el administrador de archivos de Linux, en los dos sentidos.
 - Las copias cortadas siguen desde donde quedaron.
 - Sincronizar carpetas en un sentido, con exclusiones.
 - Permisos, en los dos lados y en varios archivos a la vez.
@@ -66,18 +70,18 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 
 ### Según el sistema
 
-| | macOS | Windows |
-|---|:---:|:---:|
-| Terminal, SSH y SFTP | ✓ | ✓ |
-| Contraseñas guardadas | ✓ | ✓ |
-| Arrastrar entre los paneles | ✓ | ✓ |
-| Arrastrar con el Finder o el Explorador | ✓ | ✓ |
-| Reconexión automática | ✓ | ✓ |
-| Telnet y puerto serie | ✓ | ✓ |
-| FTP y FTPS | ✓ | ✓ |
-| Scripts | ✓ | ✓ |
+| | macOS | Windows | Linux |
+|---|:---:|:---:|:---:|
+| Terminal, SSH y SFTP | ✓ | ✓ | ✓ |
+| Contraseñas guardadas | ✓ | ✓ | ✓ |
+| Arrastrar entre los paneles | ✓ | ✓ | ✓ |
+| Arrastrar y soltar con el administrador de archivos del sistema | ✓ | ✓ | ✓ |
+| Reconexión automática | ✓ | ✓ | ✓ |
+| Telnet y puerto serie | ✓ | ✓ | ✓ |
+| FTP y FTPS | ✓ | ✓ | ✓ |
+| Scripts | ✓ | ✓ | ✓ |
 
-El uso diario fue sólo en macOS con Apple Silicon. Windows es nuevo: cada cambio se prueba ahí en forma automática, pero nadie lo usó todavía con servidores reales. En Linux debería andar, pero nadie lo probó. [Qué se probó](docs/development.es.md#qué-se-probó).
+El uso diario fue sólo en macOS con Apple Silicon. Windows es nuevo: cada cambio se prueba ahí en forma automática, pero nadie lo usó todavía con servidores reales. Linux es más nuevo todavía: cada cambio se prueba ahí en forma automática, en una pantalla virtual, pero nadie lo usó en un escritorio real. [Qué se probó](docs/development.es.md#qué-se-probó).
 
 ## Documentación
 
@@ -126,7 +130,7 @@ El uso diario fue sólo en macOS con Apple Silicon. Windows es nuevo: cada cambi
 - **Un script es un programa**: puede hacer en este equipo todo lo que puede tu usuario. Leelo antes de correrlo.
 - **Telnet no cifra nada**, ni la contraseña. **FTP sin cifrado** manda la contraseña y los archivos a la vista.
 - El cifrado y la autenticación de SSH los hace el **OpenSSH del sistema**, no Blood.
-- Las contraseñas guardadas van al Llavero de macOS o al Administrador de credenciales de Windows, nunca a un archivo de BloodyTerm.
+- Las contraseñas guardadas van al Llavero de macOS, al Administrador de credenciales de Windows o al llavero de Linux, nunca a un archivo de BloodyTerm.
 - No hay telemetría.
 
 Más en [Seguridad y tus datos](docs/security.es.md).

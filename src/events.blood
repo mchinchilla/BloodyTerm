@@ -361,7 +361,8 @@ priv fn on_pane_down(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, p: PaneRec
     let app_mouse = !(a.panes[i].state.term.modes().mouse_tracking is .None)
     let shift = ui.terminal.mods_from_host(ev.mods).shift
     if button is .Right && a.prefs.right_click_paste && (!app_mouse || shift) {
-        if a.panes[i].state.selection is .Some(_) { copy(mut a, mut r) } else { paste(mut a, mut r) }
+        // Si al seleccionar ya se copió, queda pegar.
+        if a.panes[i].state.selection is .Some(_) && !a.prefs.select_copies { copy(mut a, mut r) } else { paste(mut a, mut r) }
         return
     }
     r.grab = .Some(p.pane)
