@@ -291,7 +291,6 @@ priv fn App.drag_host(a: App) -> str { if a.files.host is .Some(h) { "${h.user}@
 
 /// Lo que se arrastra con otras apps: avisa dónde se puede soltar, sube lo que llegó y baja lo que se llevaron.
 pub fn tend_drops(mut a: App, mut r: Rig) needs { Sys } {
-    if std.os.target() is .Linux { return }
     let state = System.drop_zone(r.hwnd, a.drop_zones())
     let (over, own) = (state & 1 != 0, state & 2 != 0)
     if over != a.finder_over || own != a.own_over { a.finder_over = over; a.own_over = own; a.dirty = true }

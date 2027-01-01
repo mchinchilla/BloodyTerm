@@ -168,6 +168,7 @@ int32_t bt_quit_ssh(void) {
 
 // Elegir el acento de una letra que se mantiene apretada es de macOS.
 void bt_hold_letters(int32_t on) { (void)on; }
+void bt_prefer_x11(int32_t on) { (void)on; }
 
 // Archivos arrastrados desde el Explorador. Windows llama a este objeto en el hilo de la ventana, mientras ella lee sus
 // mensajes; acá solo se anota, y la app pregunta en cada vuelta con `bt_drop_zone`.

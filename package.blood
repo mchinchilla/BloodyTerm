@@ -22,10 +22,10 @@ Package {
     ]
     // Subsistema GUI: la app abre sin ventana de consola.
     ffi: Ffi {
-        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "bt_ftp_*", "bt_fonts", "bt_compact_bar", "bt_secret_*", "bt_ask", "bt_quit_ssh", "bt_line_*", "bt_pythons", "bt_about_*", "bt_hold_letters", "bt_drop_*", "bt_drag_*"]
+        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "bt_ftp_*", "bt_fonts", "bt_compact_bar", "bt_secret_*", "bt_ask", "bt_quit_ssh", "bt_line_*", "bt_pythons", "bt_about_*", "bt_prefer_x11", "bt_hold_letters", "bt_drop_*", "bt_drag_*"]
         common: Link { c_sources: ["native/ftp_curl.c"] }
         macos: Link { c_sources: ["native/system_mac.m"], c_flags: ["-fobjc-arc"], libs: ["curl"], frameworks: ["AppKit", "CoreText", "UniformTypeIdentifiers"] }
-        linux: Link { c_sources: ["native/system_linux.c"], libs: ["curl"] }
+        linux: Link { c_sources: ["native/system_linux.c"], libs: ["curl", "xcb", "fontconfig"] }
         windows: Link { c_sources: ["native/conpty_win.c", "native/warm_win.c", "native/system_win.c", "native/line_win.c"], libs: ["gdi32", "user32", "advapi32", "ole32", "shell32", "ws2_32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     windows: Windows {

@@ -9,6 +9,8 @@ pub extern service System {
     /// Solo en macOS: pone "Acerca de" en el menú de la app, con ese texto, y dice si lo eligieron desde la última vez.
     pub fn about_menu(title: [u8]) = "bt_about_menu"
     pub fn about_asked() -> i32 = "bt_about_asked"
+    /// Solo en Linux: abrir la ventana por X11 aunque haya Wayland. Ver `system_linux.c`.
+    pub fn prefer_x11(on: i32) = "bt_prefer_x11"
     /// Dónde se aceptan archivos arrastrados, en partes de la ventana (que solo hace falta en Windows): el servidor, para los del Finder o el Explorador, y este
     /// equipo, para los que salieron del servidor. Los bits: 1 hay algo sobre el servidor, 2 sobre este equipo, 4 se soltó ahí,
     /// 8 sigue el arrastre propio. El resto, cuántos bytes esperan.

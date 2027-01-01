@@ -165,7 +165,10 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
 
     // Va antes de la ventana: mientras tanto otro hilo prepara la placa de video.
     let shells = detect_shells()
+    System.prefer_x11(1)
     let sh = ui.Window.open(w, h, "BloodyTerm", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 260.0 })
+    System.prefer_x11(0)
+    if std.os.target() is .Linux && !sh.is_open() { sh = ui.Window.open(w, h, "BloodyTerm", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 260.0 }) }
     if !sh.is_open() { return 1 }
     let hwnd = own_window()
     let lights = place_lights()
