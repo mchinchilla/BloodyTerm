@@ -1,0 +1,50 @@
+name: bench
+
+# Compares the speed of several versions on the same Windows machine. By hand: gh workflow run bench.yml -f versions="0.1.16 0.1.17"
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: Published versions, separated by spaces
+        required: true
+      run:
+        description: Number of a run of windows.yml, to also measure its installers
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  bench:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+          VERSIONS: ${{ inputs.versions }}
+          RUN: ${{ inputs.run }}
+        run: |
+          $setups = @(foreach ($v in -split $env:VERSIONS) {
+              gh release download "v$v" -p "*windows-$env:ARCH-setup.exe" -D "got-$v"; if ($LASTEXITCODE) { exit 1 }
+              "$v=$((Get-ChildItem "got-$v").FullName)"
+          })
+          if ($env:RUN) {
+              gh run download $env:RUN -n "setup-$env:ARCH" -D got-new; if ($LASTEXITCODE) { exit 1 }
+              $setups += "new=$((Get-ChildItem got-new -Filter *.exe).FullName)"
+          }
+          ./scripts/bench.ps1 -Setups $setups
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ matrix.arch }}
+          path: shots

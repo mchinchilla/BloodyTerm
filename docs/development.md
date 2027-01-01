@@ -42,6 +42,8 @@ Nobody has used it on a real Linux desktop yet, nor with a real graphics card, a
 
 Speed was measured by hand for 0.1.16, on a Mac with Apple Silicon and on Linux ARM64 without a graphics card: showing 58 MB of text on the Mac went from 105 seconds to 0.4. On Windows it was measured for 0.1.17 on GitHub's machines, which have no graphics card: 4 MB take between 0.3 and 0.6 seconds on x64, about half of what 0.1.16 took. It has not been measured on a real computer with Windows, and the automatic tests do not check it.
 
+To compare versions on Windows, x64 and ARM64: `gh workflow run bench.yml -f versions="0.1.16 0.1.17"`; with `-f run=NUMBER` it also measures the installers of that run of `windows.yml`. The numbers are in the log of the run, and only serve to compare versions with each other.
+
 ## Adding a language
 
 English is the key of every text, so it needs no table. To add another language:

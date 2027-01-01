@@ -42,6 +42,8 @@ Nadie lo usó todavía en un escritorio Linux real, ni con una placa de video re
 
 La velocidad se midió a mano para la 0.1.16, en una Mac con Apple Silicon y en Linux ARM64 sin placa de video: mostrar 58 MB de texto en la Mac pasó de 105 segundos a 0,4. En Windows se midió para la 0.1.17 en las máquinas de GitHub, que no tienen placa de video: 4 MB tardan entre 0,3 y 0,6 segundos en x64, cerca de la mitad que en la 0.1.16. No se midió en una computadora real con Windows, y las pruebas automáticas no la controlan.
 
+Para comparar versiones en Windows, x64 y ARM64: `gh workflow run bench.yml -f versions="0.1.16 0.1.17"`; con `-f run=NÚMERO` también mide los instaladores de esa corrida de `windows.yml`. Los números quedan en el registro de la corrida y solo sirven para comparar versiones entre sí.
+
 ## Agregar un idioma
 
 El inglés es la clave de cada texto, así que no necesita tabla. Para agregar otro:
