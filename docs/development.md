@@ -40,7 +40,7 @@ On Linux, x64 and ARM64, every change is built and tested on Ubuntu 24.04, also 
 
 Nobody has used it on a real Linux desktop yet, nor with a real graphics card, and dragging has not been tried with Wayland programs. Importing from SecureCRT was tried with made-up sessions. Choosing files is tested with `zenity` and with KDE's own window (`kdialog` with Plasma 5, and by hand with Plasma 6), but not inside a whole KDE desktop. It opens through X11 or XWayland, and through Wayland only if there is no X11 or with `BLOODYTERM_WAYLAND=1`: there, GNOME gives it no title bar and files are not dragged with other programs. There is no screen reader support on Linux.
 
-Speed was measured by hand for 0.1.16, on a Mac with Apple Silicon and on Linux ARM64 without a graphics card: showing 58 MB of text on the Mac went from 105 seconds to 0.4. It has not been measured on Windows, and the automatic tests do not check it.
+Speed was measured by hand for 0.1.16, on a Mac with Apple Silicon and on Linux ARM64 without a graphics card: showing 58 MB of text on the Mac went from 105 seconds to 0.4. On Windows it was measured for 0.1.17 on GitHub's machines, which have no graphics card: 4 MB take between 0.3 and 0.6 seconds on x64, about half of what 0.1.16 took. It has not been measured on a real computer with Windows, and the automatic tests do not check it.
 
 ## Adding a language
 

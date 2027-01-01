@@ -18,9 +18,9 @@ On Windows and Linux, Ctrl+C copies if something is selected and removes the sel
 
 ## Speed and processor use
 
-On macOS and Linux, while nothing happens the window sleeps until a key is pressed or a program writes something. What uses the processor then is the blinking cursor, because each step draws the window again: it stops, lit, after 10 seconds without activity. To use the least, turn off "Blinking cursor" in Settings.
+While nothing happens the window sleeps until a key is pressed or a program writes something. What uses the processor then is the blinking cursor, because each step draws the window again: it stops, lit, after 10 seconds without activity. To use the least, turn off "Blinking cursor" in Settings.
 
-On a Linux computer without a graphics card, the processor does all the drawing, so turning it off is noticeable there.
+On a computer or a virtual machine without a graphics card, the processor does all the drawing, so turning it off is noticeable there.
 
 ## Accents on macOS
 
