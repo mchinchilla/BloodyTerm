@@ -2,11 +2,15 @@
 namespace bloodyterm
 
 /// Cancelar deja todo vacío y termina bien. Sin ninguno de los dos termina con 9. A zenity 4 se le da un archivo de la carpeta,
-/// porque si no abre la de arriba.
+/// porque si no abre la de arriba; uno que cumpla el filtro, porque con otro GTK 3 deja de filtrar.
+/// El filtro de kdialog va con su nombre, "*.txt (*.txt)": sin él, Plasma 5 muestra todo. Y el cuadro de carpetas de kdialog 23.08
+/// (Ubuntu 24.04) no acepta la carpeta en la que se entró: ahí se pide el de Qt, que en otras versiones es el que anda mal.
 priv const ASK_PATH: str = "if command -v kdialog >/dev/null && { [ \"$$XDG_CURRENT_DESKTOP\" = KDE ] || ! command -v zenity >/dev/null; }; then
-  if [ $$2 = 1 ]; then kdialog --title \"$$1\" --getexistingdirectory \"$$3\"; else kdialog --title \"$$1\" --getopenfilename \"$$3\" \"$$4\"; fi
+  if [ $$2 = 1 ]; then
+    case \"$$(kdialog --version 2>/dev/null)\" in *\" 23.08.\"*) export XDG_CURRENT_DESKTOP=none;; esac
+    kdialog --title \"$$1\" --getexistingdirectory \"$$3\"; else kdialog --title \"$$1\" --getopenfilename \"$$3\" \"$${4:+$$4 ($$4)}\"; fi
 elif command -v zenity >/dev/null; then
-  for f in \"$$3\"*; do [ -f \"$$f\" ] && break; done; [ -f \"$$f\" ] || f=$$3
+  f=$$3; for x in \"$$3\"*; do [ -f \"$$x\" ] || continue; set -f; for p in $${4:-*}; do case $$x in $$p) f=$$x; break 2;; esac; done; done
   if [ $$2 = 1 ]; then zenity --file-selection --title=\"$$1\" --filename=\"$$3\" --directory; elif [ -n \"$$4\" ]; then zenity --file-selection --title=\"$$1\" --filename=\"$$f\" --file-filter=\"$$4 | $$4\"; else zenity --file-selection --title=\"$$1\" --filename=\"$$f\"; fi
 else exit 9; fi
 [ $$? -le 1 ]"

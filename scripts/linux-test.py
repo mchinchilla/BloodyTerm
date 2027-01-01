@@ -1,7 +1,8 @@
 """Tries an installed BloodyTerm on Linux, on a virtual screen. For a throwaway machine: it adds a user and an SSH server.
    python3 scripts/linux-test.py SHOTS [PROGRAM]     leaves the screenshots in SHOTS; PROGRAM is `bloodyterm` if it is not said
 BT_MANAGER=pcmanfm-qt tries dragging with that file manager and not with Thunar.
-BT_LAST=1 tries only importing from SecureCRT and the Trash.
+BT_LAST=1 tries only importing from SecureCRT, the Trash and choosing a file.
+BT_KDE=5 (or 6) tries only what uses kdialog, as in a Plasma session of that version; BT_KDE=0, without Plasma nor zenity. It needs kdialog and plasma-integration.
 BT_FTP_PYTHON is a Python with pyftpdlib and pyOpenSSL; without it, FTPS is not tried.
 Needs sudo without a password and: xvfb openbox xdotool x11-utils x11-xkb-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools libglib2.0-bin zenity openssl"""
 import json, os, pty, pwd, secrets, shutil, subprocess, sys, tempfile, time, tty
@@ -23,6 +24,11 @@ env = {**os.environ, "DISPLAY": ":97", "HOME": str(home), "BLOODYTERM_DATA": str
 for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "WAYLAND_DISPLAY", "APPDIR", "ARGV0", "OWD", "APPIMAGE"):
     env.pop(k, None)
 W, H = 1000, 740
+kde = os.environ.get("BT_KDE")
+for k in ("XDG_CURRENT_DESKTOP", "KDE_FULL_SESSION", "KDE_SESSION_VERSION"):
+    env.pop(k, None)
+if kde and kde != "0":
+    env.update(XDG_CURRENT_DESKTOP="KDE", KDE_FULL_SESSION="true", KDE_SESSION_VERSION=kde)
 
 
 def run(*cmd, **more):
@@ -169,7 +175,14 @@ def last(win, at, far_home, first):
     palette("Import from SecureCRT")
     check(wait(lambda: window(title), 15), "it asks again")
     time.sleep(1.5)
-    key("ctrl+l")
+    if kde:  # The path is written at the bottom, in the window of each version.
+        box = window(title)[0]
+        size = dict(l.split("=") for l in need("xdotool", "getwindowgeometry", "--shell", box).split())
+        bx, by = corner(box)
+        bx, by = bx + int(size["WIDTH"]), by + int(size["HEIGHT"])
+        need("xdotool", "mousemove", bx - int(size["WIDTH"]) // 2, by - 58, "click", 1)
+    else:
+        key("ctrl+l")
     time.sleep(0.5)
     key("ctrl+a")
     words(str(home / "old crt"), False)
@@ -178,7 +191,9 @@ def last(win, at, far_home, first):
     shot("import-typed")
     key("Return")
     time.sleep(1.5)
-    if window(title):
+    if window(title) and kde:
+        need("xdotool", "mousemove", bx - 134, by - 27, "click", 1)  # OK.
+    elif window(title):
         key("Return")
     time.sleep(1.5)
     shot("import-found")
@@ -195,6 +210,8 @@ def last(win, at, far_home, first):
     shot("import-usual")
     key("Return")
     check(wait(lambda: sorted(hosts()) == sorted(before + [web, base, ("new one", "", "new.example", "", 22)]), 8), "from SecureCRT's own folder, only the new one")
+    if kde:
+        return
 
     # The Trash, from the list of files.
     need("gio", "version")
@@ -284,6 +301,37 @@ def last(win, at, far_home, first):
     time.sleep(1)
 
 
+def pick():
+    """Choosing a file is done by another program."""
+    (tmp / "one").mkdir()
+    (tmp / "one" / "único 1.txt").write_text("")
+    (tmp / "one" / "hidden by the filter.md").write_text("")
+    (data / "scripts" / "zz-pick.py").write_text(f"open({str(tmp / 'chosen')!r}, 'w', encoding='utf-8').write(crt.Dialog.FileOpenDialog('Which one', 'Open', {str(tmp / 'one' / 'x.txt')!r}, 'Text (*.txt)|*.txt||'))\n")
+    key("ctrl+shift+p")
+    time.sleep(1.5)
+    words("zz-pick")
+    check(wait(lambda: window("zz-pick"), 15), "a script asks for a file")
+    time.sleep(1.5)
+    shot("pick")
+    if kde:
+        spanish("dead_acute", "u")
+        words("nico 1.txt", False)
+    else:
+        px, py = corner(window("zz-pick")[0])
+        need("xdotool", "mousemove", px + 260, py + 93)
+        time.sleep(0.5)
+        need("xdotool", "click", 1)
+    time.sleep(1)
+    shot("picked")
+    key("Return")
+    time.sleep(1)
+    if window("zz-pick"):
+        key("Return")
+    chosen = lambda: (tmp / "chosen").read_text(encoding="utf-8") if (tmp / "chosen").exists() else None
+    good = wait(lambda: chosen() == f"{tmp}/one/único 1.txt")
+    check(good, f"and gets the one that was chosen: {chosen()!r}")
+
+
 def trial():
     for d in (home / ".aaa" / "sub ñ", data / "scripts", tmp / "run", tmp / "out"):
         d.mkdir(parents=True)
@@ -338,8 +386,9 @@ def trial():
     x0, y0 = corner(win)
     at = lambda x, y: (x0 + x, y0 + y)
 
-    if os.environ.get("BT_LAST"):
+    if os.environ.get("BT_LAST") or kde:
         last(win, at, far_home, True)
+        pick()
         return check(app.poll() is None, "it is still open")
     words(f"echo \"works ", False)
     spanish("m", "a", "ntilde", "a", "n", "dead_acute", "a")
@@ -573,29 +622,7 @@ def trial():
     shot("script-end")
     check(done and not any(l.startswith("BAD") for l in lines()), "the whole script")
 
-    # Choosing a file is done by another program.
-    (tmp / "one").mkdir()
-    (tmp / "one" / "único 1.txt").write_text("")
-    (data / "scripts" / "zz-pick.py").write_text(f"open({str(tmp / 'chosen')!r}, 'w', encoding='utf-8').write(crt.Dialog.FileOpenDialog('Which one', 'Open', {str(tmp / 'one' / 'x.txt')!r}, 'Text (*.txt)|*.txt||'))\n")
-    key("ctrl+shift+p")
-    time.sleep(1.5)
-    words("zz-pick")
-    check(wait(lambda: window("zz-pick"), 15), "a script asks for a file")
-    time.sleep(1.5)
-    shot("pick")
-    px, py = corner(window("zz-pick")[0])
-    need("xdotool", "mousemove", px + 260, py + 93)
-    time.sleep(0.5)
-    need("xdotool", "click", 1)
-    time.sleep(1)
-    shot("picked")
-    key("Return")
-    time.sleep(1)
-    if window("zz-pick"):
-        key("Return")
-    chosen = lambda: (tmp / "chosen").read_text(encoding="utf-8") if (tmp / "chosen").exists() else None
-    good = wait(lambda: chosen() == f"{tmp}/one/único 1.txt")
-    check(good, f"and gets the one that was chosen: {chosen()!r}")
+    pick()
 
     # Long texts go in parts.
     long = "".join(f"{n:05} ñ€ {'x' * 50}\n" for n in range(8000))

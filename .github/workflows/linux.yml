@@ -109,7 +109,7 @@ jobs:
       - name: Install what the trial needs
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends xvfb openbox xdotool x11-utils x11-xkb-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools libglib2.0-bin fonts-dejavu-core desktop-file-utils zenity openssl python3-venv
+          sudo apt-get install -yq --no-install-recommends xvfb openbox xdotool x11-utils x11-xkb-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools libglib2.0-bin fonts-dejavu-core desktop-file-utils zenity kdialog plasma-integration openssl python3-venv
           python3 -m venv "$RUNNER_TEMP/v"
           "$RUNNER_TEMP/v/bin/pip" -q install pyftpdlib==2.2.0 pyOpenSSL
           echo "BT_FTP_PYTHON=$RUNNER_TEMP/v/bin/python" >> "$GITHUB_ENV"
@@ -119,6 +119,7 @@ jobs:
           sudo apt-get install -yq --no-install-recommends ./got/*.deb
           desktop-file-validate /usr/share/applications/bloodyterm.desktop
           python3 scripts/linux-test.py shots
+          BT_KDE=5 python3 scripts/linux-test.py shots/kde
           sudo apt-get remove -yq bloodyterm
           test ! -e /usr/bin/bloodyterm && test ! -e /usr/lib/bloodyterm
       - name: Try the AppImage
@@ -126,6 +127,7 @@ jobs:
         run: |
           chmod +x got/*.AppImage
           python3 scripts/linux-test.py shots "$(realpath got/*.AppImage)"
+          BT_KDE=5 python3 scripts/linux-test.py shots/kde "$(realpath got/*.AppImage)"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
