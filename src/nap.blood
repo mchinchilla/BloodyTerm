@@ -31,7 +31,8 @@ priv fn App.hands_busy(a: App) -> bool {
 pub fn App.nap(a: App, quiet: u64) -> u64 {
     // Un script pregunta y espera: mientras conversa se lo atiende enseguida.
     if a.hands_busy() { return if quiet < 200_000_000 { 1 } else { NAP_BUSY } }
-    let most = NAP_MAX
+    // En Windows nadie avisa que un programa terminó, y casi siempre termina recién escrito algo.
+    let most = if std.os.windows() && quiet < 1_000_000_000 { NAP_HALF } else { NAP_MAX }
     // Con algo abierto encima hay textos que se editan y listas que se cargan.
     if !(a.overlay is .None) || a.file_drag is .Some(_) || a.files.again || a.tape.on { most = NAP_HALF }
     for p in a.panes {

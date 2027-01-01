@@ -213,7 +213,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
         modules,
         sh: move sh, scene: move scene, links: [], rx: std.bytes.Bytes.with_capacity(65536), keys: ui.terminal.InputTracker.new(),
         hooks, data: data.clone(), fonts, applied: move applied, wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
-        last_io: 0, ime: .None, title: "", hwnd, bar: [], quit: false,
+        last_io: 0, ime: .None, title: "", hwnd, woken: false, bar: [], quit: false,
     }
     if folder is .Some(dir) {
         new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, dir)

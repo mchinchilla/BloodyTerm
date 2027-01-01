@@ -42,6 +42,8 @@ pub extern service System {
     pub fn line_send(data: [u8]) = "bt_line_send"
     pub fn line_hold() = "bt_line_hold"
     pub fn line_break(mark: [u8]) -> i32 = "bt_line_break"
+    /// Solo en Windows: a qué ventana despertar cuando una consola escribe. Uno si todas avisan. Ver `conpty_win.c`.
+    pub fn wake_on(window: u64) -> i32 = "bt_wake_on"
     pub fn line_ports(mut out: [u8]) -> u64 = "bt_line_ports"
     /// Solo en Windows: los Python 3 instalados, uno por renglón: versión, tabulador y programa.
     pub fn pythons(mut out: [u8]) -> u64 = "bt_pythons"

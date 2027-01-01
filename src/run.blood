@@ -11,7 +11,7 @@ pub bundle Sys = {
 pub struct Link {
     pub pane: u64,
     pub tty: ui.terminal.LocalSession,
-    /// Despierta la ventana cuando el programa escribe. Windows no lo tiene.
+    /// Despierta la ventana cuando el programa escribe. En Windows lo hace `Rig.woken`.
     pub wake: Option<ui.FdWake>,
 }
 
@@ -42,6 +42,8 @@ pub struct Rig {
     pub title: str,
     /// Ventana de Windows, y las partes de su barra que ya se le avisaron.
     pub hwnd: u64,
+    /// Solo en Windows: todas las consolas avisan cuando escriben.
+    pub woken: bool,
     pub bar: Vec<f32>,
     pub quit: bool,
 }
@@ -76,7 +78,7 @@ pub fn close_wake(move wake: Option<ui.FdWake>) needs { ui.WindowHost } {
 pub fn arm_links(mut r: Rig) -> bool needs { Sys } {
     let all = true
     for i in 0..r.links.len() {
-        let armed = if r.links[i].wake is .Some(w) { w.rearm() } else { false }
+        let armed = if r.links[i].wake is .Some(w) { w.rearm() } else { r.woken }
         if !armed || r.links[i].tty.has_pending_tx() { all = false }
     }
     all
@@ -576,6 +578,8 @@ priv fn pump_once(mut a: App, mut r: Rig) -> (u64, u64) needs { Sys } {
     let total: u64 = 0
     let most: u64 = 0
     let from: u64 = 0
+    // Antes de leer: lo que llegue después vuelve a avisar.
+    if std.os.windows() { r.woken = System.wake_on(r.hwnd) == 1 }
     while i < r.links.len() {
         let id = r.links[i].pane
         if r.links[i].tty.has_pending_tx() {

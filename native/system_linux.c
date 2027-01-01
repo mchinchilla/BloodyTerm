@@ -79,6 +79,7 @@ void bt_secret_drop(const uint8_t *key, size_t key_len) { (void)key; (void)key_l
 int64_t bt_ask(const uint8_t *prompt, size_t len, int32_t show, uint8_t *out, size_t cap) { (void)prompt; (void)len; (void)show; (void)out; (void)cap; return -1; }
 int32_t bt_quit_ssh(void) { return 0; }
 
+int32_t bt_wake_on(uint64_t window) { (void)window; return 0; }
 // Elegir el acento de una letra que se mantiene apretada es de macOS.
 void bt_hold_letters(int32_t on) { (void)on; }
 // Arrastrar archivos con otras apps, por el protocolo XDND. La ventana es de `pkg/ui` (Blood 0.0.27), que lee sus avisos y no

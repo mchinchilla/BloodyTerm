@@ -180,6 +180,7 @@ static IMP replace(Class c, SEL sel, IMP with) {
     return was;
 }
 
+int32_t bt_wake_on(uint64_t window) { (void)window; return 0; }
 void bt_hold_letters(int32_t on) {
     hold_on = on != 0;
     Class view = NSClassFromString(@"UiMetalView");

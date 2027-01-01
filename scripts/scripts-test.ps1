@@ -77,7 +77,7 @@ $shell.SendKeys('second~')
 Start-Sleep 2
 Invoke-Palette 'Record a script'
 Start-Sleep 1
-$shell.SendKeys('^a')
+Send-Chord '^a' # SendKeys may leave Shift down.
 $shell.SendKeys('zz-taped')
 Start-Sleep 1
 Get-Shot 'script-tape-name'
