@@ -1,8 +1,9 @@
 """Tries an installed BloodyTerm on Linux, on a virtual screen. For a throwaway machine: it adds a user and an SSH server.
    python3 scripts/linux-test.py SHOTS [PROGRAM]     leaves the screenshots in SHOTS; PROGRAM is `bloodyterm` if it is not said
 BT_MANAGER=pcmanfm-qt tries dragging with that file manager and not with Thunar.
+BT_LAST=1 tries only importing from SecureCRT and the Trash.
 BT_FTP_PYTHON is a Python with pyftpdlib and pyOpenSSL; without it, FTPS is not tried.
-Needs sudo without a password and: xvfb openbox xdotool x11-utils x11-xkb-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools zenity openssl"""
+Needs sudo without a password and: xvfb openbox xdotool x11-utils x11-xkb-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools libglib2.0-bin zenity openssl"""
 import json, os, pty, pwd, secrets, shutil, subprocess, sys, tempfile, time, tty
 from pathlib import Path
 
@@ -128,6 +129,161 @@ def far(path):
     return r.stdout if r.returncode == 0 else None
 
 
+def securecrt(folder):
+    """Made up sessions, as SecureCRT writes them."""
+    def one(name, kind, host, more="", mark="\ufeff"):
+        p = folder / f"{name}.ini"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes((mark + f'D:"Is Session"=00000001\r\nS:"Protocol Name"={kind}\r\nS:"Hostname"={host}\r\n{more}').encode())
+    one("Default", "SSH2", "template.example")
+    one("web uno", "SSH2", "web.example", 'S:"Username"=ana\r\nD:"[SSH2] Port"=000008ae\r\n')
+    one("Año ñ/Sub dos/base", "SSH2", "db.example", 'S:"Username"=root\r\nD:"[SSH2] Port"=00000016\r\n', "")
+    one("Año ñ/old", "Telnet", "switch.example")
+    one("broken", "SSH2", "")
+    (folder / "Año ñ" / "__FolderData__.ini").write_bytes(b'S:"Folder List"=Sub dos:\r\n')
+
+
+def palette(text):
+    key("ctrl+shift+p")
+    time.sleep(1.5)
+    words(text)
+
+
+def last(win, at, far_home, first):
+    """Importing from SecureCRT, and the Trash."""
+    hosts = lambda: [(h["name"], h.get("folder", ""), h["host"], h.get("user", ""), h.get("port", 0) or 22) for h in json.loads((data / "hosts.json").read_text(encoding="utf-8"))["hosts"]]
+    before = hosts()
+    web, base = ("web uno", "", "web.example", "ana", 2222), ("base", "Año ñ/Sub dos", "db.example", "root", 22)
+    title = "SecureCRT Sessions"
+    palette("Import from SecureCRT")
+    check(wait(lambda: window(title), 15), "without SecureCRT's folder, it asks for one")
+    time.sleep(1.5)
+    shot("import-asks")
+    key("Escape")
+    check(wait(lambda: not window(title), 5), "the window to choose closes")
+    time.sleep(1)
+    shot("import-cancelled")
+    check(hosts() == before, "cancelling imports nothing")
+    # The folder above the sessions: it finds them.
+    securecrt(home / "old crt" / "Config" / "Sessions")
+    palette("Import from SecureCRT")
+    check(wait(lambda: window(title), 15), "it asks again")
+    time.sleep(1.5)
+    key("ctrl+l")
+    time.sleep(0.5)
+    key("ctrl+a")
+    words(str(home / "old crt"), False)
+    time.sleep(1)
+    key("shift+End", "Delete")  # What it completed by itself.
+    shot("import-typed")
+    key("Return")
+    time.sleep(1.5)
+    if window(title):
+        key("Return")
+    time.sleep(1.5)
+    shot("import-found")
+    check(hosts() == before, "it shows them before importing")
+    key("Return")
+    check(wait(lambda: sorted(hosts()) == sorted(before + [web, base]), 8), f"the sessions of the chosen folder are imported: {hosts()[len(before):]}")
+    # And from where SecureCRT keeps them, without repeating.
+    usual = home / ".vandyke" / "SecureCRT" / "Config" / "Sessions"
+    securecrt(usual)
+    (usual / "new one.ini").write_bytes(b'S:"Protocol Name"=SSH2\r\nS:"Hostname"=new.example\r\n')
+    time.sleep(1)
+    palette("Import from SecureCRT")
+    time.sleep(2)
+    shot("import-usual")
+    key("Return")
+    check(wait(lambda: sorted(hosts()) == sorted(before + [web, base, ("new one", "", "new.example", "", 22)]), 8), "from SecureCRT's own folder, only the new one")
+
+    # The Trash, from the list of files.
+    need("gio", "version")
+    here_dir, there = home / ".aaa", far_home / ".aaa"
+    shutil.rmtree(here_dir, ignore_errors=True)
+    def leftovers():
+        (here_dir / "over ñ").mkdir(parents=True, exist_ok=True)
+        (here_dir / "over ñ" / "in.txt").write_text("inside\n")
+        (here_dir / "-dash.txt").write_text("dash\n")
+    leftovers()
+    need("sudo", "-n", "rm", "-rf", there)
+    need("sudo", "-n", "mkdir", there)
+    need("sudo", "-n", "tee", there / "keep.txt", input="keep\n")
+    need("sudo", "-n", "chown", "-R", "bt-saved", there)
+    bin_ = home / ".local" / "share" / "Trash"
+    gone = lambda: not any(here_dir.glob("over*")) and not (here_dir / "-dash.txt").exists()
+    def in_trash(n):
+        infos = [p.read_text() for p in (bin_ / "info").glob("*.trashinfo")]
+        return len(list((bin_ / "files").glob("-dash*"))) == n and len([p for p in (bin_ / "files").glob("over*") if (p / "in.txt").read_text() == "inside\n"]) == n and sum(f"{here_dir}/-dash.txt" in i for i in infos) == n
+    key("ctrl+shift+n")
+    time.sleep(1.5)
+    words("zz-key")
+    time.sleep(4)
+    if first:
+        words("yes")
+        time.sleep(4)
+    key("ctrl+shift+u")
+    time.sleep(5)
+    shot("trash-files")
+    click = lambda x, y: (need("xdotool", "mousemove", *at(x, y)), time.sleep(0.5), need("xdotool", "click", 1), time.sleep(1.5))
+    click(91, 140)
+    click(585, 140)
+    shot("trash-inside")
+    click(58, 682)
+    shot("trash-selected")
+    click(349, 682)
+    shot("trash-asks")
+    key("Return")
+    check(wait(lambda: gone() and in_trash(1)), "what is deleted here goes to the Trash")
+    time.sleep(1)
+    leftovers()
+    click(908, 62)  # Refresh.
+    click(825, 62)
+    shot("sync-asks")
+    click(531, 308)
+    time.sleep(2)
+    shot("sync-plan")
+    click(267, 374)
+    shot("sync-wipe")
+    key("Return")
+    check(wait(lambda: gone() and in_trash(2) and (here_dir / "keep.txt").read_text() == "keep\n"), "synchronizing moves what is left over to the Trash")
+    time.sleep(1)
+    shot("sync-done")
+
+    # When the Trash fails, or there is none, nothing is deleted in another way.
+    still = lambda: (here_dir / "over ñ" / "in.txt").exists() and (here_dir / "-dash.txt").exists() and in_trash(2)
+    leftovers()
+    (tmp / "no-trash").touch()
+    click(908, 62)
+    click(825, 62)
+    click(531, 308)
+    time.sleep(2)
+    click(267, 332)
+    shot("sync-wipe-failing")
+    key("Return")
+    time.sleep(3)
+    shot("sync-failed")
+    check(still(), "synchronizing without a Trash that works deletes nothing")
+    def by_button(name):
+        click(58, 682)
+        click(349, 682)
+        key("Return")
+        time.sleep(1)
+        shot(name)
+        time.sleep(2)
+        return still()
+    check(by_button("trash-failed"), "nor does the button")
+    click(58, 682)  # Select none.
+    (tmp / "bin" / "gio").unlink()
+    need("sudo", "-n", "mv", "/usr/bin/gio", "/usr/bin/gio.away")
+    try:
+        good = by_button("trash-missing")
+    finally:
+        need("sudo", "-n", "mv", "/usr/bin/gio.away", "/usr/bin/gio")
+    check(good, "without `gio` nothing is deleted either")
+    key("Escape")
+    time.sleep(1)
+
+
 def trial():
     for d in (home / ".aaa" / "sub ñ", data / "scripts", tmp / "run", tmp / "out"):
         d.mkdir(parents=True)
@@ -138,6 +294,9 @@ def trial():
     (tmp / "bin").mkdir()
     (tmp / "bin" / "xdg-open").write_text(f"#!/bin/sh\nprintf %s \"$1\" > '{tmp}/opened'\n")
     (tmp / "bin" / "xdg-open").chmod(0o755)
+    # The program of the Trash, which can be made to fail.
+    (tmp / "bin" / "gio").write_text(f"#!/bin/sh\n[ -e '{tmp}/no-trash' ] && exit 1\nexec /usr/bin/gio \"$@\"\n")
+    (tmp / "bin" / "gio").chmod(0o755)
     env["PATH"] = f"{tmp}/bin:{env['PATH']}"
     (tmp / "out" / "from outside ñ 100%.txt").write_text("from the file manager\n")
 
@@ -179,6 +338,9 @@ def trial():
     x0, y0 = corner(win)
     at = lambda x, y: (x0 + x, y0 + y)
 
+    if os.environ.get("BT_LAST"):
+        last(win, at, far_home, True)
+        return check(app.poll() is None, "it is still open")
     words(f"echo \"works ", False)
     spanish("m", "a", "ntilde", "a", "n", "dead_acute", "a")
     words(f"\" > '{tmp}/mark'")
@@ -472,6 +634,7 @@ def trial():
     check(wait(lambda: (tmp / "opened").read_text().startswith(str(data))), "it opens the folder of the settings")
     key("Escape")
     time.sleep(1)
+    last(win, at, far_home, False)
     check(app.poll() is None, "it is still open")
 
 

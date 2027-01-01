@@ -1,7 +1,7 @@
 /// Francés. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const FRENCH: [(str, str); 601] = [
+pub const FRENCH: [(str, str); 602] = [
     ("Accent", "Accent"),
     ("All", "Tous"),
     ("Animations", "Animations"),
@@ -93,6 +93,7 @@ pub const FRENCH: [(str, str); 601] = [
     ("Reconnect sessions that drop", "Reconnecter les sessions interrompues"),
     ("Never after logging out or a rejected password", "Jamais après une déconnexion volontaire ou un mot de passe refusé"),
     ("Import from SecureCRT", "Importer depuis SecureCRT"),
+    ("Import 1 session from SecureCRT?", "Importer 1 session depuis SecureCRT ?"),
     ("Import {} sessions from SecureCRT?", "Importer {} sessions depuis SecureCRT ?"),
     ("Passwords are not imported.", "Les mots de passe ne sont pas importés."),
     ("Import", "Importer"),

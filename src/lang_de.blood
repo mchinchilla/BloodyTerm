@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const GERMAN: [(str, str); 601] = [
+pub const GERMAN: [(str, str); 602] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -93,6 +93,7 @@ pub const GERMAN: [(str, str); 601] = [
     ("Reconnect sessions that drop", "Unterbrochene Sitzungen neu verbinden"),
     ("Never after logging out or a rejected password", "Nie nach Abmeldung oder abgelehntem Passwort"),
     ("Import from SecureCRT", "Aus SecureCRT importieren"),
+    ("Import 1 session from SecureCRT?", "1 Sitzung aus SecureCRT importieren?"),
     ("Import {} sessions from SecureCRT?", "{} Sitzungen aus SecureCRT importieren?"),
     ("Passwords are not imported.", "Passwörter werden nicht importiert."),
     ("Import", "Importieren"),

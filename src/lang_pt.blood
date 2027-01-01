@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const PORTUGUESE: [(str, str); 601] = [
+pub const PORTUGUESE: [(str, str); 602] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -93,6 +93,7 @@ pub const PORTUGUESE: [(str, str); 601] = [
     ("Reconnect sessions that drop", "Reconectar sessões que caírem"),
     ("Never after logging out or a rejected password", "Nunca após sair ou se a senha for recusada"),
     ("Import from SecureCRT", "Importar do SecureCRT"),
+    ("Import 1 session from SecureCRT?", "Importar 1 sessão do SecureCRT?"),
     ("Import {} sessions from SecureCRT?", "Importar {} sessões do SecureCRT?"),
     ("Passwords are not imported.", "As senhas não são importadas."),
     ("Import", "Importar"),

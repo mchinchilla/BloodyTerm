@@ -252,7 +252,7 @@ pub fn ask_import(mut a: App, mut r: Rig) needs { Sys } {
     let left: str = ""
     for (n, what) in [(got.hosts.len() - new.len(), "Already here: {}"), (got.other, "Not SSH: {}"), (got.bad, "Without a valid address: {}")] {
         if n == 0 { continue }
-        if !left.is_empty() { left.push("  ") }
+        if !left.is_empty() { left.push("\n") }
         left.push(a.t1(what, "$n"))
     }
     close_find(mut a)

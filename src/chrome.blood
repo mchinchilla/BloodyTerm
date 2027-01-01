@@ -58,7 +58,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             .AskButton(id) => { if a.button_ix(id) is .Some(i) { draw_confirm(a, mut v, lit, a.t1(if a.buttons[i].script.is_empty() { "Send “{}”?" } else { "Run “{}”?" }, a.buttons[i].title()),
                 if a.paste_reach() > 1 && a.buttons[i].script.is_empty() { a.t1("It goes to {} sessions.", "${a.paste_reach()}") } else if a.focus_ix() is .Some(p) { a.t1("It goes to {}.", a.pane_name(p)) } else { "" }, if a.buttons[i].script.is_empty() { preview(a.buttons[i].text) } else { a.buttons[i].script.clone() }, a.t(if a.buttons[i].script.is_empty() { "Send" } else { "Run" })) } }
             .DropButton(id) => { if a.button_ix(id) is .Some(i) { draw_confirm(a, mut v, lit, a.t("Delete this button?"), a.t("Its shortcut goes with it."), a.buttons[i].title(), a.t("Delete")) } }
-            .Import { hosts, left } => draw_confirm(a, mut v, lit, a.t1("Import {} sessions from SecureCRT?", "${hosts.len()}"),
+            .Import { hosts, left } => draw_confirm(a, mut v, lit, if hosts.len() == 1 { a.t("Import 1 session from SecureCRT?") } else { a.t1("Import {} sessions from SecureCRT?", "${hosts.len()}") },
                 a.t("Passwords are not imported."), "${titles_of(hosts)}${if left.is_empty() { "" } else { "\n\n$left" }}", a.t("Import")),
             .NewFolder(_) => draw_ask(a, mut v, lit, a.t("New folder"), a.t("Folder name"), a.t("Create")),
             .Replace => draw_replace(a, mut v, lit),

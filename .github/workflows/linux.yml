@@ -109,7 +109,7 @@ jobs:
       - name: Install what the trial needs
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends xvfb openbox xdotool x11-utils x11-xkb-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools fonts-dejavu-core desktop-file-utils zenity openssl python3-venv
+          sudo apt-get install -yq --no-install-recommends xvfb openbox xdotool x11-utils x11-xkb-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools libglib2.0-bin fonts-dejavu-core desktop-file-utils zenity openssl python3-venv
           python3 -m venv "$RUNNER_TEMP/v"
           "$RUNNER_TEMP/v/bin/pip" -q install pyftpdlib==2.2.0 pyOpenSSL
           echo "BT_FTP_PYTHON=$RUNNER_TEMP/v/bin/python" >> "$GITHUB_ENV"
