@@ -32,7 +32,8 @@ pub fn App.nap(a: App, quiet: u64) -> u64 {
     // Un script pregunta y espera: mientras conversa se lo atiende enseguida.
     if a.hands_busy() { return if quiet < 200_000_000 { 1 } else { NAP_BUSY } }
     let most = NAP_MAX
-    if a.overlay is .Files | .Replace || a.file_drag is .Some(_) || a.files.again || a.tape.on { most = NAP_HALF }
+    // Con algo abierto encima hay textos que se editan y listas que se cargan.
+    if !(a.overlay is .None) || a.file_drag is .Some(_) || a.files.again || a.tape.on { most = NAP_HALF }
     for p in a.panes {
         if p.state.next_tick_deadline_ns(a.now) is .Some(at) { most = std.num.min(most, nap_until(a.now, at)) }
         if p.prompt_until > a.now { most = std.num.min(most, nap_until(a.now, p.prompt_until)) }
