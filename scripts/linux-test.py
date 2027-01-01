@@ -2,7 +2,7 @@
    python3 scripts/linux-test.py SHOTS [PROGRAM]     leaves the screenshots in SHOTS; PROGRAM is `bloodyterm` if it is not said
 BT_MANAGER=pcmanfm-qt tries dragging with that file manager and not with Thunar.
 BT_FTP_PYTHON is a Python with pyftpdlib and pyOpenSSL; without it, FTPS is not tried.
-Needs sudo without a password and: xvfb openbox xdotool x11-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools zenity openssl"""
+Needs sudo without a password and: xvfb openbox xdotool x11-utils x11-xkb-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools zenity openssl"""
 import json, os, pty, pwd, secrets, shutil, subprocess, sys, tempfile, time, tty
 from pathlib import Path
 
@@ -75,6 +75,16 @@ def words(text, enter=True):
     if enter:
         time.sleep(0.8)
         key("Return")
+
+
+def spanish(*names):
+    """Keys of a Spanish keyboard. On another one xdotool changes the map for an instant, and the letter may come too late."""
+    need("setxkbmap", "es")
+    time.sleep(2)
+    key(*names)
+    time.sleep(2)
+    need("setxkbmap", "us")
+    time.sleep(2)
 
 
 def window(name):
@@ -170,7 +180,7 @@ def trial():
     at = lambda x, y: (x0 + x, y0 + y)
 
     words(f"echo \"works ", False)
-    key("m", "a", "ntilde", "a", "n", "aacute")
+    spanish("m", "a", "ntilde", "a", "n", "dead_acute", "a")
     words(f"\" > '{tmp}/mark'")
     check(wait(lambda: (tmp / "mark").read_text() == "works mañaná\n"), "what is typed reaches the shell, accents included")
     shot("typed")
@@ -230,7 +240,7 @@ def trial():
     shot("password")
     a, b = word.split("ñ")
     words(a, False)
-    key("ntilde")
+    spanish("ntilde")
     words(b, False)
     need("xdotool", "mousemove", *at(679, 308))  # Save password.
     time.sleep(0.5)
