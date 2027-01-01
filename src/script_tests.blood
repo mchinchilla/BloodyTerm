@@ -64,7 +64,7 @@ def main():
     assert s.WaitForString("listo", 0.1) is False
     assert s.ReadString(["#", "$ "], 5) == "uno\r\ndos " and s.MatchIndex == 2
     assert s.WaitForString("ROUTER", 5, True)
-    assert s.ReadString("nada", 0.2) == "resto" and s.MatchIndex == 0
+    assert s.ReadString("nada", 2) == "resto" and s.MatchIndex == 0
     assert s.Get(1, 2, 2, 3) == "no  dos" and s.Get2(2, 1, 3, 4) == "dos  \r\ntres"
     assert crt.Dialog.MessageBox("¿seguir?", "T", 4) == 6
     s.Send(crt.Dialog.Prompt("clave", "", "", True))

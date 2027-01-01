@@ -670,8 +670,15 @@ try:
 finally:
     for p in reversed(started):
         p.terminate()
+    for p in started:
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
     if (tmp / "sshd.pid").exists():
         run("sudo", "-n", "kill", (tmp / "sshd.pid").read_text().strip())
-    run("sudo", "-n", "userdel", "bt-saved")
+    run("sudo", "-n", "pkill", "-KILL", "-u", "bt-saved")
+    # While a session of it is ending, the account cannot be removed, and another trial could not make it.
+    wait(lambda: run("sudo", "-n", "userdel", "bt-saved").returncode in (0, 6), 15)
     run("sudo", "-n", "rm", "-r", "/home/bt-saved")
     run("sudo", "-n", "rm", "-rf", tmp)
