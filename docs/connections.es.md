@@ -12,7 +12,7 @@ También toma los alias de `~/.ssh/config` y direcciones escritas a mano (`usuar
 
 Cada sesión es una pestaña. Si se corta, vuelve a conectar sola, con esperas de 1 a 30 segundos y hasta 30 intentos; Enter prueba ya y Esc lo detiene.
 
-No lo hace si saliste vos, si la sesión nunca llegó a abrirse ni si rechazan la contraseña. Si se cortan varios paneles del mismo equipo, entra uno primero y los demás esperan; en macOS después usan su conexión y en Windows cada uno abre la suya. Se apaga en Configuración.
+No lo hace si saliste vos, si la sesión nunca llegó a abrirse ni si rechazan la contraseña. Si se cortan varios paneles del mismo equipo, entra uno primero y los demás esperan; en macOS y Linux después usan su conexión y en Windows cada uno abre la suya. Se apaga en Configuración.
 
 En Windows, una sesión que ya tiene un `LocalCommand` en `~/.ssh/config` no se reconecta sola: BloodyTerm necesita esa opción para saber cuándo entró ssh, y deja la tuya.
 
@@ -26,9 +26,11 @@ Si se corta la red o se desenchufa el cable, vuelve a conectar solo; si cierra e
 
 ## Contraseñas guardadas
 
-Opcionales, en el Llavero de macOS o el Administrador de credenciales de Windows. Con una guardada, la terminal y los archivos se conectan con un clic.
+Opcionales, en el Llavero de macOS, el Administrador de credenciales de Windows o el llavero de Linux. Con una guardada, la terminal y los archivos se conectan con un clic.
 
 Cuando una sesión SSH guardada pide su contraseña, un cuadro te deja escribirla y elegir **Guardar contraseña**. Se guarda recién cuando con ella lograste entrar. Cancelar deja la pregunta en la terminal. También podés escribirla en la sesión misma, que en FTP es la única forma. Si la sesión no tiene usuario, o el servidor la pide de una manera poco común, la pregunta queda en la terminal.
+
+En Linux necesita `secret-tool` (paquete `libsecret-tools`, o `libsecret` en algunos sistemas) y un llavero como GNOME Keyring o KWallet.
 
 ## Importar de SecureCRT
 

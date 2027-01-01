@@ -16,7 +16,7 @@ Corren en la sesión donde empezaron aunque mires otra pestaña, de a uno; un ca
 
 Si un script usa otra cosa, se detiene y dice cuál. Necesitan Python 3.9 o más nuevo.
 
-En Windows, instalalo desde [python.org](https://www.python.org/downloads/) o desde la tienda de Microsoft; no hace falta que esté en el `PATH`. BloodyTerm usa primero el que esté en el `PATH`, y si no el más nuevo que haya instalado.
+En Windows, instalalo desde [python.org](https://www.python.org/downloads/) o desde la tienda de Microsoft; no hace falta que esté en el `PATH`. BloodyTerm usa primero el que esté en el `PATH`, y si no el más nuevo que haya instalado. En Linux usa el `python3` del `PATH`, y elegir archivos desde un script necesita `zenity` o `kdialog`.
 
 ## Grabar un script
 

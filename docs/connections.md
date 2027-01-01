@@ -10,7 +10,7 @@ Saved in folders in the sidebar, with host, user, port, key, jump host and tunne
 
 Each session is a tab. If it drops, it reconnects by itself, waiting 1 to 30 seconds between attempts, up to 30 attempts; Enter tries now and Esc stops it.
 
-It does not reconnect if you logged out, if the session never got to open, or if the password was rejected. If several panes of the same host drop, one logs in first and the others wait; on macOS they then use its connection, and on Windows each one opens its own. It can be turned off in Settings.
+It does not reconnect if you logged out, if the session never got to open, or if the password was rejected. If several panes of the same host drop, one logs in first and the others wait; on macOS and Linux they then use its connection, and on Windows each one opens its own. It can be turned off in Settings.
 
 On Windows, a session whose `~/.ssh/config` already has a `LocalCommand` does not reconnect by itself: BloodyTerm needs that option to know when ssh logged in, and leaves yours in place.
 
@@ -24,9 +24,11 @@ If the network drops or the cable is unplugged, it reconnects by itself; if the 
 
 ## Saved passwords
 
-Optional, in the macOS Keychain or Windows Credential Manager. With one saved, the terminal and the files connect with one click.
+Optional, in the macOS Keychain, Windows Credential Manager or the Linux keyring. With one saved, the terminal and the files connect with one click.
 
 When a saved SSH session asks for its password, a dialog lets you type it and choose **Save password**. It is saved only once it has let you in. Cancel leaves the question in the terminal. You can also type it in the session itself, which is the only way in FTP. If the session has no user, or the server asks in an unusual way, the question stays in the terminal.
+
+On Linux it needs `secret-tool` (package `libsecret-tools`, or `libsecret` on some systems) and a keyring such as GNOME Keyring or KWallet.
 
 ## Import from SecureCRT
 

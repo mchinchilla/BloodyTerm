@@ -8,9 +8,13 @@ La interfaz viene en inglés; en Configuración se puede elegir español, portug
 
 Configuración > Acerca de muestra la versión, con un botón para copiarla al avisar de un problema. También se abre desde la paleta y, en macOS, desde el menú BloodyTerm.
 
+Los atajos de esta página son los de macOS. En Windows y Linux, abrí la paleta de comandos con Ctrl+Shift+P y buscá la acción; le podés poner un atajo en Configuración > Atajos.
+
 ## Copiar y pegar
 
-Seleccionar un texto lo copia, y el clic derecho pega. Para copiar sólo cuando vos quieras, apagá Configuración > Comportamiento > Copiar al seleccionar: entonces el clic derecho copia si hay algo seleccionado, y si no, pega.
+Seleccionar un texto lo copia, y el clic derecho pega. Para copiar sólo cuando vos quieras, apagá Configuración > Comportamiento > Copiar al seleccionar: entonces el clic derecho copia si hay algo seleccionado, y si no, pega. Si preferís que el clic derecho no haga nada, apagá "El clic derecho copia o pega", en el mismo lugar.
+
+En Windows y Linux, Ctrl+C copia si hay algo seleccionado y quita la selección; si no, interrumpe el programa, como siempre. Por eso, con algo seleccionado en pantalla, hace falta un segundo Ctrl+C para interrumpir. Ctrl+Shift+C siempre copia, y Ctrl+V o Ctrl+Shift+V pegan. En macOS son ⌘C y ⌘V, y ⌃C siempre interrumpe.
 
 ## Acentos en macOS
 

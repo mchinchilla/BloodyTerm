@@ -8,9 +8,13 @@ The interface is in English by default; Spanish, Brazilian Portuguese, French an
 
 Settings > About shows the version, with a button to copy it when you report a problem. It also opens from the palette and, on macOS, from the BloodyTerm menu.
 
+The shortcuts on this page are the ones for macOS. On Windows and Linux, open the command palette with Ctrl+Shift+P and search for the action; you can give it a shortcut in Settings > Shortcuts.
+
 ## Copying and pasting
 
-Selecting text copies it, and right click pastes. To copy only when you ask, turn off Settings > Behavior > Copy when selecting: then right click copies if something is selected, and pastes if not.
+Selecting text copies it, and right click pastes. To copy only when you ask, turn off Settings > Behavior > Copy when selecting: then right click copies if something is selected, and pastes if not. If you would rather have right click do nothing, turn off "Right click copies or pastes", in the same place.
+
+On Windows and Linux, Ctrl+C copies if something is selected and removes the selection; if not, it interrupts the program, as always. So with a selection on screen it takes a second Ctrl+C to interrupt. Ctrl+Shift+C always copies, and Ctrl+V or Ctrl+Shift+V paste. On macOS they are ⌘C and ⌘V, and ⌃C always interrupts.
 
 ## Accents on macOS
 

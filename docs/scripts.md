@@ -18,7 +18,7 @@ They run in the session where they started even if you look at another tab, one 
 
 If a script uses something else, it stops and says what. They need Python 3.9 or later.
 
-On Windows, install it from [python.org](https://www.python.org/downloads/) or from the Microsoft Store; it does not need to be in the `PATH`. BloodyTerm uses the one in the `PATH` first, and then the newest one installed.
+On Windows, install it from [python.org](https://www.python.org/downloads/) or from the Microsoft Store; it does not need to be in the `PATH`. BloodyTerm uses the one in the `PATH` first, and then the newest one installed. On Linux it uses the `python3` in the `PATH`, and choosing files from a script needs `zenity` or `kdialog`.
 
 ## Recording a script
 

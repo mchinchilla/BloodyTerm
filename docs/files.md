@@ -6,7 +6,7 @@
 
 Two panes, this computer and the remote one. Browse, upload and download files and whole folders, create, rename and delete, see the progress and stop. The checkbox selects; the name of a folder opens it.
 
-It never replaces a file without asking, and an interrupted copy never leaves a half-written file under the real name. On this computer deleting means moving to the Trash; on the server it is permanent.
+It never replaces a file without asking, and an interrupted copy never leaves a half-written file under the real name. On this computer deleting means moving to the Trash (on Linux, with `gio`); on the server it is permanent.
 
 ## Drag and drop
 
