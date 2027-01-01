@@ -40,6 +40,8 @@ En Linux, x64 y ARM64, cada cambio se compila y se prueba en Ubuntu 24.04, tambi
 
 Nadie lo usó todavía en un escritorio Linux real, ni con una placa de video real, y arrastrar no se probó con programas de Wayland. Importar de SecureCRT se probó con sesiones inventadas. Elegir archivos se prueba con `zenity` y con el cuadro propio de KDE (`kdialog` con Plasma 5, y a mano con Plasma 6), pero no dentro de un escritorio KDE completo. Se abre por X11 o XWayland, y por Wayland sólo si no hay X11 o con `BLOODYTERM_WAYLAND=1`: ahí GNOME no le pone barra de título y no se arrastran archivos con otros programas. En Linux no hay soporte para lectores de pantalla.
 
+La velocidad se midió a mano para la 0.1.16, en una Mac con Apple Silicon y en Linux ARM64 sin placa de video: mostrar 58 MB de texto en la Mac pasó de 105 segundos a 0,4. En Windows no se midió, y las pruebas automáticas no la controlan.
+
 ## Agregar un idioma
 
 El inglés es la clave de cada texto, así que no necesita tabla. Para agregar otro:

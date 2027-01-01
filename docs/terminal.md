@@ -16,6 +16,12 @@ Selecting text copies it, and right click pastes. To copy only when you ask, tur
 
 On Windows and Linux, Ctrl+C copies if something is selected and removes the selection; if not, it interrupts the program, as always. So with a selection on screen it takes a second Ctrl+C to interrupt. Ctrl+Shift+C always copies, and Ctrl+V or Ctrl+Shift+V paste. On macOS they are ⌘C and ⌘V, and ⌃C always interrupts.
 
+## Speed and processor use
+
+On macOS and Linux, while nothing happens the window sleeps until a key is pressed or a program writes something. What uses the processor then is the blinking cursor, because each step draws the window again: it stops, lit, after 10 seconds without activity. To use the least, turn off "Blinking cursor" in Settings.
+
+On a Linux computer without a graphics card, the processor does all the drawing, so turning it off is noticeable there.
+
 ## Accents on macOS
 
 Hold a letter and choose with its number, the arrows or the mouse, as in any other app: the letter is replaced, not doubled. It works in the terminal, also inside programs that hide the cursor, and in every field.

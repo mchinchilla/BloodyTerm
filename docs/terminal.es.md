@@ -16,6 +16,12 @@ Seleccionar un texto lo copia, y el clic derecho pega. Para copiar sólo cuando 
 
 En Windows y Linux, Ctrl+C copia si hay algo seleccionado y quita la selección; si no, interrumpe el programa, como siempre. Por eso, con algo seleccionado en pantalla, hace falta un segundo Ctrl+C para interrumpir. Ctrl+Shift+C siempre copia, y Ctrl+V o Ctrl+Shift+V pegan. En macOS son ⌘C y ⌘V, y ⌃C siempre interrumpe.
 
+## Velocidad y uso del procesador
+
+En macOS y Linux, mientras no pasa nada la ventana duerme hasta que se aprieta una tecla o un programa escribe algo. Lo que usa el procesador entonces es el cursor que titila, porque cada paso vuelve a dibujar la ventana: se detiene, encendido, a los 10 segundos sin actividad. Para gastar lo mínimo, apagá "Cursor que titila" en Configuración.
+
+En un equipo Linux sin placa de video, todo lo dibuja el procesador, así que ahí se nota al apagarlo.
+
 ## Acentos en macOS
 
 Mantené una letra apretada y elegí con su número, las flechas o el mouse, como en cualquier otra app: la letra se reemplaza, no se duplica.
