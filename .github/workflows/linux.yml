@@ -92,16 +92,14 @@ jobs:
 
   try:
     needs: package
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-${{ matrix.base }}${{ matrix.arch == 'arm64' && '-arm' || '' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
         kind: [deb, AppImage]
-        include:
-          - { arch: x64, os: ubuntu-24.04 }
-          - { arch: arm64, os: ubuntu-24.04-arm }
+        base: ["22.04", "24.04"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -111,7 +109,10 @@ jobs:
       - name: Install what the trial needs
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends xvfb openbox xdotool x11-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools fonts-dejavu-core desktop-file-utils
+          sudo apt-get install -yq --no-install-recommends xvfb openbox xdotool x11-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools fonts-dejavu-core desktop-file-utils zenity openssl python3-venv
+          python3 -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/pip" -q install pyftpdlib==2.2.0 pyOpenSSL
+          echo "BT_FTP_PYTHON=$RUNNER_TEMP/v/bin/python" >> "$GITHUB_ENV"
       - name: Install and try the .deb
         if: matrix.kind == 'deb'
         run: |
@@ -128,5 +129,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: shots-${{ matrix.arch }}-${{ matrix.kind }}
+          name: shots-${{ matrix.arch }}-${{ matrix.base }}-${{ matrix.kind }}
           path: shots

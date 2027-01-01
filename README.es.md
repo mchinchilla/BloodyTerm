@@ -31,7 +31,7 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 
 - **macOS**: firmada y notarizada por Apple.
 - **Windows**: se instala para tu usuario, sin permisos de administrador. Los instaladores todavía no están firmados, así que Windows puede mostrar "Windows protegió su PC": "Más información" y después "Ejecutar de todas formas".
-- **Linux**: `sudo apt install ./BloodyTerm-*.deb`. El AppImage no se instala: `chmod +x` y se abre. Guardar contraseñas necesita `secret-tool` (`libsecret-tools` o `libsecret`) y un llavero como GNOME Keyring o KWallet.
+- **Linux**: `sudo apt install ./BloodyTerm-*.deb`. El AppImage no se instala: `chmod +x` y se abre. Guardar contraseñas necesita `secret-tool` (`libsecret-tools` o `libsecret`) y un llavero como GNOME Keyring o KWallet; elegir archivos, `zenity` o `kdialog`.
 
 ## Funciones
 

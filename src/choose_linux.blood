@@ -1,0 +1,24 @@
+/// El cuadro de elegir archivos en Linux, que la biblioteca no trae: el del escritorio, con zenity o kdialog.
+namespace bloodyterm
+
+/// Cancelar deja todo vacío y termina bien. Sin ninguno de los dos termina con 9. A zenity 4 se le da un archivo de la carpeta,
+/// porque si no abre la de arriba.
+priv const ASK_PATH: str = "if command -v kdialog >/dev/null && { [ \"$$XDG_CURRENT_DESKTOP\" = KDE ] || ! command -v zenity >/dev/null; }; then
+  if [ $$2 = 1 ]; then kdialog --title \"$$1\" --getexistingdirectory \"$$3\"; else kdialog --title \"$$1\" --getopenfilename \"$$3\" \"$$4\"; fi
+elif command -v zenity >/dev/null; then
+  for f in \"$$3\"*; do [ -f \"$$f\" ] && break; done; [ -f \"$$f\" ] || f=$$3
+  if [ $$2 = 1 ]; then zenity --file-selection --title=\"$$1\" --filename=\"$$3\" --directory; elif [ -n \"$$4\" ]; then zenity --file-selection --title=\"$$1\" --filename=\"$$f\" --file-filter=\"$$4 | $$4\"; else zenity --file-selection --title=\"$$1\" --filename=\"$$f\"; fi
+else exit 9; fi
+[ $$? -le 1 ]"
+
+/// Lo elegido, o vacío si se canceló. Nada si no se pudo preguntar.
+pub fn choose_path(title: str, start: str, folder: bool, exts: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let only: str = ""
+    for e in exts { only.push(if only.is_empty() { "*.$e" } else { " *.$e" }) }
+    let cmd = std.sys.command("/bin/sh")
+    for x in ["-c", ASK_PATH, "sh", title.clone(), if folder { "1" } else { "0" }, if start.ends_with("/") { start.clone() } else { "$start/" }, move only] { std.sys.arg(mut cmd, x) }
+    let .Some(out) = (try std.sys.Process.run(cmd)).ok() else { return .None }
+    // Solo el fin de línea que agrega el programa: un nombre puede terminar en espacios.
+    let text = std.text.from_utf8_lossy(out.stdout)
+    .Some(if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text })
+}

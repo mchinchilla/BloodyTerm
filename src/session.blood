@@ -231,9 +231,13 @@ pub fn drop_secret(a: App, h: Host) needs { Sys } {
 pub fn ask_import(mut a: App, mut r: Rig) needs { Sys } {
     let dir = crt_dir(a.home)
     if !usable_dir(dir) {
-        let picked: Option<Vec<str>> = (try ui.desktop.open_files(ui.desktop.OpenFileOptions {
-            title: .Some(a.t("Choose the SecureCRT Sessions folder")), can_choose_files: false, can_choose_directories: true,
-        })).ok() ?? .None
+        let title = a.t("Choose the SecureCRT Sessions folder")
+        let picked: Option<Vec<str>> = if std.os.linux() {
+            let .Some(path) = choose_path(title, a.home, true, []) else { toast(mut a, a.t("Could not open the window to choose a file")); return }
+            .Some(if path.is_empty() { [] } else { [path] })
+        } else { (try ui.desktop.open_files(ui.desktop.OpenFileOptions {
+            title: .Some(title), can_choose_files: false, can_choose_directories: true,
+        })).ok() ?? .None }
         let .Some(paths) = picked else { return }
         if paths.is_empty() { return }
         dir = paths[0].clone()

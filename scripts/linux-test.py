@@ -1,7 +1,8 @@
 """Tries an installed BloodyTerm on Linux, on a virtual screen. For a throwaway machine: it adds a user and an SSH server.
    python3 scripts/linux-test.py SHOTS [PROGRAM]     leaves the screenshots in SHOTS; PROGRAM is `bloodyterm` if it is not said
 BT_MANAGER=pcmanfm-qt tries dragging with that file manager and not with Thunar.
-Needs sudo without a password and: xvfb openbox xdotool x11-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools"""
+BT_FTP_PYTHON is a Python with pyftpdlib and pyOpenSSL; without it, FTPS is not tried.
+Needs sudo without a password and: xvfb openbox xdotool x11-utils imagemagick mesa-vulkan-drivers thunar xclip openssh-server dbus gnome-keyring libsecret-tools zenity openssl"""
 import json, os, pty, pwd, secrets, shutil, subprocess, sys, tempfile, time, tty
 from pathlib import Path
 
@@ -122,6 +123,12 @@ def trial():
         d.mkdir(parents=True)
     (tmp / "run").chmod(0o700)
     (home / ".aaa" / "sub ñ" / "deep.txt").write_text("from this computer\n")
+    (home / ".aaa" / "plain.txt").write_text("plain\n")
+    # What opens links and folders, so that no browser is opened.
+    (tmp / "bin").mkdir()
+    (tmp / "bin" / "xdg-open").write_text(f"#!/bin/sh\nprintf %s \"$1\" > '{tmp}/opened'\n")
+    (tmp / "bin" / "xdg-open").chmod(0o755)
+    env["PATH"] = f"{tmp}/bin:{env['PATH']}"
     (tmp / "out" / "from outside ñ 100%.txt").write_text("from the file manager\n")
 
     # The keyring, and an account that enters with a password made here and never shown.
@@ -146,7 +153,8 @@ def trial():
     need("secret-tool", "store", "--label=trial", "service", "BloodyTerm", "account", "bt-saved@127.0.0.1:22022", input=word.encode().hex())
     (data / "hosts.json").write_text(json.dumps({"version": 1, "hosts": [{"id": 1, "name": "zz-good", "host": "127.0.0.1", "user": "bt-saved", "port": 22022, "secret": True},
         {"id": 2, "name": "zz-ask", "host": "localhost", "user": "bt-saved", "port": 22022},
-        {"id": 3, "name": "zz-key", "host": "127.0.0.1", "user": "bt-saved", "port": 22022, "key": str(tmp / "userkey")}]}))
+        {"id": 3, "name": "zz-key", "host": "127.0.0.1", "user": "bt-saved", "port": 22022, "key": str(tmp / "userkey")},
+        {"id": 4, "name": "zz-ftps", "host": "127.0.0.1", "user": "bt", "port": 2122, "secret": True, "kind": "ftp"}]}))
 
     start("Xvfb", ":97", "-screen", "0", "1700x900x24", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
@@ -298,6 +306,37 @@ def trial():
     key("Escape")
     time.sleep(1)
 
+    ftp_python = os.environ.get("BT_FTP_PYTHON")
+    if ftp_python:
+        pem = tmp / "ftp.pem"
+        need("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp / "k", "-out", tmp / "c", "-days", "2", "-subj", "/CN=bt-trial")
+        pem.write_text((tmp / "k").read_text() + (tmp / "c").read_text())
+        (tmp / "ftp").mkdir()
+        need("secret-tool", "store", "--label=trial", "service", "BloodyTerm", "account", "ftps://bt@127.0.0.1:2122", input=word.encode().hex())
+        start(ftp_python, here / "ftp-test-server.py", "2122", "bt", word, tmp / "ftp", pem, stdout=subprocess.DEVNULL, stderr=open(shots / "ftp.log", "w"))
+        time.sleep(2)
+        key("ctrl+shift+n")
+        time.sleep(1.5)
+        words("zz-ftps")
+        time.sleep(5)
+        shot("ftps-certificate")
+        need("xdotool", "mousemove", *at(567, 273))  # The certificate is nobody's: it asks.
+        time.sleep(0.5)
+        need("xdotool", "click", 1)
+        time.sleep(5)
+        shot("ftps")
+        drag(local, low_remote)
+        check(wait(lambda: (tmp / "ftp" / ".aaa" / "sub ñ" / "deep.txt").read_text() == "from this computer\n"), "a folder goes up over FTPS")
+        time.sleep(2)
+        shutil.rmtree(home / ".aaa")
+        drag(remote, low_local)
+        check(wait(lambda: (home / ".aaa" / "sub ñ" / "deep.txt").read_text() == "from this computer\n"), "and comes back")
+        time.sleep(2)
+        key("Escape")
+        time.sleep(1)
+    else:
+        print("not tried: FTPS", flush=True)
+
     # Telnet, and the scripts against it.
     heard, said = tmp / "telnet.log", Path(tempfile.gettempdir()) / "bt-script.log"
     said.unlink(missing_ok=True)
@@ -362,6 +401,30 @@ def trial():
     shot("script-end")
     check(done and not any(l.startswith("BAD") for l in lines()), "the whole script")
 
+    # Choosing a file is done by another program.
+    (tmp / "one").mkdir()
+    (tmp / "one" / "único 1.txt").write_text("")
+    (data / "scripts" / "zz-pick.py").write_text(f"open({str(tmp / 'chosen')!r}, 'w', encoding='utf-8').write(crt.Dialog.FileOpenDialog('Which one', 'Open', {str(tmp / 'one' / 'x.txt')!r}, 'Text (*.txt)|*.txt||'))\n")
+    key("ctrl+shift+p")
+    time.sleep(1.5)
+    words("zz-pick")
+    check(wait(lambda: window("zz-pick"), 15), "a script asks for a file")
+    time.sleep(1.5)
+    shot("pick")
+    px, py = corner(window("zz-pick")[0])
+    need("xdotool", "mousemove", px + 260, py + 93)
+    time.sleep(0.5)
+    need("xdotool", "click", 1)
+    time.sleep(1)
+    shot("picked")
+    key("Return")
+    time.sleep(1)
+    if window("zz-pick"):
+        key("Return")
+    chosen = lambda: (tmp / "chosen").read_text(encoding="utf-8") if (tmp / "chosen").exists() else None
+    good = wait(lambda: chosen() == f"{tmp}/one/único 1.txt")
+    check(good, f"and gets the one that was chosen: {chosen()!r}")
+
     # Long texts go in parts.
     long = "".join(f"{n:05} ñ€ {'x' * 50}\n" for n in range(8000))
     (tmp / "long").write_text(long, encoding="utf-8")
@@ -393,6 +456,10 @@ def trial():
     time.sleep(1.5)
     shot("fonts")
     key("Escape")
+    need("xdotool", "mousemove", *at(60, 650))  # Settings file.
+    time.sleep(0.5)
+    need("xdotool", "click", 1)
+    check(wait(lambda: (tmp / "opened").read_text().startswith(str(data))), "it opens the folder of the settings")
     key("Escape")
     time.sleep(1)
     check(app.poll() is None, "it is still open")

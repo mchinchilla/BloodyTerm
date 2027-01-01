@@ -85,7 +85,7 @@ Architecture: $deb
 Maintainer: BloodyTerm <https://github.com/mchinchilla/BloodyTerm/issues>
 Installed-Size: $(du -sk "$p/usr" | cut -f1)
 Depends: $depends, libvulkan1, openssh-client
-Recommends: mesa-vulkan-drivers, libsecret-tools, python3, xdg-utils
+Recommends: mesa-vulkan-drivers, libsecret-tools, python3, xdg-utils, zenity | kdialog, libglib2.0-bin
 Section: net
 Priority: optional
 Homepage: https://github.com/mchinchilla/BloodyTerm

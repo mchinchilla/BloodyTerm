@@ -109,6 +109,13 @@ priv fn first_dir(path: str, home: str) -> Option<str> needs { std.sys.Fs } {
 pub fn pick_for_script(a: App, q: ScriptAsk) -> ScriptReply needs { Sys } {
     let what: str = wrap_rows(q.text, 120, 1)[0].trim().clone()
     let label: str = wrap_rows(q.title, 24, 1)[0].trim().clone()
+    if std.os.linux() {
+        let start: str = if q.value.is_empty() { a.home.clone() } else { first_dir(q.value, a.home) ?? a.home.clone() }
+        return match choose_path(if what.is_empty() { a.script.name.clone() } else { "${a.script.name}: $what" }, start, false, filter_exts(q.data)) {
+            .Some(path) => ScriptReply { data: path },
+            .None => ScriptReply { why: "no", text: a.t("Could not open the window to choose a file") },
+        }
+    }
     let got: Result<Option<Vec<str>>, ui.desktop.Error> = try ui.desktop.open_files(ui.desktop.OpenFileOptions {
         title: .Some(if what.is_empty() { a.script.name.clone() } else { "${a.script.name}: $what" }),
         prompt: if label.is_empty() { .None } else { .Some(label) },
