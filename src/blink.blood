@@ -6,10 +6,10 @@ priv const HOLD_NS: u64 = 340_000_000
 priv const FADE_NS: u64 = 230_000_000
 priv const GONE_NS: u64 = 260_000_000
 priv const CYCLE_NS: u64 = 1_060_000_000
-/// Tras este rato sin actividad queda encendido, para no gastar en una ventana que nadie usa.
-priv const REST_NS: u64 = 60_000_000_000
+/// Tras este rato sin actividad queda encendido: cada paso redibuja la ventana, y es casi todo lo que gasta en reposo.
+priv const REST_NS: u64 = 10_000_000_000
 /// Pasos entre apagado y encendido: solo se redibuja cuando cambia de paso.
-pub const BLINK_STEPS: u64 = 12
+pub const BLINK_STEPS: u64 = 8
 
 priv fn smooth(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
 
@@ -38,7 +38,7 @@ pub fn App.blinking(a: App) -> Option<(u64, u64)> {
 }
 
 /// Lo que había en el panel antes de mezclar el cursor.
-pub struct Undimmed { on: bool, cursor: Option<vt.Rgb>, text: vt.Rgb }
+pub struct Undimmed { on: bool, own: bool, cursor: Option<vt.Rgb>, text: vt.Rgb }
 
 priv fn blend_part(x: u8, y: u8, k: f32) -> u8 { std.f32.round(x.to_f32() + (y.to_f32() - x.to_f32()) * k).to_u8() }
 
@@ -68,10 +68,12 @@ priv fn under(s: ui.terminal.PaneState) -> (vt.Rgb, vt.Rgb) {
 
 /// Deja el cursor en el paso `step` para dibujarlo. Hay que deshacerlo con `undim` apenas se dibuja.
 pub fn dim(mut s: ui.terminal.PaneState, step: u64) -> Undimmed {
-    let was = Undimmed { on: s.cursor_blink_on, cursor: s.snap_palette.cursor_override, text: s.snap_theme.cursor_text }
+    let was = Undimmed { on: s.cursor_blink_on, own: s.cursor_blink_enabled, cursor: s.snap_palette.cursor_override, text: s.snap_theme.cursor_text }
     // Si el programa cambió el fondo, Blood no deja elegir la letra de abajo: ahí prende y apaga.
     let k: f32 = if s.snap_palette.bg_override is .Some(_) { if step * 2 >= BLINK_STEPS { 1.0 } else { 0.0 } } else { step.to_f32() / BLINK_STEPS.to_f32() }
     s.cursor_blink_on = k > 0.0
+    // Solo así respeta que esté apagado.
+    s.cursor_blink_enabled = true
     let (ink, back) = under(s)
     s.snap_palette.cursor_override = .Some(blend(back, s.snap_palette.get(.Cursor), k))
     let t = blend(ink, vt.Rgb.new(was.text.r, was.text.g, was.text.b), k)
@@ -81,6 +83,7 @@ pub fn dim(mut s: ui.terminal.PaneState, step: u64) -> Undimmed {
 
 pub fn undim(mut s: ui.terminal.PaneState, was: Undimmed) {
     s.cursor_blink_on = was.on
+    s.cursor_blink_enabled = was.own
     s.snap_palette.cursor_override = was.cursor
     s.snap_theme.cursor_text = was.text
 }

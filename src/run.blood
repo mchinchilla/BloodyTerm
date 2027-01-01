@@ -11,6 +11,8 @@ pub bundle Sys = {
 pub struct Link {
     pub pane: u64,
     pub tty: ui.terminal.LocalSession,
+    /// Despierta la ventana cuando el programa escribe. Windows no lo tiene.
+    pub wake: Option<ui.FdWake>,
 }
 
 pub struct Rig {
@@ -45,6 +47,11 @@ pub struct Rig {
 }
 
 priv const READ_BUDGET: u64 = 1_048_576
+/// Cuánto se lee seguido antes de dibujar, y desde cuántos bytes vale la pena.
+priv const DRAIN_NS: u64 = 8_000_000
+priv const FLOOD: u64 = 1024
+/// En Windows no se puede esperar a que llegue más, y dormir son varios milisegundos: se insiste este rato.
+priv const SPIN_WIN_NS: u64 = 300_000
 
 pub fn Rig.fresh_id(mut r: Rig) -> u64 {
     r.next_id += 1
@@ -54,6 +61,25 @@ pub fn Rig.fresh_id(mut r: Rig) -> u64 {
 priv fn link_ix(r: Rig, pane: u64) -> Option<u64> {
     for i in 0..r.links.len() { if r.links[i].pane == pane { return .Some(i) } }
     .None
+}
+
+priv fn add_link(mut r: Rig, pane: u64, move tty: ui.terminal.LocalSession) needs { Sys } {
+    let wake: Option<ui.FdWake> = match tty.wait_handle().as_raw_fd() { .Some(fd) => r.sh.watch_fd(fd), .None => .None }
+    r.links.push(Link { pane, tty: move tty, wake: move wake })
+}
+
+pub fn close_wake(move wake: Option<ui.FdWake>) needs { ui.WindowHost } {
+    if move wake is .Some(w) { w.close() }
+}
+
+/// Pide que avisen cuando haya algo nuevo para leer. Falso si de algún proceso no avisan, o le falta recibir lo que se le mandó.
+pub fn arm_links(mut r: Rig) -> bool needs { Sys } {
+    let all = true
+    for i in 0..r.links.len() {
+        let armed = if r.links[i].wake is .Some(w) { w.rearm() } else { false }
+        if !armed || r.links[i].tty.has_pending_tx() { all = false }
+    }
+    all
 }
 
 pub fn send(mut r: Rig, pane: u64, bytes: [u8]) needs { Sys } {
@@ -110,7 +136,7 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
         .Ok(ui.terminal.LocalSession.spawn_with_env(l.program, l.args.view_of(), dir, size, l.env.view_of())?)
     } catch { e => .Err(e) }
     match move started {
-        .Ok(tty) => r.links.push(Link { pane: id, tty: move tty }),
+        .Ok(tty) => add_link(mut r, id, move tty),
         .Err(_) => {
             act.ended = true
             let none: Vec<ui.terminal.PaneAction> = []
@@ -212,7 +238,7 @@ pub fn reconnect(mut a: App, mut r: Rig, i: u64, auto: bool = false) needs { Sys
     } catch { e => .Err(e) }
     match move started {
         .Ok(tty) => {
-            r.links.push(Link { pane: a.panes[i].id, tty: move tty })
+            add_link(mut r, a.panes[i].id, move tty)
             a.panes[i].act = Activity {}
             a.panes[i].scan = MarkScan.new()
             // El que quedó abierto sigue igual, y si lo paraste no lo vuelve a empezar un reintento.
@@ -318,7 +344,8 @@ pub fn stop_retry(mut a: App, i: u64) {
 priv fn kill_link(mut r: Rig, pane: u64) needs { Sys } {
     let .Some(i) = link_ix(r, pane) else { return }
     if (try r.links.swap_remove(i)).ok() is .Some(link) {
-        let Link { tty, .. } = move link
+        let Link { tty, wake, .. } = move link
+        close_wake(move wake)
         let _ = tty.kill_and_close()
     }
 }
@@ -523,9 +550,32 @@ priv fn paste_in(mut a: App, mut r: Rig, i: u64, text: str) needs { Sys } {
     send(mut r, id, bytes.view_of())
 }
 
-/// Lee lo que haya en cada proceso y lo pasa a su panel.
-pub fn pump(mut a: App, mut r: Rig) needs { Sys } {
+/// Lee lo que haya en cada proceso y lo pasa a su panel. Si llega mucho sigue leyendo un rato antes de dejar dibujar: el sistema
+/// guarda apenas unos KB por vez, y esperar entre lecturas frena al programa. Devuelve si quedó algo por leer.
+pub fn pump(mut a: App, mut r: Rig) -> bool needs { Sys } {
+    let until = std.sys.Clock.now() + DRAIN_NS
+    let total: u64 = 0
+    let spin: u64 = 0
+    loop {
+        let (got, from) = pump_once(mut a, mut r)
+        total += got
+        if r.quit { return false }
+        // Poco texto es alguien escribiendo o una respuesta corta: se muestra ya.
+        a.now = std.sys.Clock.now()
+        if got == 0 && a.now < spin { continue }
+        if got == 0 || total < FLOOD { return false }
+        if a.now >= until { return true }
+        // Un instante para que el programa vuelva a llenar lo que se vació.
+        if link_ix(r, from) is .Some(i) && !r.links[i].tty.wait_readable(1) && std.os.windows() { spin = a.now + SPIN_WIN_NS }
+    }
+}
+
+/// Una vuelta por todos los procesos: cuánto se leyó, y de qué panel vino más.
+priv fn pump_once(mut a: App, mut r: Rig) -> (u64, u64) needs { Sys } {
     let i: u64 = 0
+    let total: u64 = 0
+    let most: u64 = 0
+    let from: u64 = 0
     while i < r.links.len() {
         let id = r.links[i].pane
         if r.links[i].tty.has_pending_tx() {
@@ -538,11 +588,15 @@ pub fn pump(mut a: App, mut r: Rig) needs { Sys } {
             if got is .Pending { break }
             if got is .Eof { closed = true; break }
         }
+        let n = r.rx.len()
+        total += n
+        if n > most { most = n; from = id }
         let .Some(p) = a.pane_ix(id) else { i += 1; continue }
-        if r.rx.len() > 0 { feed_output(mut a, mut r, id, p) }
+        if n > 0 { feed_output(mut a, mut r, id, p) }
         if closed { on_exit(mut a, mut r, id) }
         if link_ix(r, id) == .Some(i) { i += 1 }
     }
+    (total, from)
 }
 
 priv fn feed_output(mut a: App, mut r: Rig, id: u64, p: u64) needs { Sys } {
@@ -595,7 +649,8 @@ priv fn on_exit(mut a: App, mut r: Rig, id: u64) needs { Sys } {
     let .Some(i) = link_ix(r, id) else { return }
     let code: u32 = 0
     if (try r.links.swap_remove(i)).ok() is .Some(link) {
-        let Link { tty, .. } = move link
+        let Link { tty, wake, .. } = move link
+        close_wake(move wake)
         if tty.close() is .Exited(c) { code = c }
     }
     let .Some(p) = a.pane_ix(id) else { return }

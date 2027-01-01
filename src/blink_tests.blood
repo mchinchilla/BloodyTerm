@@ -29,10 +29,11 @@ test "mezclar el cursor no deja rastros en el panel" {
     let s = ui.terminal.PaneState.new(4, 20, .Dark)
     let (own, text) = (s.snap_palette.get(.Cursor), s.snap_theme.cursor_text)
     let bg = s.snap_palette.get(.Background)
+    s.cursor_blink_enabled = false
     let was = dim(mut s, 0)
-    assert !s.cursor_blink_on && s.snap_palette.get(.Cursor) == bg
+    assert s.cursor_blink_enabled && !s.cursor_blink_on && s.snap_palette.get(.Cursor) == bg
     undim(mut s, was)
-    assert s.cursor_blink_on && s.snap_palette.get(.Cursor) == own && s.snap_theme.cursor_text == text
+    assert !s.cursor_blink_enabled && s.cursor_blink_on && s.snap_palette.get(.Cursor) == own && s.snap_theme.cursor_text == text
     let full = dim(mut s, BLINK_STEPS)
     assert s.snap_palette.get(.Cursor) == own && s.snap_theme.cursor_text == text
     undim(mut s, full)

@@ -1,0 +1,50 @@
+/// Cuánto puede dormir la ventana. El sistema la despierta con una tecla o cuando un programa escribe; acá se calcula lo que tiene hora propia.
+namespace bloodyterm
+
+/// Lo más que duerme aunque no falte nada: cada tanto se guarda la sesión y se mira lo que no avisa.
+pub const NAP_MAX: u64 = 250
+/// Otro hilo trabaja para esta ventana y contesta por un canal, que no la despierta.
+priv const NAP_BUSY: u64 = 8
+/// Algo está a medias (entrar a un equipo, arrastrar un archivo) y se mira cada tanto.
+priv const NAP_HALF: u64 = 50
+
+/// Milisegundos hasta `at`, para arriba: despertar antes de hora es dar una vuelta de más. Uno como mínimo.
+pub fn nap_until(now: u64, at: u64) -> u64 { std.num.max<u64>(1, std.num.min(NAP_MAX, (elapsed(now, at) + 999_999) / 1_000_000)) }
+
+/// Cuándo cambia de paso el cursor que titila, o nada si queda encendido.
+pub fn next_blink(now: u64, epoch: u64, active: u64) -> Option<u64> {
+    let step = blink_step(now, epoch, active)
+    // Cada paso del desvanecido dura unos 30 ms: mirando de a 4 no se nota.
+    for k in 1..NAP_MAX / 4 + 1 {
+        let at = now + k * 4_000_000
+        if blink_step(at, epoch, active) != step { return .Some(at) }
+    }
+    .None
+}
+
+/// Algún hilo tiene un pedido de esta ventana.
+priv fn App.hands_busy(a: App) -> bool {
+    a.script.on || a.files.now is .Some(_) || !a.files.queue.is_empty() || a.files.want is .Some(_) || a.files.look.got != a.files.look.sent
+}
+
+/// Milisegundos que puede esperar el bucle si no hay nada para dibujar y el sistema avisa cuando llega texto. `quiet` es cuánto hace del último dato.
+pub fn App.nap(a: App, quiet: u64) -> u64 {
+    // Un script pregunta y espera: mientras conversa se lo atiende enseguida.
+    if a.hands_busy() { return if quiet < 200_000_000 { 1 } else { NAP_BUSY } }
+    let most = NAP_MAX
+    if a.overlay is .Files | .Replace || a.file_drag is .Some(_) || a.files.again || a.tape.on { most = NAP_HALF }
+    for p in a.panes {
+        if p.state.next_tick_deadline_ns(a.now) is .Some(at) { most = std.num.min(most, nap_until(a.now, at)) }
+        if p.prompt_until > a.now { most = std.num.min(most, nap_until(a.now, p.prompt_until)) }
+        // El giro de la barra lateral.
+        if a.prefs.motion && p.act.pulse(a.now) is .Working { most = std.num.min(most, 100) }
+        if p.act.running && elapsed(p.act.since_ns, a.now) < SETTLE_NS { most = std.num.min(most, nap_until(a.now, p.act.since_ns + SETTLE_NS)) }
+        if p.host is .Some(_) && (!p.act.ended && !p.retry.up || p.boot.due || p.retry.gone_ns > 0) || p.retry.at_ns > 0 { most = std.num.min(most, NAP_HALF) }
+    }
+    if !a.toast.is_empty() { most = std.num.min(most, nap_until(a.now, a.toast_until)) }
+    if a.blinking() is .Some((i, _)) {
+        let s = a.panes[i].state
+        if next_blink(a.now, s.blink_epoch_ns, s.last_activity_ns) is .Some(at) { most = std.num.min(most, nap_until(a.now, at)) }
+    }
+    most
+}

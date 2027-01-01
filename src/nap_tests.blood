@@ -1,0 +1,25 @@
+namespace bloodyterm
+
+test "duerme justo hasta la hora, sin pasarse del tope ni quedarse girando" {
+    assert nap_until(0, 30 * MS) == 30 && nap_until(0, 30 * MS + 1) == 31
+    assert nap_until(50 * MS, 10 * MS) == 1 && nap_until(50 * MS, 50 * MS) == 1
+    assert nap_until(0, 90_000 * MS) == NAP_MAX
+}
+
+test "el cursor que titila despierta a tiempo para cada paso" {
+    // Saltando de aviso en aviso se ven los mismos pasos que mirando cada milisegundo, con 4 ms de margen.
+    let now: u64 = 0
+    let wakes: u64 = 0
+    while now < 1060 * MS {
+        let step = blink_step(now, 0, 0)
+        let at = next_blink(now, 0, 0) ?? now + NAP_MAX * MS
+        assert at > now
+        // No se pierde el cambio por más de lo que dura un tramo.
+        for k in 1..(at - now) / MS { if blink_step(now + k * MS, 0, 0) != step { assert (at - now) / MS - k <= 4 } }
+        now = at
+        wakes += 1
+    }
+    assert wakes < 60
+    // Pasado el minuto queda quieto.
+    assert next_blink(200_000 * MS, 0, 0) is .None
+}
