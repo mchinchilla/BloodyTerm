@@ -1,0 +1,53 @@
+name: linux
+
+# Builds and tests on Ubuntu, and opens the window on a virtual screen. There are no packages for Linux yet.
+on:
+  push:
+    branches: ["linux*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.27"
+  BLOOD_CC: clang-19
+  # Runs on any 64-bit CPU, not only on ones like the runner's.
+  BLOOD_CPU: generic
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what it needs
+        run: sh scripts/linux-deps.sh
+      - name: Install Blood
+        run: |
+          curl -sfL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          mkdir -p build
+          blood pkg fetch
+          blood build bloodyterm.main -o build/bloodyterm
+      - name: Test
+        run: blood test
+      - name: Open it and type in it
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install -yq --no-install-recommends xvfb xdotool imagemagick mesa-vulkan-drivers
+          sh scripts/linux-test.sh shots
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shots-${{ matrix.arch }}
+          path: shots

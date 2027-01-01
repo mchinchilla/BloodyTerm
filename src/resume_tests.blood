@@ -37,7 +37,7 @@ test "desde dónde se sigue" {
     assert !part_name("/x/$long", BIG, 7).1
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "una copia cortada sigue donde quedó y termina igual, con su fecha" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -73,7 +73,7 @@ test "una copia cortada sigue donde quedó y termina igual, con su fecha" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "si el origen cambió no se mezclan dos versiones" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -122,7 +122,7 @@ priv fn cut(pid: u64, at: u64) -> bool needs { std.sys.Process } {
 priv fn nap() -> std.sys.Command { let c = std.sys.command("/bin/sleep"); std.sys.arg(mut c, "0.05"); c }
 
 /// Corta el servidor de verdad en la mitad y sigue con otro.
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "si el servidor muere copiando queda lo hecho y otro lo termina" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?

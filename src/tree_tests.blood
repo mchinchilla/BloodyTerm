@@ -18,7 +18,7 @@ fn shell(script: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys
     let _ = std.sys.Process.run(c)?
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "una carpeta va y vuelve igual, sin seguir enlaces ni pisar" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -45,7 +45,7 @@ test "una carpeta va y vuelve igual, sin seguir enlaces ni pisar" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "copiar una carpeta dentro de sí misma termina" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -59,7 +59,7 @@ test "copiar una carpeta dentro de sí misma termina" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "borrar quita los enlaces pero no lo que apuntan, y avisa lo que no pudo" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -80,7 +80,7 @@ test "borrar quita los enlaces pero no lo que apuntan, y avisa lo que no pudo" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "renombrar no pisa nada" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -122,7 +122,7 @@ test "los repetidos se deciden juntos o de a uno, y un fallo no se pierde" {
     assert f.skipped == 2 && f.skip_why == "disco lleno"
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "un salto de renglón en un nombre nunca es otra orden" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?

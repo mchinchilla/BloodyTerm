@@ -116,7 +116,7 @@ priv fn first_listing(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Proce
     out
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "si la carpeta pedida no existe se abre otra en la misma conexión" {
     provide { std.sys.Host } {
         assert first_listing("/no/existe/esto") is .Some(d) && d.starts_with("/") && d != "/no/existe/esto"

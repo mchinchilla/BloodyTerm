@@ -55,7 +55,7 @@ test "se recuerda por sesión" {
     assert skip_of(l, 3) == "*.log" && skip_of(l, 9) == "" && set_skip(mut l, 3, "") && l.len() == 1
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "sincronizar borrando deja vivo lo excluido, en los dos sentidos" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?

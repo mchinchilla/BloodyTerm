@@ -47,7 +47,7 @@ test "un listado de FTP trae también los permisos especiales" {
     assert parse_facts("type=dir;UNIX.mode=02775; d") is .Some(c) && c.mode == 0x4000 | 0x5FD
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "cambiar permisos en el servidor no sigue enlaces y avisa lo que no pudo" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -61,6 +61,6 @@ test "cambiar permisos en el servidor no sigue enlaces y avisa lo que no pudo" {
         s.change_modes(["$d/a", "$d/b c", "$d/c", "$d/enlace", "$d/no-esta"], 0x10, 4, { move n => let _ = news.send(move n) }, { => true })?
         let (_, skipped) = told(news)
         assert skipped.len() == 2
-        shell("cd '$d' && [ $$(stat -f %Mp%Lp a) = 0660 ] && [ $$(stat -f %Mp%Lp 'b c') = 0620 ] && [ $$(stat -f %Mp%Lp c) = 1771 ] && [ $$(stat -f %Lp blanco) = 600 ]")?
+        shell("$CHECK cd '$d' && [ $$(m a) = 0660 ] && [ $$(m 'b c') = 0620 ] && [ $$(m c) = 1771 ] && [ $$(m blanco) = 0600 ]")?
     }
 }

@@ -27,9 +27,10 @@ test "un cambio en este equipo sin conexión no intenta entrar" {
 }
 
 priv const PLANT: str = "mkdir -p t/a/b t/cerrada fuera/d && echo 1 > t/uno && echo 2 > t/a/prog && echo 3 > t/a/b/tres && echo 4 > t/cerrada/x && echo 5 > fuera/f && ln -s ../fuera/f t/enlace && ln -s ../fuera t/enlaced && ln -s ../../fuera/f t/a/otro && chmod 600 t/uno t/a/b/tres t/cerrada/x fuera/f && chmod 700 t/a/prog t/a t/a/b fuera fuera/d && chmod 755 t && chmod 000 t/cerrada"
-priv const CHECK: str = "m() { stat -f %Mp%Lp \"$$1\"; }; "
+/// Los permisos en cuatro cifras, como los dan macOS y Linux.
+pub const CHECK: str = "m() { if [ $$(uname) = Darwin ]; then stat -f %Mp%Lp \"$$1\"; else printf %04d $$(stat -c %a \"$$1\"); fi; }; "
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "una carpeta entera cambia sin salir por los enlaces, y se puede deshacer" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -55,7 +56,7 @@ test "una carpeta entera cambia sin salir por los enlaces, y se puede deshacer" 
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "solo carpetas, solo archivos, y lo especial se conserva" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -75,7 +76,7 @@ test "solo carpetas, solo archivos, y lo especial se conserva" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "detenerse a la mitad se avisa" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?

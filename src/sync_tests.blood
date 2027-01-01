@@ -67,7 +67,7 @@ test "solo vale el plan de lo último que se pidió" {
     assert f.queue.len() == 1 && f.queue[0] is .Sync { wipe: false, .. } && f.plan is .None
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "sincronizar deja las dos carpetas iguales y repetirlo no hace nada" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -91,7 +91,7 @@ test "sincronizar deja las dos carpetas iguales y repetirlo no hace nada" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "si una copia falla o algo volvió al origen no se borra" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -115,7 +115,7 @@ test "si una copia falla o algo volvió al origen no se borra" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "la carpeta personal del servidor no se ofrece para borrar" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -130,7 +130,7 @@ test "la carpeta personal del servidor no se ofrece para borrar" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "lo oculto que está en el servidor no se borra acá" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?

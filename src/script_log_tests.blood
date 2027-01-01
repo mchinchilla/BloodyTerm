@@ -24,7 +24,7 @@ test "el filtro de archivos se entiende como en SecureCRT" {
     assert filter_exts("CSV (*.csv)|*.txt;*.csv|All files (*.*)|*.*").is_empty() && filter_exts("").is_empty() && filter_exts("x|report*||").is_empty()
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "registrar pisa o agrega, y en crudo guarda todo" {
     provide { std.sys.Host, System } {
         let tmp = std.test.TempDir.with_prefix("bt")?

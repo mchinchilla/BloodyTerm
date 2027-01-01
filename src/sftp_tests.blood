@@ -29,7 +29,7 @@ priv fn pattern(n: u64) -> Vec<u8> {
     out
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "subir, listar y bajar deja los mismos bytes" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -52,7 +52,7 @@ test "subir, listar y bajar deja los mismos bytes" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "no pisa nada sin permiso y al reemplazar conserva el modo" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -77,7 +77,7 @@ test "no pisa nada sin permiso y al reemplazar conserva el modo" {
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "cancelar o fallar no deja restos y la conexión sigue viva" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bt")?
@@ -108,7 +108,7 @@ priv fn refusal(args: [str]) -> Option<Fault> needs { std.sys.Process, std.sys.C
     }
 }
 
-@target(os: "macos")
+@target(os: "linux", os: "macos")
 test "si ssh no arranca, el error dice por qué" {
     provide { std.sys.Host } {
         let args: [str; 2] = ["-c", "echo 'Permission denied (publickey).' >&2; exit 255"]
