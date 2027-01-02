@@ -41,6 +41,7 @@ cd "$tmp/got"
 for f in $(cut -c67- "$tmp/sums"); do curl -sfLO "https://github.com/$repo/releases/download/v$version/$f"; done
 shasum -a 256 -c "$tmp/sums"
 curl -sfL -o list "https://github.com/$repo/releases/latest/download/BloodyTerm-update.txt"
-cmp list "$tmp/BloodyTerm-update.txt" && echo "The list of the updates is the signed one"
+cmp list "$tmp/BloodyTerm-update.txt" || { echo "The list of the updates is not the signed one" >&2; exit 1; }
+echo "The list of the updates is the signed one"
 gh api "repos/$repo/git/ref/tags/v$version" --jq .object.sha
 gh release view "v$version" -R "$repo" --json isDraft,url,assets -q '"\(.isDraft) \(.url) \(.assets|length)"'

@@ -15,7 +15,7 @@ Los atajos de esta página son los de macOS. En Windows y Linux, abrí la paleta
 Una vez por día, y a los 20 segundos de abrir si ya toca, BloodyTerm busca en GitHub si hay una versión nueva. Si la hay la baja, y aparece "Reiniciar para actualizar" al final de la barra lateral y en Configuración > Acerca de. No se instala nada hasta que lo elijas: ahí se cierra, preguntando antes si hay algo corriendo, se instala y se vuelve a abrir con tus pestañas. Lo que estaba corriendo en ellas termina, igual que al salir.
 
 - Con otras ventanas de BloodyTerm abiertas te pide que las cierres primero.
-- Si no se puede instalar, se vuelve a abrir la versión que tenías y te avisa.
+- Si no se puede instalar, se vuelve a abrir la versión que tenías y te avisa. Si se repite, instalá la nueva encima a mano.
 - Con el `.deb`, o si BloodyTerm está en una carpeta donde no podés escribir, sólo te avisa y abre la página para bajarla.
 - "Buscar actualizaciones", en la paleta o en Acerca de, busca en el momento. En Acerca de se apaga la búsqueda diaria.
 

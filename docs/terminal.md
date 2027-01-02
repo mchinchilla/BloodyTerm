@@ -15,7 +15,7 @@ The shortcuts on this page are the ones for macOS. On Windows and Linux, open th
 Once a day, and 20 seconds after opening if it is due, BloodyTerm looks on GitHub for a new version. If there is one it downloads it and "Restart to update" appears at the bottom of the sidebar and in Settings > About. Nothing is installed until you press it: then it closes, asking first if something is still running, installs, and opens again with your tabs. What was running in them ends, as when quitting.
 
 - With other BloodyTerm windows open it asks you to close them first.
-- If it cannot be installed, the version you had opens again and tells you.
+- If it cannot be installed, the version you had opens again and tells you. If that repeats, install the new one over it by hand.
 - With the `.deb`, or if BloodyTerm is in a folder you cannot write in, it only tells you and opens the download page.
 - "Check for updates" in the palette or in About looks right away. In About you can turn off the daily one.
 

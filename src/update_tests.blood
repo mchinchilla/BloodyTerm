@@ -60,10 +60,11 @@ test "entiende lo que va diciendo el ayudante" {
 
 test "busca una vez por día, antes si no pudo, y enseguida si ya había una sin instalar" {
     let n = UpNote { checked: 1_000_000 }
-    assert !due(n, 1_000_000 + 86_399) && due(n, 1_000_000 + 86_400) && due(n, 999_999) && due(UpNote {}, 1_000_000)
+    assert !due(n, false, 1_000_000 + 86_399) && due(n, false, 1_000_000 + 86_400) && due(n, false, 999_999) && due(UpNote {}, false, 1_000_000)
     n.failed = true
-    assert !due(n, 1_000_000 + 3_599) && due(n, 1_000_000 + 3_600)
-    assert due(UpNote { checked: 1_000_000, found: "0.1.19" }, 1_000_001)
+    assert !due(n, false, 1_000_000 + 3_599) && due(n, false, 1_000_000 + 3_600)
+    let seen = UpNote { checked: 1_000_000, found: "0.1.19" }
+    assert due(seen, true, 1_000_001) && !due(seen, false, 1_000_001) && due(seen, false, 1_000_000 + 86_400) && !due(n, true, 1_000_001)
 }
 
 test "cuenta las otras ventanas abiertas y olvida las que ya no están" {

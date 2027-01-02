@@ -303,9 +303,9 @@ pub struct Parting { pub way: Way = .Page, pub path: str = "" }
 
 priv fn note_path(data: str) -> str { beside(data, "update.json") }
 
-/// Si ya toca buscar. Con la hora cambiada hacia atrás también; una versión que se encontró y no se instaló se prepara al abrir.
-pub fn due(n: UpNote, now_s: u64) -> bool {
-    !n.found.is_empty() || now_s < n.checked || now_s - n.checked >= (if n.failed { AGAIN_S } else { EVERY_S })
+/// Si ya toca buscar. Con la hora cambiada hacia atrás también; una versión que se encontró y no se instaló se prepara al abrir, y solo entonces.
+pub fn due(n: UpNote, opening: bool, now_s: u64) -> bool {
+    opening && !n.found.is_empty() || now_s < n.checked || now_s - n.checked >= (if n.failed { AGAIN_S } else { EVERY_S })
 }
 
 priv fn keep_note(a: App) needs { std.sys.Fs } { if a.up.own { let _ = try store(note_path(a.data), std.json.encode(a.up.note)) } }
@@ -367,7 +367,7 @@ pub fn pump_update(mut a: App, jobs: std.sync.Channel<UpJob>, news: std.sync.Cha
         a.up.look_ns = a.now + RELOOK_NS
         // En Windows el instalador abre la versión nueva antes de terminar, y hasta entonces no se lo puede borrar.
         if !a.up.swept { a.up.swept = true; let _ = try std.sys.Fs.remove_tree(beside(a.data, "updates")) }
-        if a.up.own && a.prefs.check_updates && !(a.up.step is .Ready { .. }) && std.sys.Env.var("BLOODYTERM_NO_UPDATES") is .None && due(a.up.note, wall_s()) { a.up.want = true }
+        if a.up.own && a.prefs.check_updates && !a.up.busy && !(a.up.step is .Ready { .. }) && std.sys.Env.var("BLOODYTERM_NO_UPDATES") is .None && due(a.up.note, a.up.step is .Rest, wall_s()) { a.up.want = true }
     }
     if !a.up.want || a.up.busy { return }
     a.up.want = false

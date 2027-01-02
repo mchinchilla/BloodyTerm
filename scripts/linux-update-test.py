@@ -98,6 +98,9 @@ def trial():
     time.sleep(1)
     run("import", "-window", "root", shots / "found.png")
     check(not (data / "updates").exists(), "without permission to replace itself it downloads nothing")
+    # It thinks about it every 30 seconds, and has to wait for the next day.
+    time.sleep(40)
+    check((shots / "update.log").read_text(errors="replace").count("BloodyTerm-update.txt HTTP") == 1, "and does not ask again until the next day")
     click()
     check(wait(lambda: (tmp / "opened").read_text().endswith(f"/releases/tag/v{version}"), 10), "and opens the page of that version")
     app.terminate()
