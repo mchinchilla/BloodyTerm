@@ -141,7 +141,7 @@ Una fila por vuelta.
 
 | Fecha | Commit | Windows | Pasaron | Fallaron | Notas |
 | --- | --- | --- | --- | --- | --- |
-| | | | | | |
+| 2027-01-01 | `fd45c79`, instaladores 0.1.15 a 0.1.17 | 11 Pro 26200 ARM64 | Velocidad (sin placa de video), doble clic en la barra | No abre con el video de Parallels | Incompleta: [informe](resultados-windows-parallels-2027-01-01.md) |
 
 ## Correr el CI en esta máquina
 
