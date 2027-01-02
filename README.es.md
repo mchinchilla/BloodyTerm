@@ -33,6 +33,8 @@ Bajala de la [última versión](https://github.com/mchinchilla/BloodyTerm/releas
 - **Windows**: se instala para tu usuario, sin permisos de administrador. Los instaladores todavía no están firmados, así que Windows puede mostrar "Windows protegió su PC": "Más información" y después "Ejecutar de todas formas".
 - **Linux**: `sudo apt install ./BloodyTerm-*.deb`. El AppImage no se instala: `chmod +x` y se abre. Guardar contraseñas necesita `secret-tool` (`libsecret-tools` o `libsecret`) y un llavero como GNOME Keyring o KWallet; elegir archivos, `zenity` o `kdialog`.
 
+Desde la 0.1.18 se actualiza sola: una vez por día busca si hay una versión nueva, la baja y espera a que elijas "Reiniciar para actualizar". [Cómo funciona](docs/terminal.es.md#actualizaciones).
+
 ## Funciones
 
 **Terminal** · [detalles](docs/terminal.es.md)
@@ -131,7 +133,7 @@ El uso diario fue sólo en macOS con Apple Silicon. Windows es nuevo: cada cambi
 - **Telnet no cifra nada**, ni la contraseña. **FTP sin cifrado** manda la contraseña y los archivos a la vista.
 - El cifrado y la autenticación de SSH los hace el **OpenSSH del sistema**, no Blood.
 - Las contraseñas guardadas van al Llavero de macOS, al Administrador de credenciales de Windows o al llavero de Linux, nunca a un archivo de BloodyTerm.
-- No hay telemetría.
+- No hay telemetría. Una vez por día le pregunta a GitHub cuál es la última versión, y eso se puede apagar.
 
 Más en [Seguridad y tus datos](docs/security.es.md).
 

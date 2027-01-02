@@ -19,10 +19,19 @@
 - Without a saved password, SSH asks for it, and the file view uses that already open connection through a socket in `~/.ssh/bt-*` that lasts one minute after the last session closes.
 - If you did not save it, open its terminal first and the files afterwards.
 
+## Updates
+
+- Once a day BloodyTerm asks GitHub for the list of files of the latest version, and downloads the one for your computer if it is newer. Nothing about you or your sessions is sent; GitHub sees your network address and that it is BloodyTerm asking, as with any page. It is turned off in Settings > About.
+- The list is signed with a key that is not on GitHub, and says the size and the SHA-256 of each file. Without a good signature, with a file that does not match, or with a version that is not newer, nothing is installed. On macOS, the app must also be signed by the same developer. An older version cannot be passed off as an update.
+- The signature (Ed25519) is checked with Blood's cryptography, which has not been audited. It adds to HTTPS, which the system's `libcurl` does; it does not replace it.
+- If GitHub were hiding a new version from you, BloodyTerm could not know.
+
 ## Your data
 
 Recordings stay in the `logs` folder of the data, unless you choose another; they are not deleted by themselves.
 
 Sessions are in `hosts.json`, what is left out when synchronizing in `sync.json`, buttons in `buttons.json` (unencrypted: do not store passwords in them) and settings in `settings.json`, inside `~/Library/Application Support/BloodyTerm` (macOS), `~/.local/share/bloodyterm` (Linux) or `%LOCALAPPDATA%\BloodyTerm` (Windows).
+
+An update that was downloaded waits in `updates`, and `update.json` has when it last looked.
 
 `BLOODYTERM_DATA` changes that folder. There is no telemetry.

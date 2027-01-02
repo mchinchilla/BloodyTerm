@@ -42,6 +42,8 @@ Nadie lo usó todavía en un escritorio Linux real, ni con una placa de video re
 
 La velocidad se midió a mano para la 0.1.16, en una Mac con Apple Silicon y en Linux ARM64 sin placa de video: mostrar 58 MB de texto en la Mac pasó de 105 segundos a 0,4. En Windows se midió para la 0.1.17 en las máquinas de GitHub, que no tienen placa de video: suele ser más rápida que la 0.1.16 con mucho texto, pero varía mucho entre mediciones. No se midió en una computadora real con Windows, y las pruebas automáticas no la controlan.
 
+Actualizarse se prueba en Windows x64 y ARM64, y en Linux con el AppImage: un programa de antes encuentra esta versión en un servidor de la misma máquina, la baja, se cierra, la instala y la vuelve a abrir; en Windows, también una que no se puede instalar. En macOS se probó a mano para la 0.1.18, junto con archivos cortados, cambiados o firmados por otro. En Windows, una placa de video que rechaza los sombreadores se imita con una biblioteca (`scripts/broken-card.c`).
+
 Para comparar versiones en Windows, x64 y ARM64: `gh workflow run bench.yml -f versions="0.1.16 0.1.17"`; con `-f run=NÚMERO` también mide los instaladores de esa corrida de `windows.yml`. Los números quedan en el registro de la corrida y solo sirven para comparar versiones entre sí.
 
 ## Agregar un idioma
@@ -63,3 +65,5 @@ La versión va en `package.blood` y en `src/about.blood`, que es la que muestra 
 Los instaladores de Windows salen del workflow `windows` de GitHub, como archivos de cada corrida. En una máquina con Windows, `scripts/setup.ps1` arma uno con Inno Setup 6.
 
 Los paquetes de Linux salen del flujo `linux`. `sh scripts/linux-package.sh` los hace para el equipo donde corre.
+
+`sh scripts/publish.sh VERSIÓN COMMIT CARPETA NOTAS` toma los 8 archivos de una carpeta, firma la lista que leen las actualizaciones (`BloodyTerm-update.txt`), publica la versión y comprueba lo que baja cualquiera. La clave está en `~/.bloodyterm-release/update.pem`, con una de repuesto en `spare.pem`: el programa acepta las dos (`KEYS` en `src/update.blood`). **No están en el repositorio, y sin ninguna de las dos las copias instaladas ya no se pueden actualizar solas**: guardá una copia en otro lado.

@@ -57,6 +57,7 @@ No es una falla de BloodyTerm. Se corrió desde una tarea programada con permiso
 - **Pasó:** se cierra en unos 0,1 s con código 1, sin ventana ni mensaje. Por la salida de errores repite 16 veces `ui d3d12: CreateGraphicsPipelineState failed (0x80004005)`.
 - **Causa probable:** el controlador acepta crear el dispositivo Direct3D 12 (nivel 11_1) pero rechaza los shaders. La biblioteca `ui` de Blood 0.0.27 solo pasa a dibujar con el procesador si falla el dispositivo, no si fallan los shaders (`pkg/ui/win/d3d12_win.c`, `shared_create_new`).
 - **Alternativa:** con `BLOOD_UI_FORCE_WARP=1` abre y funciona.
+- **Después:** desde la 0.1.18, si la placa falla dibuja el procesador sin pedirlo. Falta confirmarlo en esta máquina virtual.
 - **Captura:** no hay, porque no llega a mostrar nada.
 
 ## 5. Doble clic en la barra de título

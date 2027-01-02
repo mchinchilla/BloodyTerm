@@ -10,6 +10,21 @@ Configuración > Acerca de muestra la versión, con un botón para copiarla al a
 
 Los atajos de esta página son los de macOS. En Windows y Linux, abrí la paleta de comandos con Ctrl+Shift+P y buscá la acción; le podés poner un atajo en Configuración > Atajos.
 
+## Actualizaciones
+
+Una vez por día, y a los 20 segundos de abrir si ya toca, BloodyTerm busca en GitHub si hay una versión nueva. Si la hay la baja, y aparece "Reiniciar para actualizar" al final de la barra lateral y en Configuración > Acerca de. No se instala nada hasta que lo elijas: ahí se cierra, preguntando antes si hay algo corriendo, se instala y se vuelve a abrir con tus pestañas. Lo que estaba corriendo en ellas termina, igual que al salir.
+
+- Con otras ventanas de BloodyTerm abiertas te pide que las cierres primero.
+- Si no se puede instalar, se vuelve a abrir la versión que tenías y te avisa.
+- Con el `.deb`, o si BloodyTerm está en una carpeta donde no podés escribir, sólo te avisa y abre la página para bajarla.
+- "Buscar actualizaciones", en la paleta o en Acerca de, busca en el momento. En Acerca de se apaga la búsqueda diaria.
+
+Cómo se comprueba cada descarga está en [Seguridad y tus datos](security.es.md#actualizaciones).
+
+## Si falla la placa de video
+
+En Windows, si la placa de video se niega a dibujar la ventana, como pasa con algunos controladores de máquinas virtuales, la dibuja el procesador. Acerca de lo dice. Es más lento con mucho texto; actualizar el controlador de la placa puede arreglarlo.
+
 ## Copiar y pegar
 
 Seleccionar un texto lo copia, y el clic derecho pega. Para copiar sólo cuando vos quieras, apagá Configuración > Comportamiento > Copiar al seleccionar: entonces el clic derecho copia si hay algo seleccionado, y si no, pega. Si preferís que el clic derecho no haga nada, apagá "El clic derecho copia o pega", en el mismo lugar.

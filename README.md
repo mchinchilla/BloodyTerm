@@ -33,6 +33,8 @@ Get it from the [latest release](https://github.com/mchinchilla/BloodyTerm/relea
 - **Windows**: installs for your user, without administrator rights. The installers are not signed yet, so Windows may show "Windows protected your PC": "More info", then "Run anyway".
 - **Linux**: `sudo apt install ./BloodyTerm-*.deb`. The AppImage needs no installation: `chmod +x` and open it. Saving passwords needs `secret-tool` (`libsecret-tools` or `libsecret`) and a keyring such as GNOME Keyring or KWallet; choosing files, `zenity` or `kdialog`.
 
+From 0.1.18 on it updates itself: once a day it looks for a new version, downloads it and waits for you to press "Restart to update". [How it works](docs/terminal.md#updates).
+
 ## Features
 
 **Terminal** · [details](docs/terminal.md)
@@ -131,7 +133,7 @@ Daily use has only been on macOS with Apple Silicon. Windows is new: every chang
 - **Telnet encrypts nothing**, not even the password. **Unencrypted FTP** sends the password and the files in plain sight.
 - SSH encryption and authentication are done by the **system's OpenSSH**, not by Blood.
 - Saved passwords go to the macOS Keychain, Windows Credential Manager or the Linux keyring, never to a BloodyTerm file.
-- There is no telemetry.
+- There is no telemetry. Once a day it asks GitHub for the latest version, which you can turn off.
 
 More in [Security and your data](docs/security.md).
 

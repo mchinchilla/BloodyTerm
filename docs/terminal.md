@@ -10,6 +10,21 @@ Settings > About shows the version, with a button to copy it when you report a p
 
 The shortcuts on this page are the ones for macOS. On Windows and Linux, open the command palette with Ctrl+Shift+P and search for the action; you can give it a shortcut in Settings > Shortcuts.
 
+## Updates
+
+Once a day, and 20 seconds after opening if it is due, BloodyTerm looks on GitHub for a new version. If there is one it downloads it and "Restart to update" appears at the bottom of the sidebar and in Settings > About. Nothing is installed until you press it: then it closes, asking first if something is still running, installs, and opens again with your tabs. What was running in them ends, as when quitting.
+
+- With other BloodyTerm windows open it asks you to close them first.
+- If it cannot be installed, the version you had opens again and tells you.
+- With the `.deb`, or if BloodyTerm is in a folder you cannot write in, it only tells you and opens the download page.
+- "Check for updates" in the palette or in About looks right away. In About you can turn off the daily one.
+
+How each download is checked is in [Security and your data](security.md#updates).
+
+## If the video card fails
+
+On Windows, if the video card refuses to draw the window, as some drivers of virtual machines do, the processor draws it. About says so. It is slower with a lot of text; updating the driver of the card may fix it.
+
 ## Copying and pasting
 
 Selecting text copies it, and right click pastes. To copy only when you ask, turn off Settings > Behavior > Copy when selecting: then right click copies if something is selected, and pastes if not. If you would rather have right click do nothing, turn off "Right click copies or pastes", in the same place.

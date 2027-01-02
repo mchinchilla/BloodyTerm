@@ -19,10 +19,19 @@
 - Sin contraseña guardada, SSH la pide, y la vista de archivos usa esa conexión ya iniciada mediante un socket en `~/.ssh/bt-*` que dura un minuto después de cerrar la última sesión.
 - Si no la guardaste, abrí primero su terminal y después los archivos.
 
+## Actualizaciones
+
+- Una vez por día BloodyTerm le pide a GitHub la lista de archivos de la última versión, y baja el de tu equipo si es más nueva. No se envía nada sobre vos ni sobre tus sesiones; GitHub ve tu dirección de red y que pregunta BloodyTerm, como con cualquier página. Se apaga en Configuración > Acerca de.
+- La lista está firmada con una clave que no está en GitHub, y dice el tamaño y el SHA-256 de cada archivo. Sin una firma válida, con un archivo que no coincide o con una versión que no es más nueva, no se instala nada. En macOS, además, la app tiene que estar firmada por el mismo desarrollador. No se puede hacer pasar una versión vieja por una actualización.
+- La firma (Ed25519) se comprueba con la criptografía de Blood, que no está auditada. Se suma a HTTPS, que lo hace la `libcurl` del sistema; no lo reemplaza.
+- Si GitHub te ocultara una versión nueva, BloodyTerm no podría saberlo.
+
 ## Tus datos
 
 Las grabaciones quedan en la carpeta `logs` de los datos, salvo que elijas otra; no se borran solas.
 
 Las sesiones están en `hosts.json`, lo que se deja afuera al sincronizar en `sync.json`, los botones en `buttons.json` (sin cifrar: no guardes contraseñas en ellos) y la configuración en `settings.json`, dentro de `~/Library/Application Support/BloodyTerm` (macOS), `~/.local/share/bloodyterm` (Linux) o `%LOCALAPPDATA%\BloodyTerm` (Windows).
+
+Una actualización ya bajada espera en `updates`, y `update.json` guarda cuándo buscó por última vez.
 
 `BLOODYTERM_DATA` cambia esa carpeta. No hay telemetría.

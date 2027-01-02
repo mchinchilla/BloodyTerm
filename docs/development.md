@@ -42,6 +42,8 @@ Nobody has used it on a real Linux desktop yet, nor with a real graphics card, a
 
 Speed was measured by hand for 0.1.16, on a Mac with Apple Silicon and on Linux ARM64 without a graphics card: showing 58 MB of text on the Mac went from 105 seconds to 0.4. On Windows it was measured for 0.1.17 on GitHub's machines, which have no graphics card: it is usually faster than 0.1.16 with a lot of text, but it varies a lot between measurements. It has not been measured on a real computer with Windows, and the automatic tests do not check it.
 
+Updating is tested on Windows x64 and ARM64, and on Linux with the AppImage: a program from before finds this version on a server of the same machine, downloads it, closes, installs it and opens it again; on Windows, also one that cannot be installed. On macOS it was tried by hand for 0.1.18, along with files that were cut, changed or signed by somebody else. On Windows, a video card that refuses the shaders is imitated with a library (`scripts/broken-card.c`).
+
 To compare versions on Windows, x64 and ARM64: `gh workflow run bench.yml -f versions="0.1.16 0.1.17"`; with `-f run=NUMBER` it also measures the installers of that run of `windows.yml`. The numbers are in the log of the run, and only serve to compare versions with each other.
 
 ## Adding a language
@@ -63,3 +65,5 @@ The version goes in `package.blood` and in `src/about.blood`, which is what the 
 The Windows installers come from the `windows` workflow on GitHub, as artifacts of each run. On a Windows machine, `scripts/setup.ps1` makes one with Inno Setup 6.
 
 The Linux packages come from the `linux` workflow. `sh scripts/linux-package.sh` makes them for the computer it runs on.
+
+`sh scripts/publish.sh VERSION COMMIT FOLDER NOTES` takes the 8 files in a folder, signs the list that the updates read (`BloodyTerm-update.txt`), publishes the release and checks what anybody downloads. The key is in `~/.bloodyterm-release/update.pem`, with a spare one in `spare.pem`: the program accepts both (`KEYS` in `src/update.blood`). **They are not in the repository, and without one of them the installed copies can no longer update themselves**: keep a copy somewhere else.
