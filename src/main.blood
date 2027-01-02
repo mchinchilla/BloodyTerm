@@ -75,17 +75,20 @@ priv fn own_window() -> u64 needs { Win32 } {
     0
 }
 
-/// Le avisa a Windows qué partes de la barra son botones y cuáles mueven la ventana.
-priv fn sync_bar(a: App, mut r: Rig) needs { Win32 } {
+/// Le avisa al sistema qué partes de la barra son botones. El resto mueve la ventana, y con doble clic la agranda.
+priv fn sync_bar(a: App, mut r: Rig) needs { Win32, System } {
     if std.os.target() is .Windows {
         if r.hwnd == 0 { return }
-        let flat: Vec<f32> = []
-        // Con un cuadro abierto, toda la barra es de BloodyTerm: un clic lo cierra. La vista de uso la deja para mover.
-        if a.overlay is .Files | .Settings {} else if a.overlay.shown() { flat.append_move([0.0, 0.0, a.win_w, TOP_H]) } else {
-            for b in a.top_bar(.Windows).buttons() { flat.append_move([b.x, b.y, b.w, b.h]) }
-        }
+        let flat = a.bar_parts(.Windows)
         if flat == r.bar { return }
         let _ = Win32.set_titlebar(r.hwnd, TOP_H, 0u32, flat.view_of(), (flat.len() / 4).to_u32())
+        r.bar = move flat
+    }
+    if std.os.target() is .MacOs {
+        let flat: Vec<f32> = [a.win_w, TOP_H]
+        flat.append_move(a.bar_parts(.MacOs))
+        if flat == r.bar { return }
+        System.bar_parts(flat.view_of())
         r.bar = move flat
     }
 }

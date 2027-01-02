@@ -154,10 +154,46 @@ static bool menu_key(NSEvent *e) {
     return false;
 }
 
+// Doble clic en la parte libre de la barra. La vista ocupa también ese lugar, así que macOS no lo atiende, y tampoco le pasa esos
+// clics a la app: se los mira antes. Ancho de la ventana y alto de la barra, y después los botones, en las medidas de la app.
+static NSData *bar_parts;
+void bt_bar_parts(const float *parts, size_t n) { bar_parts = [NSData dataWithBytes:parts length:n * sizeof(float)]; }
+
+static bool bar_free(NSEvent *e) {
+    NSWindow *w = e.window;
+    NSView *view = w.contentView;
+    const float *f = bar_parts.bytes;
+    size_t n = bar_parts.length / sizeof(float);
+    if (!w.toolbar || n < 2 || f[0] < 1 || (w.styleMask & NSWindowStyleMaskFullScreen)) return false;
+    // Los tres botones de la ventana son de macOS.
+    if (![[view.superview hitTest:e.locationInWindow] isKindOfClass:NSClassFromString(@"UiMetalView")]) return false;
+    NSPoint p = [view convertPoint:e.locationInWindow fromView:nil];
+    CGFloat k = f[0] / view.bounds.size.width, x = p.x * k, y = (view.isFlipped ? p.y : view.bounds.size.height - p.y) * k;
+    if (y < 0 || y >= f[1]) return false;
+    for (size_t i = 2; i + 3 < n; i += 4) if (x >= f[i] && x < f[i] + f[i + 2] && y >= f[i + 1] && y < f[i + 1] + f[i + 3]) return false;
+    return true;
+}
+
+// Verdadero si el clic ya se usó: con la ventana agrandada caería adentro de la terminal.
+static bool bar_click(NSEvent *e) {
+    static bool first;      // El primer clic también tiene que ser acá, y no en una pestaña que se cerró.
+    bool here = bar_free(e), twice = here && first && e.clickCount == 2;
+    first = here && e.clickCount == 1;
+    // Lo que diga Ajustes del Sistema > Escritorio y Dock: agrandar, que es lo habitual, minimizar o nada.
+    NSString *what = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+    if (!twice || [what isEqual:@"None"]) return false;
+    NSWindow *w = e.window;
+    bool small = [what isEqual:@"Minimize"];
+    // Afuera de este evento: cambiar el tamaño manda otros.
+    dispatch_async(dispatch_get_main_queue(), ^{ if (small) [w performMiniaturize:nil]; else [w performZoom:nil]; });
+    return true;
+}
+
 static NSEvent *next_event(id app, SEL sel, NSEventMask mask, NSDate *until, NSRunLoopMode mode, BOOL take) {
     NSEvent *(*system)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL) = (NSEvent *(*)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL))old_next;
     NSEvent *e = system(app, sel, mask, until, mode, take);
     if (take && (e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeLeftMouseDragged)) last_mouse = e;
+    if (take && e.type == NSEventTypeLeftMouseDown && bar_click(e)) return system(app, sel, mask, NSDate.distantPast, mode, take);
     while (take && e && menu_key(e)) {
         NSView *view = (NSView *)e.window.firstResponder;
         if (![view isKindOfClass:NSClassFromString(@"UiMetalView")]) break;

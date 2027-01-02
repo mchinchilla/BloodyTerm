@@ -708,3 +708,4 @@ uint64_t bt_pythons(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; 
 // El menú de la app es solo de macOS.
 void bt_about_menu(const uint8_t *title, size_t n) { (void)title; (void)n; }
 int32_t bt_about_asked(void) { return 0; }
+void bt_bar_parts(const float *parts, size_t n) { (void)parts; (void)n; }

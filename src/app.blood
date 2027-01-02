@@ -355,6 +355,17 @@ pub fn TopBar.buttons(t: TopBar) -> Vec<ui.Rect> {
     out
 }
 
+/// Las mismas, en fila, para el sistema. Con un cuadro abierto toda la barra es de BloodyTerm: un clic lo cierra. Los archivos y la configuración la dejan libre.
+pub fn App.bar_parts(a: App, os: std.os.Os) -> Vec<f32> {
+    if a.overlay is .Files | .Settings {} else {
+        if a.overlay.shown() { return [0.0, 0.0, a.win_w, TOP_H] }
+        let out: Vec<f32> = []
+        for b in a.top_bar(os).buttons() { out.append_move([b.x, b.y, b.w, b.h]) }
+        return out
+    }
+    []
+}
+
 pub fn App.side_w(a: App) -> f32 { a.prefs.sidebar_width.to_f32() }
 
 /// En una ventana angosta la barra se esconde sola para no comerse la terminal.
