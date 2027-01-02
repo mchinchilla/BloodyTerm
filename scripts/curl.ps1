@@ -1,4 +1,4 @@
-# Builds libcurl (curl license), only with FTP and with Windows' own encryption, and leaves it where the compiler looks.
+# Builds libcurl (curl license), only with FTP and HTTP and with Windows' own encryption, and leaves it where the compiler looks.
 # Run it in a Visual Studio prompt for the same kind of computer the program is for; it needs Clang, CMake and Ninja.
 #   scripts\curl.ps1 -Arch x64
 param([ValidateSet('x64', 'arm64')][string]$Arch = 'x64')
@@ -15,7 +15,7 @@ if (-not (Test-Path -LiteralPath $zip) -or (Get-FileHash -LiteralPath $zip).Hash
     if ((Get-FileHash -LiteralPath $zip).Hash -ne $sha256) { throw "$zip is not the expected file" }
 }
 Expand-Archive -LiteralPath $zip -DestinationPath $build -Force
-$off = 'HTTP', 'LDAP', 'LDAPS', 'FILE', 'TFTP', 'TELNET', 'DICT', 'GOPHER', 'IMAP', 'POP3', 'SMTP', 'SMB', 'RTSP', 'MQTT', 'WEBSOCKETS', 'IPFS' | ForEach-Object { "-DCURL_DISABLE_$_=ON" }
+$off = 'LDAP', 'LDAPS', 'FILE', 'TFTP', 'TELNET', 'DICT', 'GOPHER', 'IMAP', 'POP3', 'SMTP', 'SMB', 'RTSP', 'MQTT', 'WEBSOCKETS', 'IPFS' | ForEach-Object { "-DCURL_DISABLE_$_=ON" }
 $kind = if ($Arch -eq 'arm64') { 'aarch64' } else { 'x86_64' }
 cmake -S "$build\curl-$version" -B "$to\work" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$to" `
     -DCMAKE_C_COMPILER=clang "-DCMAKE_C_COMPILER_TARGET=$kind-pc-windows-msvc" -DCMAKE_SYSTEM_NAME=Windows "-DCMAKE_SYSTEM_PROCESSOR=$kind" `

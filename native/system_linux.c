@@ -709,3 +709,18 @@ uint64_t bt_pythons(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; 
 void bt_about_menu(const uint8_t *title, size_t n) { (void)title; (void)n; }
 int32_t bt_about_asked(void) { return 0; }
 void bt_bar_parts(const float *parts, size_t n) { (void)parts; (void)n; }
+
+int32_t bt_soft_draw(int32_t on) { (void)on; return 0; }
+void bt_alert(const uint8_t *text, size_t n) { (void)text; (void)n; }
+
+size_t bt_take_env(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
+    char key[64];
+    if (len >= sizeof key) return 0;
+    memcpy(key, name, len); key[len] = 0;
+    const char *v = getenv(key);
+    size_t n = v ? strlen(v) : 0;
+    if (n > cap) n = 0;
+    if (n) memcpy(out, v, n);
+    unsetenv(key);
+    return n;
+}

@@ -75,3 +75,13 @@ Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\BloodyTerm\comm
 
 [Run]
 Filename: "{app}\bloodyterm.exe"; Description: "{cm:LaunchProgram,BloodyTerm}"; Flags: nowait postinstall skipifsilent
+
+; The program runs this by itself to update: with /SILENT, and with /relaunch=PROGRAM to open again whether it went well or not.
+[Code]
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+begin
+  if WizardSilent and (ExpandConstant('{param:relaunch}') <> '') then
+    Exec(ExpandConstant('{param:relaunch}'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;

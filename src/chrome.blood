@@ -78,8 +78,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 if a.paste_reach() > 1 { a.t1("It goes to {} sessions, and some run each line as soon as they get it.", "${a.paste_reach()}") } else { a.t("This shell runs each line as soon as it gets it.") }, preview(text), a.t("Paste")),
             .ClosePane { running, .. } => draw_confirm(a, mut v, lit, a.t("Close this pane?"), a.t("Still running:"), running, a.t("Close")),
             .CloseVein { running, .. } => draw_confirm(a, mut v, lit, a.t("Close this tab?"), a.t("Still running:"), running, a.t("Close")),
-            .Quit(n) => draw_confirm(a, mut v, lit, a.t("Quit BloodyTerm?"),
-                if n == 1 { a.t("One tab is still working and will be stopped.") } else { a.t1("{} tabs are still working and will be stopped.", "$n") }, "", a.t("Quit")),
+            .Quit(n) => draw_confirm(a, mut v, lit, a.t(if a.up.go { "Restart to update?" } else { "Quit BloodyTerm?" }),
+                if n == 1 { a.t("One tab is still working and will be stopped.") } else { a.t1("{} tabs are still working and will be stopped.", "$n") }, "", a.t(if a.up.go { "Restart" } else { "Quit" })),
         }
         if a.overlay is .Files { draw_drag(a, mut v) }
         draw_toast(a, mut v)

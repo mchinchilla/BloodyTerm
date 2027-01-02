@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const GERMAN: [(str, str); 602] = [
+pub const GERMAN: [(str, str); 626] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -604,4 +604,28 @@ pub const GERMAN: [(str, str); 602] = [
     ("A terminal with SSH, Telnet and serial sessions, file transfer and scripts.", "Ein Terminal mit SSH-, Telnet- und seriellen Sitzungen, Dateiübertragung und Skripten."),
     ("Free software under the MIT license. Based on Vein, by DevModee.", "Freie Software unter der MIT-Lizenz. Basiert auf Vein von DevModee."),
     ("Written in Blood. Its font is JetBrains Mono, with the Nerd Fonts symbols.", "Geschrieben in Blood. Die Schrift ist JetBrains Mono mit den Symbolen von Nerd Fonts."),
+    ("Check for updates", "Nach Updates suchen"),
+    ("Look for updates once a day", "Einmal am Tag nach Updates suchen"),
+    ("Asks GitHub for the latest version, downloads it, and waits for you to install it. Nothing about you is sent.", "Fragt GitHub nach der neuesten Version, lädt sie herunter und wartet, bis Sie sie installieren. Über Sie wird nichts gesendet."),
+    ("Looking for updates…", "Suche nach Updates…"),
+    ("You have the latest version", "Sie haben die neueste Version"),
+    ("BloodyTerm {} is out", "BloodyTerm {} ist erschienen"),
+    ("BloodyTerm {} is ready to install", "BloodyTerm {} ist bereit zur Installation"),
+    ("Downloading version {}: {}%", "Version {} wird geladen: {} %"),
+    ("Restart to update", "Neu starten und aktualisieren"),
+    ("Get version {}", "Version {} holen"),
+    ("Updated to version {}", "Auf Version {} aktualisiert"),
+    ("BloodyTerm is not looking for updates", "BloodyTerm sucht nicht nach Updates"),
+    ("Close the other BloodyTerm windows first", "Schließen Sie zuerst die anderen BloodyTerm-Fenster"),
+    ("The update could not be installed", "Das Update konnte nicht installiert werden"),
+    ("Could not look for updates", "Die Suche nach Updates ist fehlgeschlagen"),
+    ("Could not download the update", "Das Update konnte nicht geladen werden"),
+    ("Could not write the update", "Das Update konnte nicht gespeichert werden"),
+    ("Could not open the update", "Das Update konnte nicht geöffnet werden"),
+    ("The update is not the one that was published", "Das Update ist nicht das veröffentlichte"),
+    ("There is no update for this computer", "Für diesen Computer gibt es kein Update"),
+    ("The video card could not draw this window, so the processor is doing it. Updating the driver of the card may fix it.", "Die Grafikkarte konnte dieses Fenster nicht zeichnen, daher übernimmt das der Prozessor. Ein neuer Grafiktreiber kann das beheben."),
+    ("BloodyTerm could not open its window. Updating the driver of the video card may fix it.", "BloodyTerm konnte sein Fenster nicht öffnen. Ein neuer Grafiktreiber kann das beheben."),
+    ("Restart to update?", "Neu starten und aktualisieren?"),
+    ("Restart", "Neu starten"),
 ]

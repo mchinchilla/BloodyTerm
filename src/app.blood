@@ -189,6 +189,8 @@ pub enum Msg {
     OpenData,
     OpenWeb(Web),
     CopyVersion,
+    LookForUpdates,
+    AcceptUpdate,
     AskReset,
     Accept,
     Dismiss,
@@ -286,6 +288,9 @@ pub struct App {
     pub toast_until: u64,
     pub pending: Vec<Msg>,
     pub dirty: bool,
+    /// La placa de video no pudo y dibuja el procesador.
+    pub soft: bool = false,
+    pub up: Update = Update {},
 }
 
 /// Una fila de la paleta: un comando, una letra, una vena abierta, una cerrada o una carpeta.

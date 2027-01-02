@@ -46,6 +46,12 @@ pub extern service System {
     pub fn line_break(mark: [u8]) -> i32 = "bt_line_break"
     /// Solo en Windows: a qué ventana despertar cuando una consola escribe. Uno si todas avisan. Ver `conpty_win.c`.
     pub fn wake_on(window: u64) -> i32 = "bt_wake_on"
+    /// Solo en Windows: que lo que se abra desde ahora lo dibuje el procesador. Cero si ya estaba pedido. Ver `open_window`.
+    pub fn soft_draw(on: i32) -> i32 = "bt_soft_draw"
+    /// Solo en Windows: un aviso del sistema, para cuando no hay ventana propia.
+    pub fn alert(text: [u8]) = "bt_alert"
+    /// Solo en Linux: una variable del entorno, que se borra para que no llegue a las shells.
+    pub fn take_env(name: [u8], mut out: [u8]) -> u64 = "bt_take_env"
     pub fn line_ports(mut out: [u8]) -> u64 = "bt_line_ports"
     /// Solo en Windows: los Python 3 instalados, uno por renglón: versión, tabulador y programa.
     pub fn pythons(mut out: [u8]) -> u64 = "bt_pythons"

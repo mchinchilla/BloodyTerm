@@ -54,6 +54,8 @@ pub struct Prefs {
     pub button_bar: bool = true,
     /// Mostrar la ventana de comandos.
     pub command_window: bool = false,
+    /// Buscar versiones nuevas una vez por día.
+    pub check_updates: bool = true,
     pub confirm_close: bool = true,
     pub confirm_paste: bool = true,
     /// Hasta la 0.1.13 era `copy_on_select` y venía apagada: con otro nombre, lo que quedó guardado entonces no la apaga.
@@ -68,7 +70,7 @@ pub struct Prefs {
 pub enum Opt {
     Language, Roundness, Zoom, UiFont, UiFontSize, SidebarWidth, Motion,
     Font, FontSize, LineHeight, Ligatures, Accents, Padding, Cursor, CursorBlink, DimInactive, Scrollback, Shell, StartFolder,
-    RestoreSession, Reconnect, LogSsh, LogFolder, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste, Suggestions,
+    RestoreSession, Reconnect, LogSsh, LogFolder, Updates, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste, Suggestions,
 }
 
 /// Rango y paso de las opciones numéricas.
@@ -113,7 +115,7 @@ pub fn Prefs.step(mut p: Prefs, o: Opt, up: bool) {
 pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
     match o {
         .Motion => .Some(p.motion), .Ligatures => .Some(p.ligatures), .Accents => .Some(p.accents), .CursorBlink => .Some(p.cursor_blink),
-        .RestoreSession => .Some(p.restore_session), .Reconnect => .Some(p.reconnect), .LogSsh => .Some(p.log_ssh), .ConfirmClose => .Some(p.confirm_close), .ConfirmPaste => .Some(p.confirm_paste),
+        .RestoreSession => .Some(p.restore_session), .Reconnect => .Some(p.reconnect), .LogSsh => .Some(p.log_ssh), .Updates => .Some(p.check_updates), .ConfirmClose => .Some(p.confirm_close), .ConfirmPaste => .Some(p.confirm_paste),
         .CopyOnSelect => .Some(p.select_copies), .RightClickPaste => .Some(p.right_click_paste),
         .Suggestions => .Some(p.suggestions), _ => .None,
     }
@@ -122,7 +124,7 @@ pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
 pub fn Prefs.flip(mut p: Prefs, o: Opt) {
     match o {
         .Motion => p.motion = !p.motion, .Ligatures => p.ligatures = !p.ligatures, .Accents => p.accents = !p.accents,
-        .CursorBlink => p.cursor_blink = !p.cursor_blink, .RestoreSession => p.restore_session = !p.restore_session, .Reconnect => p.reconnect = !p.reconnect, .LogSsh => p.log_ssh = !p.log_ssh,
+        .CursorBlink => p.cursor_blink = !p.cursor_blink, .RestoreSession => p.restore_session = !p.restore_session, .Reconnect => p.reconnect = !p.reconnect, .LogSsh => p.log_ssh = !p.log_ssh, .Updates => p.check_updates = !p.check_updates,
         .ConfirmClose => p.confirm_close = !p.confirm_close, .ConfirmPaste => p.confirm_paste = !p.confirm_paste,
         .CopyOnSelect => p.select_copies = !p.select_copies, .RightClickPaste => p.right_click_paste = !p.right_click_paste,
         .Suggestions => p.suggestions = !p.suggestions, _ => {}

@@ -2,7 +2,7 @@
 namespace bloodyterm
 
 /// La misma que dice `package.blood`: una prueba avisa si no coinciden.
-pub const VERSION: str = "0.1.17"
+pub const VERSION: str = "0.1.18"
 
 priv const PAGE: str = "https://github.com/mchinchilla/BloodyTerm"
 
@@ -70,6 +70,19 @@ priv fn draw_icon_big(mut v: ui.View<Msg>) {
     v.decorative()
 }
 
+/// Cómo va la búsqueda, su botón y el interruptor para que no busque sola.
+priv fn draw_updates(a: App, mut v: ui.View<Msg>) {
+    let state = a.update_state()
+    let offer = a.update_offer()
+    v.row("up", ui.Box { w: .Fill, h: .Hug, min_h: 32.0, align: .Center, gap: 10.0 }) { mut v =>
+        if !offer.is_empty() { button(a, mut v, "go", offer, true, .AcceptUpdate) }
+        else if !a.up.busy { chip(a, mut v, "look", a.t("Check for updates"), .LookForUpdates) }
+        let t = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
+        v.text("state", state, t)
+    }
+    toggle(a, mut v, .Updates, a.t("Look for updates once a day"), a.t("Asks GitHub for the latest version, downloads it, and waits for you to install it. Nothing about you is sent."))
+}
+
 pub fn draw_about(a: App, mut v: ui.View<Msg>) {
     v.row("who", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 18.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
         draw_icon_big(mut v)
@@ -84,6 +97,8 @@ pub fn draw_about(a: App, mut v: ui.View<Msg>) {
     let p = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
     v.text("what", a.t("A terminal with SSH, Telnet and serial sessions, file transfer and scripts."), p)
     v.spacer("s1", .Fill, .Fixed { pt: 8.0 })
+    draw_updates(a, mut v)
+    v.spacer("s3", .Fill, .Fixed { pt: 8.0 })
     for w in WEBS {
         let st = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)), hover_bg: .Some(ink(a.look.selected)), pressed_bg: .Some(ink(a.look.pressed)) })
         v.row(w.label(), ui.Box { style: st, w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -98,5 +113,6 @@ pub fn draw_about(a: App, mut v: ui.View<Msg>) {
     v.spacer("s2", .Fill, .Fixed { pt: 8.0 })
     let n = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
     v.text("license", a.t("Free software under the MIT license. Based on Vein, by DevModee."), n)
+    if a.soft { v.text("soft", a.t("The video card could not draw this window, so the processor is doing it. Updating the driver of the card may fix it."), n) }
     v.text("made", a.t("Written in Blood. Its font is JetBrains Mono, with the Nerd Fonts symbols."), n)
 }

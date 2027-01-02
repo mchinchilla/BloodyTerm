@@ -4,8 +4,6 @@ namespace bloodyterm
 priv const FRAME_NS: u64 = 8_000_000
 priv const SPIN_NS: u64 = 100_000_000
 priv const SAVE_NS: u64 = 2_000_000_000
-priv const FIRST_UPDATE_NS: u64 = 10_000_000_000
-priv const UPDATE_NS: u64 = 14_400_000_000_000
 priv const EVENTS: u64 = 256
 priv const IME_CAP: u64 = 4096
 /// El driver de AMD deja un hilo girando al 100 % hasta que la ventana presenta unos 128 cuadros.
@@ -28,6 +26,7 @@ pub fn main() -> u8 {
                 if args.len() == 0 && std.sys.Env.var(LINE_TO) is .Some(to) { return line_main(line_words(to).view_of(), lang) }
             }
             if std.sys.Env.var("BLOODYTERM_FTP") is .Some(key) && args.len() > 0 && args[0] == "--ftp" { return ftp_main(args.view_of(), key) }
+            if args.len() > 0 && args[0] == "--update" { return update_main(args.view_of()) }
             start(args.view_of())
         }
     }
@@ -138,28 +137,63 @@ pub fn full_path(flavor: std.path.PathFlavor, base: str, p: str) -> str {
 
 priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys, std.tasks.Tasks } {
     allow_ctrl_c()
+    let image = own_image()
     let home = home_dir()
     let data = data_dir(home)
     let can_write = (try std.sys.Fs.make_dir_all(data)).ok() is .Some(_)
     let folder = folder_arg(args)
-    if folder is .Some(_) { return open_app(home, data, folder, "", can_write) }
+    let held = hold_window(data)
+    let after = Parting {}
+    let code: u8 = 0
     // La primera ventana es dueña de la sesión. Las demás arrancan limpias y no la pisan.
     let session = std.path.join(data, "sesion.json")
-    let lock = (try std.sys.Fs.try_lock_path(session)).ok() ?? .None
+    let lock: Option<std.sys.Fs.Lock> = if folder is .Some(_) { .None } else { (try std.sys.Fs.try_lock_path(session)).ok() ?? .None }
     match move lock {
         .Some(l) => {
             // Pases que quedaron de conexiones que nunca los usaron.
             let _ = try std.sys.Fs.remove_tree(std.path.join(data, "ask"))
-            let code = open_app(home, data, .None, session, can_write)
+            code = open_app(home, data, .None, session, can_write, image, mut after)
             std.sys.Fs.Lock.release(move l)
-            code
         }
-        .None => open_app(home, data, .None, "", can_write),
+        .None => code = open_app(home, data, folder, "", can_write, image, mut after),
     }
+    match move held { .Some(l) => std.sys.Fs.Lock.release(move l), .None => {} }
+    // Recién ahora: la que se abre tiene que encontrar la sesión guardada y libre.
+    finish_update(after, image)
+    code
+}
+
+/// La AppImage de la que salió este programa, si salió de una. Ver `linux-package.sh`.
+priv fn own_image() -> str needs { System } {
+    let buf = std.buf.filled<u8>(4096, 0u8)
+    let n = System.take_env(std.bytes.of_str("BLOODYTERM_IMAGE").view_of(), mut std.buf.slice_u8_mut(mut buf, 0, 4096))
+    std.sys.decode_utf8_lossy(std.buf.slice_u8(buf, 0, n).to_vec())
+}
+
+priv fn new_window(w: f32, h: f32, theme: ui.tokens.Theme) -> ui.Window needs { ui.WindowHost } {
+    ui.Window.open(w, h, "BloodyTerm", theme, .Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 260.0 })
+}
+
+/// Abre la ventana. Hay placas de video que aceptan todo hasta que les llegan los sombreadores, y ahí fallan: en Windows lo mismo lo
+/// puede dibujar el procesador, y en Linux hay entornos donde anda la segunda vez. Dice también si la dibuja el procesador.
+priv fn open_window(w: f32, h: f32, theme: ui.tokens.Theme, lang: str) -> (ui.Window, bool) needs { Sys } {
+    System.prefer_x11(1)
+    let sh = new_window(w, h, theme)
+    System.prefer_x11(0)
+    if sh.is_open() { return (move sh, false) }
+    if std.os.target() is .Linux { return (new_window(w, h, theme), false) }
+    if System.soft_draw(1) != 0 {
+        let soft = new_window(w, h, theme)
+        // La ventana ya sabe cómo dibujarse; los programas que abra no tienen por qué heredarlo.
+        let _ = System.soft_draw(0)
+        if soft.is_open() { return (move soft, true) }
+    }
+    System.alert(std.bytes.of_str(translate(lang, "BloodyTerm could not open its window. Updating the driver of the video card may fix it.")).view_of())
+    (move sh, false)
 }
 
 /// Abre la ventana y la atiende hasta que se cierra. Con `session` vacío no restaura ni guarda.
-priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool) -> u8 needs { Sys, Win32, std.sys.FsSys, std.tasks.Tasks } {
+priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool, image: str, mut after: Parting) -> u8 needs { Sys, Win32, std.sys.FsSys, std.tasks.Tasks } {
     // Las ventanas sin sesión igual toman el tamaño y la letra de la última.
     let saved = load(std.path.join(data, "sesion.json"))
     let (w, h): (f32, f32) = if saved is .Some(s) { (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0)) } else { (1180.0, 740.0) }
@@ -168,10 +202,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
 
     // Va antes de la ventana: mientras tanto otro hilo prepara la placa de video.
     let shells = detect_shells()
-    System.prefer_x11(1)
-    let sh = ui.Window.open(w, h, "BloodyTerm", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 260.0 })
-    System.prefer_x11(0)
-    if std.os.target() is .Linux && !sh.is_open() { sh = ui.Window.open(w, h, "BloodyTerm", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 260.0 }) }
+    let (sh, soft) = open_window(w, h, if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, prefs.language)
     if !sh.is_open() { return 1 }
     let hwnd = own_window()
     let lights = place_lights()
@@ -203,7 +234,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
         prefs: move prefs, look, fonts: [], ui_fonts: [], wheel: 0.0, lights, section: .Appearance, field: .None, capture: .None,
         win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, hosts: move hosts, buttons: move buttons, data: data.clone(), aliases: move aliases, form: HostForm {}, files: Files {}, script: Script.new(), tape: Tape.new(), scripts: list_scripts(data), closed: [], dirs: [], dirs_for: "", overlay: .None, files_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, skip_notes: load_skips(skips_path(data)), hits: [],
         find: .None, font, metrics, faces, now: std.sys.Clock.now(),
-        toast: "", toast_until: 0, pending: [], dirty: true,
+        toast: "", toast_until: 0, pending: [], dirty: true, soft,
     }
     a.cmd.shown = a.prefs.command_window
     a.cmd.room = a.cmd.shown
@@ -226,7 +257,9 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     else if !prefs_ok { toast(mut a, a.t("settings.json is broken: using the defaults")) }
     else if !hosts_ok { toast(mut a, a.t("hosts.json has errors: a copy was kept as hosts.json.broken")) }
     else if !buttons_ok { toast(mut a, a.t("buttons.json has errors: a copy was kept as buttons.json.broken")) }
+    begin_updates(mut a, !session.is_empty(), image)
     run_with_files(mut a, mut r, session)
+    after = leave_for_update(mut a)
     let Rig { sh: win, scene: sc, links, .. } = move r
     for l in move links { let Link { tty, wake, .. } = move l; close_wake(move wake); let _ = tty.kill_and_close() }
     sc.close()
@@ -258,25 +291,31 @@ priv fn run_with_files(mut a: App, mut r: Rig, session: str) needs { Sys, Win32,
     let answers: std.sync.Channel<str> = std.sync.Channel.new<str>(0)
     let script_pid = std.sync.Atomic.new<u64>(0)
     let stop_scripts = std.sync.Atomic.new<bool>(false)
+    let up_jobs: std.sync.Channel<UpJob> = std.sync.Channel.new<UpJob>(0)
+    let up_news: std.sync.Channel<UpNews> = std.sync.Channel.new<UpNews>(0)
+    let up_pid = std.sync.Atomic.new<u64>(0)
     scope {
         let t = fork { file_worker(jobs, news, stop, pid) }
         let t2 = fork { file_worker(looks, seen_news, look_stop, look_pid) }
         let t3 = fork { script_worker(scripts, script_news, answers, stop_scripts, script_pid) }
-        loop_until_quit(mut a, mut r, session, jobs, news, stop, looks, seen_news, look_pid, scripts, script_news, answers, script_pid)
+        let t4 = fork { update_worker(up_jobs, up_news, up_pid) }
+        loop_until_quit(mut a, mut r, session, jobs, news, stop, looks, seen_news, look_pid, scripts, script_news, answers, script_pid, up_jobs, up_news)
         stop_scripts.store(true, .SeqCst)
         std.sync.Channel.close(scripts)
         stop.store(true, .SeqCst)
         look_stop.store(true, .SeqCst)
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(looks)
+        std.sync.Channel.close(up_jobs)
         // Si está esperando a la red, cortar ssh lo despierta.
-        while !t.is_finished() || !t2.is_finished() || !t3.is_finished() {
-            for p in [pid.load(.SeqCst), look_pid.load(.SeqCst), script_pid.load(.SeqCst)] { if p != 0 { let _ = try std.sys.Process.kill(p, 15) } }
+        while !t.is_finished() || !t2.is_finished() || !t3.is_finished() || !t4.is_finished() {
+            for p in [pid.load(.SeqCst), look_pid.load(.SeqCst), script_pid.load(.SeqCst), up_pid.load(.SeqCst)] { if p != 0 { let _ = try std.sys.Process.kill(p, 15) } }
             let _ = try std.tasks.sleep(std.time.millis(10))
         }
         std.tasks.Task.join_ok(move t)
         std.tasks.Task.join_ok(move t2)
         std.tasks.Task.join_ok(move t3)
+        std.tasks.Task.join_ok(move t4)
     }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move news)
@@ -285,11 +324,14 @@ priv fn run_with_files(mut a: App, mut r: Rig, session: str) needs { Sys, Win32,
     std.sync.Channel.release(move scripts)
     std.sync.Channel.release(move script_news)
     std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move up_jobs)
+    std.sync.Channel.release(move up_news)
 }
 
 priv fn loop_until_quit(mut a: App, mut r: Rig, session: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>,
     looks: std.sync.Channel<Job>, seen_news: std.sync.Channel<News>, look_pid: std.sync.Atomic<u64>,
-    scripts: std.sync.Channel<ScriptJob>, script_news: std.sync.Channel<ScriptNews>, answers: std.sync.Channel<str>, script_pid: std.sync.Atomic<u64>) needs { Sys, Win32 } {
+    scripts: std.sync.Channel<ScriptJob>, script_news: std.sync.Channel<ScriptNews>, answers: std.sync.Channel<str>, script_pid: std.sync.Atomic<u64>,
+    up_jobs: std.sync.Channel<UpJob>, up_news: std.sync.Channel<UpNews>) needs { Sys, Win32 } {
     let last_draw: u64 = 0
     let last_save: u64 = 0
     let stored: str = ""
@@ -319,6 +361,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str, jobs: std.sync.Cha
         pump_look(mut a, looks, seen_news, look_pid)
         pump_files(mut a, mut r, jobs, news, stop)
         pump_script(mut a, mut r, scripts, script_news, answers, script_pid)
+        pump_update(mut a, up_jobs, up_news)
         if a.overlay is .Files { a.files_last = true } else if a.overlay is .Settings { a.files_last = false }
         if a.gliding() { a.dirty = true } else if a.glide.at > 0 { a.glide = Glide {}; a.dirty = true }
         let visible: Vec<u64> = if a.active < a.veins.len() { a.veins[a.active].tree.leaves() } else { [] }

@@ -628,6 +628,7 @@ pub fn copy(mut a: App, mut r: Rig) needs { Sys } {
 pub fn dismiss(mut a: App, mut r: Rig) needs { Sys } {
     a.field = .None
     a.capture = .None
+    if a.overlay is .Quit(_) { a.up.go = false }
     // Los cuadros que salen de la vista de archivos vuelven a ella.
     let back = a.overlay.from_files()
     if a.overlay is .ScriptSay | .ScriptPrompt { let no = a.script_escape(); answer_script(mut a, mut r, move no); return }
@@ -826,6 +827,8 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
             .OpenData => open_folder(mut a, r.data.clone()),
             .OpenWeb(w) => open_link(mut a, .Url(w.url())),
             .CopyVersion => { if r.sh.clipboard_write(this_version()) { toast(mut a, a.t("Copied")) } else { toast(mut a, a.t("Could not write to the clipboard")) } }
+            .LookForUpdates => look_for_updates(mut a),
+            .AcceptUpdate => accept_update(mut a, mut r),
             .AskReset => { a.field = .None; a.capture = .None; a.overlay = .Reset; a.dirty = true }
             .Accept => accept(mut a, mut r),
             .Dismiss => dismiss(mut a, mut r),
@@ -1031,6 +1034,7 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
         }
         .Settings => open_settings(mut a, mut r),
         .About => { open_settings(mut a, mut r); show_section(mut a, .About) }
+        .Updates => { open_settings(mut a, mut r); show_section(mut a, .About); if a.update_offer().is_empty() { look_for_updates(mut a) } }
         .ZoomIn => step_opt(mut a, mut r, .FontSize, 1),
         .ZoomOut => step_opt(mut a, mut r, .FontSize, -1),
         .ZoomReset => { a.prefs.font_size = Prefs {}.font_size; save_prefs(mut a, mut r) },

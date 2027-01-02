@@ -49,6 +49,7 @@ $said = cmd /c 'ssh -o BatchMode=yes bt-trial echo hello 2>&1' | Out-String
 if ($said -notmatch 'hello') { throw 'The SSH server of the trial does not work' }
 # Spaces, accents and & as a user's folder may have: the path goes through cmd.
 $env:BLOODYTERM_DATA = Join-Path ([IO.Path]::GetTempPath()) "bt & da$([char]0xF1)a data"
+$env:BLOODYTERM_NO_UPDATES = '1'
 # An account that enters with a password, made here and never shown. One session has it saved and the other has a wrong one.
 $pass = 'Bt9' + [Guid]::NewGuid().ToString('N')
 [void](New-LocalUser bt-saved -Password (ConvertTo-SecureString $pass -AsPlainText -Force))

@@ -20,7 +20,7 @@ tmp = Path(tempfile.mkdtemp(prefix="bt-trial-"))
 home = tmp / "home"
 data = tmp / "data & más"
 started = []
-env = {**os.environ, "DISPLAY": ":97", "HOME": str(home), "BLOODYTERM_DATA": str(data), "LC_ALL": "C.UTF-8", "XDG_RUNTIME_DIR": str(tmp / "run"), "XDG_CACHE_HOME": str(tmp / "cache")}
+env = {**os.environ, "DISPLAY": ":97", "HOME": str(home), "BLOODYTERM_DATA": str(data), "BLOODYTERM_NO_UPDATES": "1", "LC_ALL": "C.UTF-8", "XDG_RUNTIME_DIR": str(tmp / "run"), "XDG_CACHE_HOME": str(tmp / "cache")}
 for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "WAYLAND_DISPLAY", "APPDIR", "ARGV0", "OWD", "APPIMAGE"):
     env.pop(k, None)
 W, H = 1000, 740
@@ -395,7 +395,7 @@ def trial():
     words(f"\" > '{tmp}/mark'")
     check(wait(lambda: (tmp / "mark").read_text() == "works mañaná\n"), "what is typed reaches the shell, accents included")
     shot("typed")
-    words(f"echo \"$WAYLAND_DISPLAY $APPDIR$ARGV0$OWD$APPIMAGE $TERM_PROGRAM\" > '{tmp}/env'")
+    words(f"echo \"$WAYLAND_DISPLAY $APPDIR$ARGV0$OWD$APPIMAGE$BLOODYTERM_IMAGE $TERM_PROGRAM\" > '{tmp}/env'")
     check(wait(lambda: (tmp / "env").read_text() == "wayland-none  bloodyterm\n"), "the window goes through X11, and the shell gets the variables as they were")
 
     # Selecting copies, and the right button pastes it.

@@ -103,6 +103,8 @@ cat > "$p/AppRun" <<'D'
 #!/bin/sh
 # What the AppImage leaves set would reach every program of the terminal; zsh even takes ARGV0 as the name of each one.
 here=$(dirname "$(readlink -f "$0")")
+# The program reads this one, to know which file to update, and removes it.
+export BLOODYTERM_IMAGE="${APPIMAGE:-}"
 unset ARGV0 APPIMAGE APPDIR OWD APPIMAGE_EXTRACT_AND_RUN
 exec "$here/usr/bin/bloodyterm" "$@"
 D

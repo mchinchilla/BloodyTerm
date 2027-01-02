@@ -1,7 +1,7 @@
 /// Francés. La clave es el texto en inglés, tal como está en el código.
 namespace bloodyterm
 
-pub const FRENCH: [(str, str); 602] = [
+pub const FRENCH: [(str, str); 626] = [
     ("Accent", "Accent"),
     ("All", "Tous"),
     ("Animations", "Animations"),
@@ -604,4 +604,28 @@ pub const FRENCH: [(str, str); 602] = [
     ("A terminal with SSH, Telnet and serial sessions, file transfer and scripts.", "Un terminal avec des sessions SSH, Telnet et série, le transfert de fichiers et des scripts."),
     ("Free software under the MIT license. Based on Vein, by DevModee.", "Logiciel libre sous licence MIT. Basé sur Vein, de DevModee."),
     ("Written in Blood. Its font is JetBrains Mono, with the Nerd Fonts symbols.", "Écrit en Blood. Sa police est JetBrains Mono, avec les symboles de Nerd Fonts."),
+    ("Check for updates", "Rechercher des mises à jour"),
+    ("Look for updates once a day", "Rechercher des mises à jour une fois par jour"),
+    ("Asks GitHub for the latest version, downloads it, and waits for you to install it. Nothing about you is sent.", "Demande à GitHub la dernière version, la télécharge et attend que vous l’installiez. Rien sur vous n’est envoyé."),
+    ("Looking for updates…", "Recherche de mises à jour…"),
+    ("You have the latest version", "Vous avez la dernière version"),
+    ("BloodyTerm {} is out", "BloodyTerm {} est disponible"),
+    ("BloodyTerm {} is ready to install", "BloodyTerm {} est prêt à être installé"),
+    ("Downloading version {}: {}%", "Téléchargement de la version {} : {} %"),
+    ("Restart to update", "Redémarrer pour mettre à jour"),
+    ("Get version {}", "Obtenir la version {}"),
+    ("Updated to version {}", "Mis à jour vers la version {}"),
+    ("BloodyTerm is not looking for updates", "BloodyTerm ne recherche pas de mises à jour"),
+    ("Close the other BloodyTerm windows first", "Fermez d’abord les autres fenêtres de BloodyTerm"),
+    ("The update could not be installed", "La mise à jour n’a pas pu être installée"),
+    ("Could not look for updates", "Impossible de rechercher des mises à jour"),
+    ("Could not download the update", "Impossible de télécharger la mise à jour"),
+    ("Could not write the update", "Impossible d’enregistrer la mise à jour"),
+    ("Could not open the update", "Impossible d’ouvrir la mise à jour"),
+    ("The update is not the one that was published", "La mise à jour n’est pas celle qui a été publiée"),
+    ("There is no update for this computer", "Il n’y a pas de mise à jour pour cet ordinateur"),
+    ("The video card could not draw this window, so the processor is doing it. Updating the driver of the card may fix it.", "La carte graphique n’a pas pu dessiner cette fenêtre : le processeur s’en charge. Mettre à jour son pilote peut régler le problème."),
+    ("BloodyTerm could not open its window. Updating the driver of the video card may fix it.", "BloodyTerm n’a pas pu ouvrir sa fenêtre. Mettre à jour le pilote de la carte graphique peut régler le problème."),
+    ("Restart to update?", "Redémarrer pour mettre à jour ?"),
+    ("Restart", "Redémarrer"),
 ]

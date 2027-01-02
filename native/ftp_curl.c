@@ -1,4 +1,4 @@
-/* Una conexión FTP o FTPS con libcurl, para el proceso ayudante de src/ftp.blood.
+/* Una conexión FTP o FTPS con libcurl, para el proceso ayudante de src/ftp.blood, y las bajadas del de src/update.blood.
    Hay una sola por proceso y se usa desde un solo hilo. No decide nada: solo mueve bytes y cuenta qué contestó el servidor. */
 #include <stddef.h>
 #include <stdint.h>
@@ -105,7 +105,35 @@ void bt_ftp_abort(void) {
     active = 0; held_n = held_at = 0; src_n = 0;
 }
 
-/* op: 0 órdenes sueltas, 1 listar con la orden de `q`, 2 bajar desde `a` (con `b`, solo hasta ahí), 3 subir (con `a`, agregando al final), 4 entrar a una carpeta.
+/* Siempre cifrado y comprobando el certificado; sin cifrar solo se habla con esta misma computadora, para las pruebas. */
+static int32_t web(char *url, char *cmd) {
+    int near = !strncmp(url, "http://127.0.0.1:", 17);
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, near ? "http" : "https");
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, near ? "http" : "https");
+#else
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS, (long)(near ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS, (long)(near ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
+#endif
+    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(easy, CURLOPT_USERAGENT, "BloodyTerm");
+    curl_easy_setopt(easy, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
+    curl_easy_setopt(easy, CURLOPT_NETRC, (long)CURL_NETRC_IGNORED);
+    curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 40L);
+    curl_easy_setopt(easy, CURLOPT_HEADERFUNCTION, on_none);
+    curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, on_write);
+    free(url); free(cmd);
+    if (curl_multi_add_handle(multi, easy)) return -1;
+    active = 1;
+    return 0;
+}
+
+/* op: 0 órdenes sueltas, 1 listar con la orden de `q`, 2 bajar desde `a` (con `b`, solo hasta ahí), 3 subir (con `a`, agregando al final), 4 entrar a una carpeta, 5 bajar de la web.
    En 0 y en 3, `q` lleva una orden por renglón; las que empiezan con * pueden fallar. */
 int32_t bt_ftp_begin(int32_t op, const uint8_t *u, size_t un, const uint8_t *q, size_t qn, uint64_t a, uint64_t b) {
     if (!multi) {
@@ -122,6 +150,7 @@ int32_t bt_ftp_begin(int32_t op, const uint8_t *u, size_t un, const uint8_t *q, 
     done = ended = in_paused = out_paused = 0; result = 0; said_n = 0; print_[0] = 0;
     char *url = copy_of(u, un), *cmd = copy_of(q, qn);
     curl_easy_setopt(easy, CURLOPT_URL, url);
+    if (op == 5) return web(url, cmd);
 #if LIBCURL_VERSION_NUM >= 0x075500
     curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "ftp,ftps");
 #else

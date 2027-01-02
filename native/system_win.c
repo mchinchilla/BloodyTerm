@@ -702,3 +702,20 @@ uint64_t bt_pythons(uint8_t *out, size_t cap) {
 void bt_about_menu(const uint8_t *title, size_t n) { (void)title; (void)n; }
 int32_t bt_about_asked(void) { return 0; }
 void bt_bar_parts(const float *parts, size_t n) { (void)parts; (void)n; }
+
+// Blood lee esta variable cada vez que prepara una ventana, y la ventana se queda con lo que leyó: después se puede borrar.
+int32_t bt_soft_draw(int32_t on) {
+    char was[4];
+    if (!on) { SetEnvironmentVariableA("BLOOD_UI_FORCE_WARP", NULL); return 1; }
+    if (GetEnvironmentVariableA("BLOOD_UI_FORCE_WARP", was, sizeof was) == 1 && was[0] == '1') return 0;
+    return SetEnvironmentVariableA("BLOOD_UI_FORCE_WARP", "1") != 0;
+}
+
+void bt_alert(const uint8_t *text, size_t n) {
+    wchar_t w[1024];
+    int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)n, w, 1023);
+    w[k] = 0;
+    MessageBoxW(NULL, w, L"BloodyTerm", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+}
+
+size_t bt_take_env(const uint8_t *name, size_t len, uint8_t *out, size_t cap) { (void)name; (void)len; (void)out; (void)cap; return 0; }

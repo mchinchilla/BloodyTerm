@@ -1,0 +1,86 @@
+namespace bloodyterm
+
+/// Una lista de verdad, firmada por `update-index.py` con una clave que se tiró.
+priv const TRIAL_KEY: str = "ce490070b79b28941f0ca2a46621b0676e57ec6fa1c1c22cf03b2b277ed5d4c5"
+priv const TRIAL: str = "3ced612fb6dedeea3705ae3ee46e9726d75babfbaa6c59215198680e9460cbc4e9b16c4f46756d94214fc9d07cb834fde2eac6a3c6795b67a07d2db90f510a0a\nbloodyterm-update 1\nversion 9.8.7\nBloodyTerm-9.8.7-linux-x64.AppImage 5 ee5a38065d0167cc669e97153aeed13764827143b8ff68ef79535f26825a2deb\nBloodyTerm-9.8.7-macos-arm64.dmg 5 133ee989293f92736301280c6f14c89d521200c17dcdcecca30cd20705332d44\n"
+
+priv fn read_trial(text: str, key: str) -> Option<Release> {
+    let keys: [str; 1] = [key.clone()]
+    read_index(std.bytes.of_str(text).view_of(), keys[0..1])
+}
+
+test "compara versiones por número, y lo que no es una versión no es más nuevo que nada" {
+    assert newer("0.1.18", "0.1.17") && newer("0.1.10", "0.1.9") && newer("0.2.0", "0.1.99") && newer("1.0.0", "0.9.9")
+    assert !newer("0.1.17", "0.1.17") && !newer("0.1.9", "0.1.10") && !newer("0.9.9", "1.0.0")
+    for bad in ["", "1", "1.2", "1.2.3.4", "1.2.x", "v1.2.3", "1..3", "1.2.-3", "1.2.3/../x", "9999999.0.0"] { assert version_of(bad) is .None && !newer(bad, "0.0.1") }
+    assert version_of(VERSION) is .Some(_)
+}
+
+test "la firma Ed25519 coincide con los ejemplos de la norma" {
+    // RFC 8032, 7.1: los casos 2 y 3.
+    for (key, msg, sig) in [
+        ("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"),
+        ("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82", "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"),
+    ] {
+        let k: [u8; 32] = [0u8; 32]
+        assert std.enc.hex_decode(key, mut k)? == 32
+        let m = std.enc.hex_decode_vec(msg)?
+        let s = std.enc.hex_decode_vec(sig)?
+        assert std.crypto.ed25519_verify_bytes(k, m.view_of(), s.view_of()) is .Valid
+        m.push(0)
+        assert std.crypto.ed25519_verify_bytes(k, m.view_of(), s.view_of()) is .Invalid
+    }
+}
+
+test "lee una lista bien firmada y nada más que eso" {
+    let r = read_trial(TRIAL, TRIAL_KEY)
+    assert r is .Some(x) && x.version == "9.8.7" && x.files.len() == 2 && x.files[1] == Asset { name: "BloodyTerm-9.8.7-macos-arm64.dmg", size: 5, sha: "133ee989293f92736301280c6f14c89d521200c17dcdcecca30cd20705332d44" }
+    // Otra clave, y las de verdad: esta lista no la firmó ninguna.
+    assert read_trial(TRIAL, KEYS[0]) is .None && read_trial(TRIAL, KEYS[1]) is .None && read_trial(TRIAL, "") is .None
+    assert read_trial("", TRIAL_KEY) is .None && read_trial(TRIAL[0..200].clone(), TRIAL_KEY) is .None
+    // Un solo carácter cambiado, en cualquier parte.
+    for (a, b) in [("version 9.8.7", "version 9.8.8"), (" 5 133ee", " 6 133ee"), ("133ee989", "133ee98a"), ("macos", "maxos"), ("3ced", "3cee"), ("update 1", "update 2")] {
+        let other = std.text.replace(TRIAL, a, b)
+        assert other != TRIAL && read_trial(other, TRIAL_KEY) is .None
+    }
+    assert read_trial("$TRIAL\n", TRIAL_KEY) is .None
+}
+
+test "cada equipo pide el archivo que se publica para él" {
+    assert asset_name(.Mac, "0.1.18", "arm64") == "BloodyTerm-0.1.18-macos-arm64.dmg" && asset_name(.Mac, "0.1.18", "x64") == "BloodyTerm-0.1.18-macos-universal.dmg"
+    assert asset_name(.Setup, "0.1.18", "x64") == "BloodyTerm-0.1.18-windows-x64-setup.exe" && asset_name(.Setup, "0.1.18", "arm64") == "BloodyTerm-0.1.18-windows-arm64-setup.exe"
+    assert asset_name(.Image, "0.1.18", "x64") == "BloodyTerm-0.1.18-linux-x64.AppImage"
+    assert bundle_of("/Applications/BloodyTerm.app/Contents/MacOS/bloodyterm") == "/Applications/BloodyTerm.app" && bundle_of("/opt/bloodyterm") == ""
+}
+
+test "entiende lo que va diciendo el ayudante" {
+    assert up_news("found 0.1.18\r") == .Some(.Found("0.1.18")) && up_news("found ../x") is .None && up_news("same") == .Some(.Same)
+    assert up_news("at 40") == .Some(.At(40)) && up_news("ready /a b/c") == .Some(.Ready("/a b/c")) && up_news("bad no hay red") == .Some(.Bad("no hay red")) && up_news("otra cosa") is .None
+}
+
+test "busca una vez por día, antes si no pudo, y enseguida si ya había una sin instalar" {
+    let n = UpNote { checked: 1_000_000 }
+    assert !due(n, 1_000_000 + 86_399) && due(n, 1_000_000 + 86_400) && due(n, 999_999) && due(UpNote {}, 1_000_000)
+    n.failed = true
+    assert !due(n, 1_000_000 + 3_599) && due(n, 1_000_000 + 3_600)
+    assert due(UpNote { checked: 1_000_000, found: "0.1.19" }, 1_000_001)
+}
+
+test "cuenta las otras ventanas abiertas y olvida las que ya no están" {
+    provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemProcess } {
+        let data = std.path.join(std.sys.temp_dir(), "bt-ventanas-${std.sys.Process.pid()}")
+        let none = other_windows(data)
+        let held = hold_window(data)
+        let alone = other_windows(data)
+        let other = (try std.sys.Fs.try_lock_path(std.path.join(std.path.join(data, "windows"), "1"))).ok() ?? .None
+        let two = other_windows(data)
+        let took = other is .Some(_)
+        match move other { .Some(l) => std.sys.Fs.Lock.release(move l), .None => {} }
+        let left = other_windows(data)
+        let mine = held is .Some(_)
+        match move held { .Some(l) => std.sys.Fs.Lock.release(move l), .None => {} }
+        // La propia no cuenta, y la que se cerró se olvida.
+        assert mine && took && none == 0 && alone == 0 && two == 1 && left == 0
+        std.sys.Fs.remove_tree(data)?
+    }
+}

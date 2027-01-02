@@ -481,3 +481,7 @@ int32_t bt_about_asked(void) {
     about_asked = false;
     return was;
 }
+
+int32_t bt_soft_draw(int32_t on) { (void)on; return 0; }
+void bt_alert(const uint8_t *text, size_t n) { (void)text; (void)n; }
+size_t bt_take_env(const uint8_t *name, size_t len, uint8_t *out, size_t cap) { (void)name; (void)len; (void)out; (void)cap; return 0; }

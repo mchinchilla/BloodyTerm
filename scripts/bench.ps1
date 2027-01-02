@@ -19,6 +19,7 @@ foreach ($s in $Setups) {
 [void](New-Item -ItemType Directory -Force C:\bench); Copy-Item "$PSScriptRoot\bench.py" C:\bench\bench.py
 function Cpu($p) { $p.Refresh(); $p.TotalProcessorTime.TotalMilliseconds }
 foreach ($round in 1..$Rounds) { foreach ($name in $dirs.Keys) {
+    $env:BLOODYTERM_NO_UPDATES = '1'
     $env:BLOODYTERM_DATA = "$env:TEMP\bench-data-$name-$round"; [void](New-Item -ItemType Directory -Force $env:BLOODYTERM_DATA)
     $out = "C:\bench\$name-$round.txt"; Remove-Item $out -ErrorAction SilentlyContinue
     $p = Start-Process "$($dirs[$name])\bloodyterm.exe" -PassThru

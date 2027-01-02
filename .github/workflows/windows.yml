@@ -84,6 +84,21 @@ jobs:
           name: setup-${{ matrix.arch }}
           path: build/release/*-setup.exe
           if-no-files-found: error
+      - name: Make a version from before, to update it
+        run: |
+          $env:OPENSSL = (Resolve-Path "$env:ProgramFiles\Git\*\bin\openssl.exe" | Select-Object -First 1).Path
+          $env:PYTHON = 'python'
+          $setup = (Get-ChildItem build/release -Filter *-setup.exe).FullName
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/old-version.sh build/old $setup.Replace('\', '/') -- --target ${{ matrix.triple }}; if ($LASTEXITCODE) { exit 1 }
+          clang --target=${{ matrix.triple }} -shared scripts/broken-card.c -o build/old/d3d12.dll; if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: old-${{ matrix.arch }}
+          path: |
+            build/old/old.exe
+            build/old/d3d12.dll
+            build/old/web
+          if-no-files-found: error
 
   try:
     needs: build
@@ -109,4 +124,34 @@ jobs:
         if: always()
         with:
           name: shots-${{ matrix.arch }}
+          path: shots
+
+  update:
+    needs: build
+    if: ${{ !cancelled() }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-${{ matrix.arch }}
+          path: setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: old-${{ matrix.arch }}
+          path: old
+      - name: Open it with a broken video card, and update a version from before
+        shell: pwsh
+        run: ./scripts/update-test.ps1 -Setup (Get-ChildItem setup -Filter *-setup.exe).FullName -Old old -Shots shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-shots-${{ matrix.arch }}
           path: shots

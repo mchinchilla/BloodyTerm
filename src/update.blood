@@ -1,0 +1,509 @@
+/// Actualizaciones. Un ayudante (este mismo programa con `--update`) busca en GitHub la lista de la última versión, comprueba su firma
+/// y baja el archivo de este equipo. La ventana solo cuenta cómo va, y nada se instala hasta que alguien lo pide.
+namespace bloodyterm
+
+/// Con cuál de estas claves tiene que estar firmada la lista. La segunda es de repuesto. La parte privada no está en el repositorio.
+pub const KEYS: [str; 2] = [
+    "073a0a72a32ea53499332887fd08c755cbb9bd49ad6df64ccb791af2088ee2f5",
+    "78c69a8c303a77e14e08641d2697dfeee0ac414f6cb8090cc3eea37d53fc2ea0",
+]
+
+/// Quién firma la app de macOS.
+priv const MAC_SIGNER: str = "=anchor apple generic and identifier \"dev.bloodyterm.app\" and certificate leaf[subject.OU] = \"C9Y6L4V8MD\""
+
+priv const RELEASES: str = "https://github.com/mchinchilla/BloodyTerm/releases"
+pub const INDEX: str = "BloodyTerm-update.txt"
+priv const INDEX_MAX: u64 = 65_536
+priv const FILE_MAX: u64 = 1_073_741_824
+
+/// Cada cuánto se busca, y cada cuánto si la vez anterior no se pudo. En segundos.
+priv const EVERY_S: u64 = 86_400
+priv const AGAIN_S: u64 = 3_600
+/// Lo que se espera al abrir, y cada cuánto se mira la hora.
+priv const FIRST_NS: u64 = 20_000_000_000
+priv const RELOOK_NS: u64 = 30_000_000_000
+
+/// Cómo se actualiza esta copia. `Page` es que no puede sola: el .deb necesita permisos de administrador.
+@derive(Copy, Eq, Show)
+pub enum Way { Mac, Setup, Image, Page }
+
+@derive(Eq, Show)
+pub struct Asset { pub name: str, pub size: u64, pub sha: str }
+
+@derive(Eq, Show)
+pub struct Release { pub version: str, pub files: Vec<Asset> }
+
+/// "1.2.3" en números. Cualquier otra cosa no es una versión.
+pub fn version_of(s: str) -> Option<(u64, u64, u64)> {
+    let n: Vec<u64> = []
+    for p in s.split(".") {
+        if p.is_empty() || p.len() > 6 { return .None }
+        for i in 0..p.len() { if p.byte(i) < '0' || p.byte(i) > '9' { return .None } }
+        n.push((try std.num.parse_u64(p)).ok() ?? 0)
+    }
+    if n.len() == 3 { .Some((n[0], n[1], n[2])) } else { .None }
+}
+
+pub fn newer(a: str, b: str) -> bool {
+    let (.Some(x), .Some(y)) = (version_of(a), version_of(b)) else { return false }
+    x.0 > y.0 || x.0 == y.0 && (x.1 > y.1 || x.1 == y.1 && x.2 > y.2)
+}
+
+priv fn asset_ok(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == '.' || b == '-' || b == '_') { return false }
+    }
+    !s.is_empty() && s.byte(0) != '.'
+}
+
+/// Lee la lista si alguna de `keys` firmó todo lo que sigue al primer renglón.
+pub fn read_index(raw: [u8], keys: [str]) -> Option<Release> {
+    if raw.len < 130 || raw[128] != 10 { return .None }
+    let sig: [u8; 64] = [0u8; 64]
+    let head = std.sys.decode_utf8_lossy(raw[0..128].to_vec())
+    if !((try std.enc.hex_decode(head, mut sig)).ok() is .Some(64)) { return .None }
+    let body = raw[129..raw.len]
+    let good = false
+    for k in keys {
+        let key: [u8; 32] = [0u8; 32]
+        if !((try std.enc.hex_decode(k, mut key)).ok() is .Some(32)) { continue }
+        if std.crypto.ed25519_verify_bytes(key, body, sig) is .Valid { good = true }
+    }
+    if !good { return .None }
+    let rows = std.sys.decode_utf8_lossy(body.to_vec()).split("\n")
+    if rows.len() < 3 || rows[0] != "bloodyterm-update 1" || !rows[1].starts_with("version ") { return .None }
+    let out = Release { version: rows[1][8..rows[1].len()].clone(), files: [] }
+    if version_of(out.version) is .None { return .None }
+    for i in 2..rows.len() {
+        let w = rows[i].split(" ")
+        if w.len() != 3 { continue }
+        let size = (try std.num.parse_u64(w[1])).ok() ?? 0
+        if asset_ok(w[0]) && size > 0 && size <= FILE_MAX && w[2].len() == 64 { out.files.push(Asset { name: w[0].clone(), size, sha: w[2].clone() }) }
+    }
+    .Some(out)
+}
+
+/// Cómo se llama el archivo de este equipo. `cpu` es "arm64" o "x64".
+pub fn asset_name(way: Way, version: str, cpu: str) -> str {
+    match way {
+        .Mac => "BloodyTerm-$version-macos-${if cpu == "arm64" { "arm64" } else { "universal" }}.dmg",
+        .Setup => "BloodyTerm-$version-windows-$cpu-setup.exe",
+        .Image => "BloodyTerm-$version-linux-$cpu.AppImage",
+        .Page => "",
+    }
+}
+
+priv fn this_cpu() -> str needs { std.sys.Env } {
+    if std.os.windows() { return if (std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "").lower() == "arm64" { "arm64" } else { "x64" } }
+    match std.os.host_arch() { .Some(.Aarch64) => "arm64", _ => "x64" }
+}
+
+// --- El ayudante ---
+
+priv fn say_out(text: str) needs { std.os.Libc } { let _ = try std.os.write_raw_all(1, std.bytes.of_str("$text\n").view_of()) }
+
+priv fn web_begin(url: str) -> bool needs { Curl } {
+    let none: Vec<u8> = []
+    Curl.begin(5, std.bytes.of_str(url).view_of(), none.view_of(), 0, 0) == 0
+}
+
+/// Baja algo corto entero a la memoria.
+priv fn web_text(url: str, most: u64) -> Option<Vec<u8>> needs { Curl } {
+    if !web_begin(url) { return .None }
+    let buf = std.buf.filled<u8>(most + 1, 0u8)
+    let n = Curl.take(mut std.buf.slice_u8_mut(mut buf, 0, most + 1)).to_u64()
+    if n > most { Curl.abort(); return .None }
+    if Curl.finish() != 0 { return .None }
+    .Some(std.buf.slice_u8(buf, 0, n).to_vec())
+}
+
+priv fn sha_text(mut h: std.crypto.Sha256) -> str {
+    let out = h.finish()
+    std.text.to_hex(out[0..32].to_vec())
+}
+
+/// Si el archivo ya está y es el que dice la lista.
+priv fn have_asset(path: str, f: Asset) -> bool needs { std.sys.Fs } {
+    if !((try std.sys.Fs.stat(path)).ok() is .Some(st) && st.len == f.size) { return false }
+    let .Some(raw) = (try std.sys.Fs.read(path)).ok() else { return false }
+    let h = std.crypto.Sha256.new()
+    h.update(raw.view_of())
+    sha_text(mut h) == f.sha
+}
+
+/// Baja un archivo y lo deja en `path` solo si es exactamente el de la lista.
+priv fn web_file(url: str, path: str, f: Asset) -> str needs { Curl, std.sys.Fs, std.os.Libc } {
+    let part = "$path.part"
+    let _ = try std.sys.Fs.remove(part)
+    let opened: Result<std.os.Fd, std.sys.IoError> = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(part), .CreateNew, 0x180)
+    let fd = match move opened { .Ok(x) => move x, .Err(_) => return "Could not write the update" }
+    let h = std.crypto.Sha256.new()
+    let why: str = if web_begin(url) { "" } else { "Could not download the update" }
+    let got: u64 = 0
+    let told: u64 = 0
+    let buf = std.buf.filled<u8>(262_144, 0u8)
+    while why.is_empty() {
+        let n = Curl.take(mut std.buf.slice_u8_mut(mut buf, 0, 262_144)).to_u64()
+        if n == 0 { break }
+        got += n
+        if got > f.size { why = "The update is not the one that was published"; break }
+        let chunk = std.buf.slice_u8(buf, 0, n)
+        h.update(chunk)
+        if (try std.sys.Fs.write_all(fd, chunk)).ok() is .None { why = "Could not write the update" }
+        if got * 100 / f.size != told { told = got * 100 / f.size; say_out("at $told") }
+    }
+    if why.is_empty() && Curl.finish() != 0 { why = "Could not download the update" }
+    Curl.abort()
+    if (try std.sys.Fs.close(move fd)).ok() is .None && why.is_empty() { why = "Could not write the update" }
+    if why.is_empty() && (got != f.size || sha_text(mut h) != f.sha) { why = "The update is not the one that was published" }
+    if why.is_empty() && (try std.sys.Fs.rename(part, path)).ok() is .None { why = "Could not write the update" }
+    if !why.is_empty() { let _ = try std.sys.Fs.remove(part) }
+    why
+}
+
+priv fn run_ok(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for x in args { std.sys.arg(mut cmd, x) }
+    (try std.sys.Process.run(cmd)).ok() is .Some(_)
+}
+
+/// Saca la app de la imagen de disco y comprueba que Apple reconozca a quien la firmó.
+priv fn unpack_mac(dmg: str, dir: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let (at, app) = ("$dir/disk", "$dir/BloodyTerm.app")
+    // Lo que pudo dejar uno que se cortó.
+    let _ = run_ok("/usr/bin/hdiutil", ["detach", "-quiet", "-force", at.clone()])
+    let _ = try std.sys.Fs.remove_tree(app)
+    let _ = try std.sys.Fs.make_dir_all(at)
+    if !run_ok("/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", at.clone(), dmg.clone()]) { return "Could not open the update" }
+    let copied = run_ok("/usr/bin/ditto", ["$at/BloodyTerm.app", app.clone()])
+    let _ = run_ok("/usr/bin/hdiutil", ["detach", "-quiet", "-force", at.clone()])
+    if !copied { return "Could not open the update" }
+    if !run_ok("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", MAC_SIGNER.clone(), app.clone()]) { let _ = try std.sys.Fs.remove_tree(app); return "The update is not the one that was published" }
+    ""
+}
+
+/// `--update CÓMO CARPETA VERSIÓN`. Cuenta de a un renglón: `same`, `found VERSIÓN`, `at PORCENTAJE`, `ready CAMINO` o `bad MOTIVO`.
+pub fn update_main(args: [str]) -> u8 needs { Curl, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if args.len() != 4 { return 2 }
+    let way: Way = match args[1] { "Mac" => .Mac, "Setup" => .Setup, "Image" => .Image, _ => .Page }
+    let dir: str = args[2].clone()
+    let _ = Curl.set(1, std.bytes.of_str("").view_of())
+    // Solo cambia de dónde se baja: la firma se comprueba igual.
+    let from: str = std.sys.Env.var("BLOODYTERM_UPDATE_URL") ?? RELEASES.clone()
+    let .Some(raw) = web_text("$from/latest/download/$INDEX", INDEX_MAX) else { say_out("bad Could not look for updates"); return 1 }
+    let .Some(r) = read_index(raw.view_of(), KEYS[0..2]) else { say_out("bad The update is not the one that was published"); return 1 }
+    if !newer(r.version, args[3]) { say_out("same"); return 0 }
+    say_out("found ${r.version}")
+    if way is .Page { return 0 }
+    let name = asset_name(way, r.version, this_cpu())
+    for f in r.files {
+        if f.name != name { continue }
+        let path = std.path.join(dir, name)
+        let why: str = ""
+        if !have_asset(path, f) {
+            let _ = try std.sys.Fs.remove_tree(dir)
+            if (try std.sys.Fs.make_dir_all(dir)).ok() is .None { say_out("bad Could not write the update"); return 1 }
+            why = web_file("$from/download/v${r.version}/$name", path, f)
+        }
+        if why.is_empty() && way is .Mac { why = unpack_mac(path, dir); path = "$dir/BloodyTerm.app" }
+        say_out(if why.is_empty() { "ready $path" } else { "bad $why" })
+        return if why.is_empty() { 0 } else { 1 }
+    }
+    say_out("bad There is no update for this computer")
+    1
+}
+
+// --- El hilo que lo espera ---
+
+pub struct UpJob { pub way: Way, pub dir: str }
+
+@derive(Eq, Show)
+pub enum UpNews { Same, Found(str), At(u64), Ready(str), Bad(str) }
+
+pub fn up_news(line: str) -> Option<UpNews> {
+    let l: str = line.trim().clone()
+    let (word, rest): (str, str) = match (try std.text.split_once(l, " ")).ok() { .Some(p) => (p.before.clone(), p.after.clone()), .None => (l.clone(), "") }
+    match word {
+        "same" => .Some(.Same),
+        "found" => if version_of(rest) is .Some(_) { .Some(.Found(rest)) } else { .None },
+        "at" => .Some(.At((try std.num.parse_u64(rest)).ok() ?? 0)),
+        "ready" => .Some(.Ready(rest)),
+        "bad" => .Some(.Bad(rest)),
+        _ => .None,
+    }
+}
+
+pub fn update_worker(jobs: std.sync.Channel<UpJob>, news: std.sync.Channel<UpNews>, pid: std.sync.Atomic<u64>) needs { std.sys.Process } {
+    while true {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        let cmd = std.sys.command((try std.sys.Process.self_path()).ok() ?? "")
+        for x in ["--update", std.text.replace("${job.way}", "Way.", ""), job.dir.clone(), VERSION.clone()] { std.sys.arg(mut cmd, x) }
+        let started: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: false })
+        let ended = false
+        let found = false
+        match move started {
+            .Err(_) => {}
+            .Ok(c) => {
+                let child = move c
+                pid.store(child.pid().to_u64(), .SeqCst)
+                let rx = std.bytes.Bytes.new()
+                while true {
+                    let n = (try child.read_stdout_some(mut rx)).ok() ?? 0
+                    if n == 0 { break }
+                    while line_end(rx) is .Some(k) {
+                        let said = up_news(std.sys.decode_utf8_lossy(rx.view_range(0, k).to_vec()))
+                        rx.consume(k + 1)
+                        if said is .Some(x) { if x is .Same | .Ready(_) | .Bad(_) { ended = true }; if x is .Found(_) { found = true }; let _ = news.send(x.clone()) }
+                    }
+                }
+                pid.store(0, .SeqCst)
+                std.sys.IoChild.abort(move child)
+            }
+        }
+        // Sin nada que bajar termina en `found`; si se cortó antes, la ventana no puede quedar esperando.
+        if !ended { let _ = news.send(if found && job.way is .Page { .At(100) } else { .Bad("Could not look for updates") }) }
+    }
+}
+
+priv fn line_end(b: std.bytes.Bytes) -> Option<u64> { for i in 0..b.len() { if b.byte(i) == 10 { return .Some(i) } }; .None }
+
+// --- La ventana ---
+
+@derive(Eq, Show)
+pub enum UpStep { Rest, Looking, Same, Found(str), Getting { version: str, done: u64 }, Ready { version: str, path: str }, Bad(str) }
+
+/// Lo que se recuerda entre una vez y otra: cuándo se buscó, qué versión hay y cuál se estaba instalando.
+@derive(Eq, Show, std.Json)
+pub struct UpNote { pub checked: u64 = 0, pub failed: bool = false, pub found: str = "", pub trying: str = "" }
+
+pub struct Update {
+    pub way: Way = .Page,
+    pub step: UpStep = .Rest,
+    /// Solo la ventana que guarda la sesión busca por su cuenta.
+    pub own: bool = false,
+    pub busy: bool = false,
+    /// Lo pidió alguien: se cuenta cómo salió aunque no haya novedad.
+    pub asked: bool = false,
+    pub want: bool = false,
+    pub version: str = "",
+    pub note: UpNote = UpNote {},
+    pub look_ns: u64 = 0,
+    /// Al cerrar hay que instalar y volver a abrir.
+    pub go: bool = false,
+}
+
+/// Qué hacer cuando la ventana ya se cerró y guardó todo.
+@derive(Eq, Show)
+pub struct Parting { pub way: Way = .Page, pub path: str = "" }
+
+priv fn note_path(data: str) -> str { std.path.join(data, "update.json") }
+
+/// Si ya toca buscar. Con la hora cambiada hacia atrás también; una versión que se encontró y no se instaló se prepara al abrir.
+pub fn due(n: UpNote, now_s: u64) -> bool {
+    !n.found.is_empty() || now_s < n.checked || now_s - n.checked >= (if n.failed { AGAIN_S } else { EVERY_S })
+}
+
+priv fn keep_note(a: App) needs { std.sys.Fs } { if a.up.own { let _ = try store(note_path(a.data), std.json.encode(a.up.note)) } }
+
+priv fn can_write_in(dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let probe = std.path.join(dir, ".bloodyterm-${std.sys.Process.pid()}")
+    let ok = (try std.sys.Fs.create_dir_mode(probe, 0x1C0)).ok() is .Some(_)
+    let _ = try std.sys.Fs.remove_tree(probe)
+    ok
+}
+
+/// El .app desde el que corre, si es que corre desde uno.
+pub fn bundle_of(exe: str) -> str {
+    let tail = ".app/Contents/MacOS/bloodyterm"
+    if exe.ends_with(tail) { exe[0..exe.len() - tail.len() + 4].clone() } else { "" }
+}
+
+priv fn home_of(p: str) -> str { (try std.path.parent(p)).ok() ?? "" }
+
+priv fn way_here(image: str) -> Way needs { std.sys.Fs, std.sys.Process } {
+    let exe = (try std.sys.Process.self_path()).ok() ?? ""
+    match std.os.target() {
+        .MacOs => { let app = bundle_of(exe); if !app.is_empty() && can_write_in(home_of(app)) { .Mac } else { .Page } }
+        .Windows => if (try std.sys.Fs.exists(std.path.join(home_of(exe), "unins000.exe"))).ok() ?? false { .Setup } else { .Page },
+        _ => if !image.is_empty() && can_write_in(home_of(image)) { .Image } else { .Page },
+    }
+}
+
+/// Prepara lo de las actualizaciones al abrir, y cuenta cómo salió la que se estaba instalando.
+pub fn begin_updates(mut a: App, own: bool, image: str) needs { Sys } {
+    a.up.way = way_here(image)
+    a.up.own = own
+    a.up.look_ns = a.now + FIRST_NS
+    if !own { return }
+    a.up.note = (try std.json.decode<UpNote>((try std.sys.Fs.read_text(note_path(a.data))).ok() ?? "")).ok() ?? UpNote {}
+    let tried = std.mem.replace(mut a.up.note.trying, "")
+    if !newer(a.up.note.found, VERSION) { a.up.note.found = "" }
+    if tried.is_empty() { return }
+    if newer(tried, VERSION) { a.up.step = .Bad("The update could not be installed"); a.up.version = tried.clone(); toast(mut a, a.t("The update could not be installed")) }
+    else { let _ = try std.sys.Fs.remove_tree(std.path.join(a.data, "updates")); toast(mut a, a.t1("Updated to version {}", VERSION)) }
+    keep_note(a)
+}
+
+priv fn wall_s() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+/// Pide buscar ahora.
+pub fn look_for_updates(mut a: App) {
+    if a.up.step is .Ready { .. } { return }
+    a.up.asked = true
+    a.up.want = true
+    a.dirty = true
+}
+
+/// Busca cuando toca y atiende lo que va diciendo el ayudante.
+pub fn pump_update(mut a: App, jobs: std.sync.Channel<UpJob>, news: std.sync.Channel<UpNews>) needs { Sys } {
+    while news.try_recv() is .Ok(n) { a.dirty = true; on_update(mut a, n) }
+    if a.now >= a.up.look_ns {
+        a.up.look_ns = a.now + RELOOK_NS
+        if a.up.own && a.prefs.check_updates && !(a.up.step is .Ready { .. }) && std.sys.Env.var("BLOODYTERM_NO_UPDATES") is .None && due(a.up.note, wall_s()) { a.up.want = true }
+    }
+    if !a.up.want || a.up.busy { return }
+    a.up.want = false
+    a.up.busy = true
+    // La encontrada sigue a la vista mientras se vuelve a mirar.
+    if !(a.up.step is .Found(_)) { a.up.step = .Looking }
+    a.dirty = true
+    let _ = jobs.send(UpJob { way: a.up.way, dir: std.path.join(a.data, "updates") })
+}
+
+priv fn on_update(mut a: App, n: UpNews) needs { Sys } {
+    let asked = a.up.asked
+    match n {
+        .Found(v) => { a.up.version = v.clone(); a.up.step = if a.up.way is .Page { .Found(v.clone()) } else { .Getting { version: v.clone(), done: 0 } }; return }
+        .At(done) => if !(a.up.way is .Page) { a.up.step = .Getting { version: a.up.version.clone(), done }; return },
+        .Same => { a.up.step = .Same; a.up.version = "" }
+        .Ready(path) => a.up.step = .Ready { version: a.up.version.clone(), path: path.clone() },
+        .Bad(why) => { a.up.step = .Bad(why.clone()); if asked && !(a.overlay is .Settings) { toast(mut a, a.t(why)) } }
+    }
+    let v: str = a.up.version.clone()
+    let fresh = a.up.note.found != v
+    a.up.busy = false
+    a.up.asked = false
+    a.up.note.checked = wall_s()
+    a.up.note.failed = n is .Bad(_)
+    match n {
+        .Same => { a.up.note.found = ""; if asked && !(a.overlay is .Settings) { toast(mut a, a.t("You have the latest version")) } }
+        .Bad(_) => {}
+        // Se avisa una vez por versión; después queda en la barra lateral.
+        _ => { a.up.note.found = v.clone(); if fresh || asked { toast(mut a, if a.up.way is .Page { a.t1("BloodyTerm {} is out", v) } else { a.t1("BloodyTerm {} is ready to install", v) }) } }
+    }
+    keep_note(a)
+}
+
+/// Lo que dice la fila de la barra lateral y el botón de "Acerca de", si hay una versión nueva.
+pub fn App.update_offer(a: App) -> str {
+    match a.up.step {
+        .Ready { .. } => a.t("Restart to update"),
+        .Found(v) => a.t1("Get version {}", v),
+        _ => "",
+    }
+}
+
+/// Cómo va, en palabras.
+pub fn App.update_state(a: App) -> str {
+    match a.up.step {
+        .Rest => if a.prefs.check_updates { "" } else { a.t("BloodyTerm is not looking for updates") },
+        .Looking => a.t("Looking for updates…"),
+        .Same => a.t("You have the latest version"),
+        .Found(v) => a.t1("BloodyTerm {} is out", v),
+        .Getting { version, done } => a.t2("Downloading version {}: {}%", version, "$done"),
+        .Ready { version, .. } => a.t1("BloodyTerm {} is ready to install", version),
+        .Bad(why) => a.t(why),
+    }
+}
+
+/// Alguien eligió actualizar. Con otra ventana abierta se le pisaría el programa.
+pub fn accept_update(mut a: App, mut r: Rig) needs { Sys } {
+    match a.up.step {
+        .Found(v) => open_link(mut a, .Url("$RELEASES/tag/v$v")),
+        .Ready { .. } => {
+            if other_windows(a.data) > 0 { toast(mut a, a.t("Close the other BloodyTerm windows first")); return }
+            a.up.go = true
+            ask_quit(mut a, mut r)
+        }
+        _ => {}
+    }
+}
+
+/// Lo que queda por hacer después de cerrar, si se pidió actualizar.
+pub fn leave_for_update(mut a: App) -> Parting needs { Sys } {
+    if !a.up.go { return Parting {} }
+    let .Ready { version, path } = a.up.step else { return Parting {} }
+    a.up.note.trying = version.clone()
+    // La escribe aunque no sea la que guarda la sesión: es la que se va a abrir después.
+    let _ = try store(note_path(a.data), std.json.encode(a.up.note))
+    Parting { way: a.up.way, path: path.clone() }
+}
+
+priv fn window_path(data: str, pid: str) -> str { std.path.join(std.path.join(data, "windows"), pid) }
+
+/// Marca que esta ventana está abierta, hasta que se suelta o el proceso termina.
+pub fn hold_window(data: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Process } {
+    let _ = try std.sys.Fs.make_dir_all(std.path.join(data, "windows"))
+    (try std.sys.Fs.try_lock_path(window_path(data, "${std.sys.Process.pid()}"))).ok() ?? .None
+}
+
+/// Cuántas ventanas más hay abiertas. De paso saca las marcas de las que ya no están.
+pub fn other_windows(data: str) -> u64 needs { std.sys.Fs, std.sys.Process } {
+    let n: u64 = 0
+    let mine = ".${std.sys.Process.pid()}.lock"
+    for e in (try std.sys.Fs.list(std.path.join(data, "windows"))).ok() ?? [] {
+        if e.name == mine || !e.name.starts_with(".") || !e.name.ends_with(".lock") { continue }
+        let lock = (try std.sys.Fs.try_lock_path(window_path(data, e.name[1..e.name.len() - 5].clone()))).ok() ?? .None
+        match move lock {
+            .Some(l) => { std.sys.Fs.Lock.release(move l); let _ = try std.sys.Fs.remove(window_path(data, e.name)) }
+            .None => n += 1,
+        }
+    }
+    n
+}
+
+/// Lanza un programa que sigue solo cuando este termina.
+priv fn launch_alone(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for x in args { std.sys.arg(mut cmd, x) }
+    let started: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })
+    match move started {
+        .Ok(c) => match std.sys.IoChild.detach(move c) {
+            .Ok(_) => true,
+            .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child); false }
+        },
+        .Err(_) => false,
+    }
+}
+
+/// Instala y vuelve a abrir. Ya no hay ventana: si algo falla se abre la de antes, que lo cuenta.
+pub fn finish_update(x: Parting, image: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let exe = (try std.sys.Process.self_path()).ok() ?? ""
+    match x.way {
+        .Page => {}
+        .Mac => {
+            let app = bundle_of(exe)
+            let next = std.path.join(home_of(app), ".BloodyTerm-update.app")
+            let _ = try std.sys.Fs.remove_tree(next)
+            // En otro disco no se puede mover: se copia.
+            let near = (try std.sys.Fs.rename(x.path, next)).ok() is .Some(_) || run_ok("/usr/bin/ditto", [x.path.clone(), next.clone()])
+            if near { let _ = try std.sys.Fs.exchange(next, app); let _ = try std.sys.Fs.remove_tree(next) }
+            let args: Vec<str> = ["-n"]
+            if std.sys.Env.var("BLOODYTERM_DATA") is .Some(d) { args.push("--env"); args.push("BLOODYTERM_DATA=$d") }
+            args.push(app.clone())
+            if !run_ok("/usr/bin/open", args) { let _ = launch_alone(exe, []) }
+        }
+        .Setup => {
+            let dir = home_of(exe)
+            let args: Vec<str> = ["/SP-", "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/DIR=$dir", "/relaunch=$exe"]
+            if !launch_alone(x.path, args) { let _ = launch_alone(exe, []) }
+        }
+        .Image => {
+            let next = "$image.update"
+            if run_ok("cp", [x.path.clone(), next.clone()]) && run_ok("chmod", ["755", next.clone()]) { let _ = try std.sys.Fs.rename(next, image) }
+            let _ = try std.sys.Fs.remove(next)
+            let _ = launch_alone(image, [])
+        }
+    }
+}

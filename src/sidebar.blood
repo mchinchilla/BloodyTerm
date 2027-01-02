@@ -18,6 +18,8 @@ pub fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
         action_row(a, mut v, "find", "magnifyingglass", a.t("Search"), keys_of(a, .Palette), false, .Do(.Palette))
         draw_filter(a, mut v)
         draw_list(a, mut v)
+        let offer = a.update_offer()
+        if !offer.is_empty() { action_row(a, mut v, "update", "arrow.down.circle", offer, "", true, .AcceptUpdate) }
         if a.closed.len() > 0 { action_row(a, mut v, "closed", "clock.arrow.circlepath", a.t("Closed"), "${a.closed.len()}", false, .Do(.Closed)) }
     }
 }

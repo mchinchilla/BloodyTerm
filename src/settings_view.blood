@@ -163,7 +163,7 @@ priv fn step_button(a: App, mut v: ui.View<Msg>, key: str, icon: str, label: str
     v.describe(0u8, label)
 }
 
-priv fn toggle(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
+pub fn toggle(a: App, mut v: ui.View<Msg>, o: Opt, title: str, note: str) {
     let on = a.prefs.flag(o) ?? false
     line(a, mut v, "$o", title, note, false) { mut v =>
         let st = v.style(ui.Style { radius: 11.0, animate: a.prefs.motion, bg: .Some(ink(if on { a.look.button } else { a.look.selected })), hover_bg: .Some(ink(if on { a.look.button_hot } else { a.look.pressed })) })
