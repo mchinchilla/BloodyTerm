@@ -88,8 +88,8 @@ def trial():
         return app
 
     def click():
-        # The last row of the sidebar.
-        run("xdotool", "mousemove", 100, 20 + 740 - 24, "click", 1)
+        # The last row of the sidebar, with the frame of the window above it.
+        run("xdotool", "mousemove", 100, 756, "click", 1)
 
     # Like the .deb: it cannot replace itself, so it only tells and opens the page.
     data = tmp / "data 1"
