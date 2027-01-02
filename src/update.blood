@@ -199,7 +199,7 @@ pub fn update_main(args: [str]) -> u8 needs { Curl, std.os.Libc, std.sys.Fs, std
     let name = asset_name(way, r.version, this_cpu())
     for f in r.files {
         if f.name != name { continue }
-        let path = std.path.join(dir, name)
+        let path = beside(dir, name)
         let why: str = ""
         if !have_asset(path, f) {
             let _ = try std.sys.Fs.remove_tree(dir)
@@ -299,7 +299,7 @@ pub struct Update {
 @derive(Eq, Show)
 pub struct Parting { pub way: Way = .Page, pub path: str = "" }
 
-priv fn note_path(data: str) -> str { std.path.join(data, "update.json") }
+priv fn note_path(data: str) -> str { beside(data, "update.json") }
 
 /// Si ya toca buscar. Con la hora cambiada hacia atrás también; una versión que se encontró y no se instaló se prepara al abrir.
 pub fn due(n: UpNote, now_s: u64) -> bool {
@@ -309,7 +309,7 @@ pub fn due(n: UpNote, now_s: u64) -> bool {
 priv fn keep_note(a: App) needs { std.sys.Fs } { if a.up.own { let _ = try store(note_path(a.data), std.json.encode(a.up.note)) } }
 
 priv fn can_write_in(dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
-    let probe = std.path.join(dir, ".bloodyterm-${std.sys.Process.pid()}")
+    let probe = beside(dir, ".bloodyterm-${std.sys.Process.pid()}")
     let ok = (try std.sys.Fs.create_dir_mode(probe, 0x1C0)).ok() is .Some(_)
     let _ = try std.sys.Fs.remove_tree(probe)
     ok
@@ -321,14 +321,15 @@ pub fn bundle_of(exe: str) -> str {
     if exe.ends_with(tail) { exe[0..exe.len() - tail.len() + 4].clone() } else { "" }
 }
 
-priv fn home_of(p: str) -> str { (try std.path.parent(p)).ok() ?? "" }
+/// En Windows `std.path.parent` y `std.path.join` no entienden `\\`.
+priv fn beside(dir: str, name: str) -> str { std.path.join_in(std.path.host_flavor(), dir, name) }
 
 priv fn way_here(image: str) -> Way needs { std.sys.Fs, std.sys.Process } {
     let exe = (try std.sys.Process.self_path()).ok() ?? ""
     match std.os.target() {
-        .MacOs => { let app = bundle_of(exe); if !app.is_empty() && can_write_in(home_of(app)) { .Mac } else { .Page } }
-        .Windows => if (try std.sys.Fs.exists(std.path.join(home_of(exe), "unins000.exe"))).ok() ?? false { .Setup } else { .Page },
-        _ => if !image.is_empty() && can_write_in(home_of(image)) { .Image } else { .Page },
+        .MacOs => { let app = bundle_of(exe); if !app.is_empty() && can_write_in(above(app)) { .Mac } else { .Page } }
+        .Windows => if (try std.sys.Fs.exists(beside(above(exe), "unins000.exe"))).ok() ?? false { .Setup } else { .Page },
+        _ => if !image.is_empty() && can_write_in(above(image)) { .Image } else { .Page },
     }
 }
 
@@ -343,7 +344,7 @@ pub fn begin_updates(mut a: App, own: bool, image: str) needs { Sys } {
     if !newer(a.up.note.found, VERSION) { a.up.note.found = "" }
     if tried.is_empty() { return }
     if newer(tried, VERSION) { a.up.step = .Bad("The update could not be installed"); a.up.version = tried.clone(); toast(mut a, a.t("The update could not be installed")) }
-    else { let _ = try std.sys.Fs.remove_tree(std.path.join(a.data, "updates")); toast(mut a, a.t1("Updated to version {}", VERSION)) }
+    else { let _ = try std.sys.Fs.remove_tree(beside(a.data, "updates")); toast(mut a, a.t1("Updated to version {}", VERSION)) }
     keep_note(a)
 }
 
@@ -371,7 +372,7 @@ pub fn pump_update(mut a: App, jobs: std.sync.Channel<UpJob>, news: std.sync.Cha
     // La encontrada sigue a la vista mientras se vuelve a mirar.
     if !(a.up.step is .Found(_)) { a.up.step = .Looking }
     a.dirty = true
-    let _ = jobs.send(UpJob { way: a.up.way, dir: std.path.join(a.data, "updates") })
+    let _ = jobs.send(UpJob { way: a.up.way, dir: beside(a.data, "updates") })
 }
 
 priv fn on_update(mut a: App, n: UpNews) needs { Sys } {
@@ -443,11 +444,11 @@ pub fn leave_for_update(mut a: App) -> Parting needs { Sys } {
     Parting { way: a.up.way, path: path.clone() }
 }
 
-priv fn window_path(data: str, pid: str) -> str { std.path.join(std.path.join(data, "windows"), pid) }
+priv fn window_path(data: str, pid: str) -> str { beside(beside(data, "windows"), pid) }
 
 /// Marca que esta ventana está abierta, hasta que se suelta o el proceso termina.
 pub fn hold_window(data: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Process } {
-    let _ = try std.sys.Fs.make_dir_all(std.path.join(data, "windows"))
+    let _ = try std.sys.Fs.make_dir_all(beside(data, "windows"))
     (try std.sys.Fs.try_lock_path(window_path(data, "${std.sys.Process.pid()}"))).ok() ?? .None
 }
 
@@ -455,7 +456,7 @@ pub fn hold_window(data: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std
 pub fn other_windows(data: str) -> u64 needs { std.sys.Fs, std.sys.Process } {
     let n: u64 = 0
     let mine = ".${std.sys.Process.pid()}.lock"
-    for e in (try std.sys.Fs.list(std.path.join(data, "windows"))).ok() ?? [] {
+    for e in (try std.sys.Fs.list(beside(data, "windows"))).ok() ?? [] {
         if e.name == mine || !e.name.starts_with(".") || !e.name.ends_with(".lock") { continue }
         let lock = (try std.sys.Fs.try_lock_path(window_path(data, e.name[1..e.name.len() - 5].clone()))).ok() ?? .None
         match move lock {
@@ -487,7 +488,7 @@ pub fn finish_update(x: Parting, image: str) needs { std.sys.Process, std.sys.Fs
         .Page => {}
         .Mac => {
             let app = bundle_of(exe)
-            let next = std.path.join(home_of(app), ".BloodyTerm-update.app")
+            let next = beside(above(app), ".BloodyTerm-update.app")
             let _ = try std.sys.Fs.remove_tree(next)
             // En otro disco no se puede mover: se copia.
             let near = (try std.sys.Fs.rename(x.path, next)).ok() is .Some(_) || run_ok("/usr/bin/ditto", [x.path.clone(), next.clone()])
@@ -498,7 +499,7 @@ pub fn finish_update(x: Parting, image: str) needs { std.sys.Process, std.sys.Fs
             if !run_ok("/usr/bin/open", args) { let _ = launch_alone(exe, []) }
         }
         .Setup => {
-            let dir = home_of(exe)
+            let dir = above(exe)
             let args: Vec<str> = ["/SP-", "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/DIR=$dir", "/relaunch=$exe"]
             if !launch_alone(x.path, args) { let _ = launch_alone(exe, []) }
         }
