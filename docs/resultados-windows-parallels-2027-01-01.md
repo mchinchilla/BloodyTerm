@@ -151,6 +151,7 @@ Teclado y mouse simulados, contra un servidor Linux de prueba (Debian en un cont
 - **Se esperaba:** que vaya a la Papelera de reciclaje.
 - **Pasó:** aviso breve "Could not move it to the Trash"; el archivo sigue en su lugar. No se pierde nada.
 - **Causa probable:** `trash` en `src/sync.blood` usa `gio` fuera de macOS, y Windows no lo tiene. Sincronizar borrando lo que sobra de este lado usa la misma función: no se probó.
+- **Corregida después de la 0.1.18.** Con el instalador corregido, en esta misma máquina: archivos sueltos, varios marcados, una carpeta y lo que sobra al sincronizar llegan a la Papelera. Un archivo que no entra en ella queda en su lugar, con el aviso. También queda lo que está en una carpeta compartida con la Mac, como el Escritorio en esta máquina: eso se comprobó con la función por separado.
 - **Captura:** [papelera.png](screenshots/windows-trash.png)
 
 ### Detalles menores
