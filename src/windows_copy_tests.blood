@@ -109,3 +109,21 @@ test "en Windows una carpeta va, vuelve y se borra" {
         assert !std.sys.Fs.exists("$d\\subida")? && std.sys.Fs.exists("$d\\a\\uno\\dos\\z")?
     }
 }
+
+@target(os: "windows")
+test "en Windows lo que se borra de este lado va a la Papelera" {
+    provide { std.sys.Host, RecycleBin } {
+        let tmp = std.test.TempDir.with_prefix("bt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let d: str = tmp.path().clone()
+        std.sys.Fs.make_dir_all("$d\\carpeta ñ\\sub")?
+        std.sys.write_text("$d\\carpeta ñ\\sub\\z", "1")?
+        std.sys.write_text("$d\\uno ñ.txt", "2")?
+        std.sys.write_text("$d\\queda", "3")?
+        // Si una no está, no se toca ninguna.
+        assert !trash(["$d\\queda", "$d\\no está"])
+        assert std.sys.Fs.read_text("$d\\queda")? == "3"
+        assert trash(["$d\\carpeta ñ", "$d/uno ñ.txt"])
+        assert !std.sys.Fs.exists("$d\\carpeta ñ")? && !std.sys.Fs.exists("$d\\uno ñ.txt")? && std.sys.Fs.exists("$d\\queda")?
+    }
+}

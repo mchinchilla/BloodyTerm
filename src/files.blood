@@ -51,7 +51,7 @@ pub enum News {
 /// Atiende pedidos de a uno hasta que se cierra el canal. `stop` cancela la copia en curso y
 /// `pid` es el proceso de ssh, para poder cortarlo desde la ventana al salir.
 pub fn file_worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>, pid: std.sync.Atomic<u64>)
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, RecycleBin } {
     let next: Option<Job> = .None
     while true {
         let job = if std.mem.take(mut next) is .Some(j) { j } else { jobs.recv() catch { std.sync.ChannelClosed => return } }
@@ -93,7 +93,7 @@ priv fn tell(news: std.sync.Channel<News>, move n: News) { let _ = news.send(mov
 
 /// Usa una conexión hasta que se corta, se cierra el canal o llega el pedido de abrir otra.
 fn serve(mut s: Sftp, first: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>, only: bool = false) -> Option<Job>
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, RecycleBin } {
     // Si la carpeta pedida no se puede ver, la personal, y si tampoco, la raíz.
     let last: Option<Fault> = .None
     for dir in [first.clone(), ".", "/"] {
@@ -129,7 +129,7 @@ priv fn show(mut s: Sftp, dir: str, news: std.sync.Channel<News>) needs { std.sy
     tell(news, .Listed { dir: real, list: move list, hidden })
 }
 
-priv fn work(mut s: Sftp, job: Job, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Fault } {
+priv fn work(mut s: Sftp, job: Job, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, RecycleBin } fails { Fault } {
     match job {
         .Open { .. } | .Hang | .ChmodHere { .. } => {}
         .ChmodTree { paths, put, drop, scope } => s.change_tree(paths, put, drop, scope, { move n => tell(news, move n) }, { => !stop.load(.SeqCst) })?,

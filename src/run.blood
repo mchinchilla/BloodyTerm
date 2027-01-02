@@ -4,7 +4,7 @@ namespace bloodyterm
 /// Servicios que usa la app.
 pub bundle Sys = {
     ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, pty.PtySys, std.os.Libc, std.sys.SystemProcess,
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, System,
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, System, RecycleBin,
 }
 
 /// Un proceso vivo conectado a un panel.

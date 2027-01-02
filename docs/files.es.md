@@ -6,7 +6,7 @@
 
 Dos paneles, este equipo y el remoto. Navegar, subir y bajar archivos y carpetas enteras, crear, renombrar y borrar, ver el progreso y detener. La casilla marca; el nombre de una carpeta la abre.
 
-Nunca reemplaza un archivo sin preguntar, y una copia cortada nunca deja un archivo a medias con el nombre bueno. En este equipo borrar es mover a la Papelera (en Linux, con `gio`); en el servidor es definitivo.
+Nunca reemplaza un archivo sin preguntar, y una copia cortada nunca deja un archivo a medias con el nombre bueno. En este equipo borrar es mover a la Papelera (en Linux, con `gio`); en el servidor es definitivo. Si algo no puede ir a la Papelera, por ejemplo porque no entra o está en una carpeta de red de Windows, avisa y no lo borra.
 
 ## Arrastrar y soltar
 

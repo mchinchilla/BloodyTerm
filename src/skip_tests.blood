@@ -57,7 +57,7 @@ test "se recuerda por sesión" {
 
 @target(os: "linux", os: "macos")
 test "sincronizar borrando deja vivo lo excluido, en los dos sentidos" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, RecycleBin } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()

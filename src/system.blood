@@ -57,6 +57,12 @@ pub extern service System {
     pub fn pythons(mut out: [u8]) -> u64 = "bt_pythons"
 }
 
+/// Solo en Windows: la Papelera. Aparte porque sincronizar la usa desde otro hilo.
+pub shareable extern service RecycleBin {
+    /// Las rutas, cada una terminada en cero. Cero si algo no se pudo mover. Ver `trash_win.c`.
+    pub fn put(paths: [u8]) -> i32 = "bt_trash"
+}
+
 /// Familias instaladas, por orden alfabético y sin repetir. Vacío si el sistema no las sabe listar.
 pub fn system_fonts(fixed: bool) -> Vec<str> needs { System } {
     let buf: Vec<u8> = []

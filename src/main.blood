@@ -13,7 +13,7 @@ priv const WARMUP_FRAMES: u64 = 140
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess,
-        std.sys.Clock.Live, std.sys.Tty.Live, std.sys.Dns.Live, std.os.Libc, pty.PtySys, ui.WindowHost, ui.desktop.DesktopSys, Win32, Curl, System, std.tasks.Tasks = std.tasks.PoolTasks,
+        std.sys.Clock.Live, std.sys.Tty.Live, std.sys.Dns.Live, std.os.Libc, pty.PtySys, ui.WindowHost, ui.desktop.DesktopSys, Win32, Curl, System, RecycleBin, std.tasks.Tasks = std.tasks.PoolTasks,
     } {
         provide { ui.desktop.Host.Live } {
             // Escribirle a un ssh que ya terminó tiene que dar un error, no cerrar la aplicación.
