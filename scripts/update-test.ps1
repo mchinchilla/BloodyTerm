@@ -116,13 +116,16 @@ if ((Get-FileHash $exe).Hash -ne $now) { Stop-Trial 'The program was not replace
 $note = Get-Content "$env:BLOODYTERM_DATA\update.json" -Raw
 "It remembers: $note"
 if ($note -notmatch '"trying":""') { Stop-Trial 'It does not know that it was updated' }
+# The setup opens the program before it ends, so its file may be deleted 20 seconds later.
+foreach ($i in 1..40) { if (-not (Test-Path "$env:BLOODYTERM_DATA\updates")) { break }; Start-Sleep 1 }
 if (Test-Path "$env:BLOODYTERM_DATA\updates") { Stop-Trial 'It did not delete what it downloaded' }
 $said = Test-Shell $q 'echo updated'
 "It updated itself and its shell works: $($said.Trim())"
 Stop-Process -Id $q.Id
 Start-Sleep 2
 
-# 3. If a file cannot be replaced, everything stays as it was and the old version opens again.
+# 3. If a file cannot be replaced, everything stays as it was and the old version opens again. Without the note, it has to look again.
+Remove-Item "$env:BLOODYTERM_DATA\update.json"
 Copy-Item "$Old\old.exe" $exe -Force
 [void](Start-Process $exe -PassThru)
 $p = Wait-Main

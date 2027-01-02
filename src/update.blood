@@ -284,6 +284,8 @@ pub struct Update {
     pub step: UpStep = .Rest,
     /// Solo la ventana que guarda la sesión busca por su cuenta.
     pub own: bool = false,
+    /// Recién actualizada: falta borrar lo que se bajó.
+    pub swept: bool = true,
     pub busy: bool = false,
     /// Lo pidió alguien: se cuenta cómo salió aunque no haya novedad.
     pub asked: bool = false,
@@ -344,7 +346,7 @@ pub fn begin_updates(mut a: App, own: bool, image: str) needs { Sys } {
     if !newer(a.up.note.found, VERSION) { a.up.note.found = "" }
     if tried.is_empty() { return }
     if newer(tried, VERSION) { a.up.step = .Bad("The update could not be installed"); a.up.version = tried.clone(); toast(mut a, a.t("The update could not be installed")) }
-    else { let _ = try std.sys.Fs.remove_tree(beside(a.data, "updates")); toast(mut a, a.t1("Updated to version {}", VERSION)) }
+    else { a.up.swept = (try std.sys.Fs.remove_tree(beside(a.data, "updates"))).ok() is .Some(_); toast(mut a, a.t1("Updated to version {}", VERSION)) }
     keep_note(a)
 }
 
@@ -363,6 +365,8 @@ pub fn pump_update(mut a: App, jobs: std.sync.Channel<UpJob>, news: std.sync.Cha
     while news.try_recv() is .Ok(n) { a.dirty = true; on_update(mut a, n) }
     if a.now >= a.up.look_ns {
         a.up.look_ns = a.now + RELOOK_NS
+        // En Windows el instalador abre la versión nueva antes de terminar, y hasta entonces no se lo puede borrar.
+        if !a.up.swept { a.up.swept = true; let _ = try std.sys.Fs.remove_tree(beside(a.data, "updates")) }
         if a.up.own && a.prefs.check_updates && !(a.up.step is .Ready { .. }) && std.sys.Env.var("BLOODYTERM_NO_UPDATES") is .None && due(a.up.note, wall_s()) { a.up.want = true }
     }
     if !a.up.want || a.up.busy { return }
