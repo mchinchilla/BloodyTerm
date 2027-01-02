@@ -712,6 +712,7 @@ void bt_bar_parts(const float *parts, size_t n) { (void)parts; (void)n; }
 
 int32_t bt_soft_draw(int32_t on) { (void)on; return 0; }
 void bt_alert(const uint8_t *text, size_t n) { (void)text; (void)n; }
+int32_t bt_trash(const uint8_t *paths, size_t n) { (void)paths; (void)n; return 0; }
 
 size_t bt_take_env(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
     char key[64];

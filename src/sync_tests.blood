@@ -69,7 +69,7 @@ test "solo vale el plan de lo último que se pidió" {
 
 @target(os: "linux", os: "macos")
 test "sincronizar deja las dos carpetas iguales y repetirlo no hace nada" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, RecycleBin } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -93,7 +93,7 @@ test "sincronizar deja las dos carpetas iguales y repetirlo no hace nada" {
 
 @target(os: "linux", os: "macos")
 test "si una copia falla o algo volvió al origen no se borra" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, RecycleBin } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()
@@ -132,7 +132,7 @@ test "la carpeta personal del servidor no se ofrece para borrar" {
 
 @target(os: "linux", os: "macos")
 test "lo oculto que está en el servidor no se borra acá" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, RecycleBin } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()

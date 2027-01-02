@@ -38,7 +38,7 @@ test "no se toma por respetada una fecha que coincidió de casualidad" {
 /// Se borra lo que el servidor hizo con la fecha y se le pone otra, así la prueba vale para cualquier servidor.
 @target(os: "linux", os: "macos")
 test "un servidor que no conserva la fecha no hace copiar de nuevo, y un cambio sí" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, RecycleBin } {
         let tmp = std.test.TempDir.with_prefix("bt")?
         defer std.test.TempDir.close_quiet(move tmp)
         let d: str = tmp.path().clone()

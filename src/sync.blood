@@ -208,7 +208,7 @@ pub fn Sftp.compare(mut s: Sftp, near: str, far: str, up: bool, home: str, go: (
 
 /// Hace lo del plan. Primero copia; borra solo si se pidió y si todo lo demás salió bien.
 /// Con `again` sigue uno que se cortó, y lo que ya llegó no se repite.
-pub fn Sftp.apply_plan(mut s: Sftp, p: Plan, wipe: bool, again: bool, say: (move News) -> (), go: () -> bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Fault } {
+pub fn Sftp.apply_plan(mut s: Sftp, p: Plan, wipe: bool, again: bool, say: (move News) -> (), go: () -> bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, RecycleBin } fails { Fault } {
     let (from, to): (str, str) = if p.up { (p.near.clone(), p.far.clone()) } else { (p.far.clone(), p.near.clone()) }
     let dead: Vec<str> = []
     let clean = true
@@ -268,7 +268,12 @@ pub fn Sftp.apply_plan(mut s: Sftp, p: Plan, wipe: bool, again: bool, say: (move
 }
 
 /// Mueve a la papelera; si no se puede, no borra nada de otra forma.
-pub fn trash(paths: Vec<str>) -> bool needs { std.sys.Process } {
+pub fn trash(paths: Vec<str>) -> bool needs { std.sys.Process, RecycleBin } {
+    if std.os.target() is .Windows {
+        let all: Vec<u8> = []
+        for x in paths { for b in std.bytes.of_str(x).view_of() { all.push(b) }; all.push(0) }
+        return RecycleBin.put(all.view_of()) != 0
+    }
     let mac = std.os.target() is .MacOs
     let cmd = std.sys.command(if mac { "/usr/bin/trash" } else { "gio" })
     if !mac { std.sys.arg(mut cmd, "trash"); std.sys.arg(mut cmd, "--") }

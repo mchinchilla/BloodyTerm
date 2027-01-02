@@ -78,7 +78,7 @@ priv fn next_news(news: std.sync.Channel<News>) -> Option<News> {
 }
 
 test "el hilo informa el error de ssh y termina al cerrar el canal" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, RecycleBin } {
         let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
         let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
         let stop = std.sync.Atomic.new<bool>(false)
@@ -99,7 +99,7 @@ test "el hilo informa el error de ssh y termina al cerrar el canal" {
 }
 
 /// Lo que muestra el servidor del sistema al pedirle `dir`, hablando por el hilo de verdad.
-priv fn first_listing(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+priv fn first_listing(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, RecycleBin } {
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
     let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
     let stop = std.sync.Atomic.new<bool>(false)
@@ -118,7 +118,7 @@ priv fn first_listing(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Proce
 
 @target(os: "linux", os: "macos")
 test "si la carpeta pedida no existe se abre otra en la misma conexión" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, RecycleBin } {
         assert first_listing("/no/existe/esto") is .Some(d) && d.starts_with("/") && d != "/no/existe/esto"
     }
 }
