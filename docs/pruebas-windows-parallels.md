@@ -11,7 +11,7 @@ Lista de lo que hay que probar en la Mac mini, en la máquina virtual de Windows
 | Subir, bajar, reemplazar, renombrar, borrar, carpetas, seguir una copia cortada (`src/windows_copy_tests.blood`) | Sí, contra el `sftp-server` de Git | No corre ahí |
 | Conectarse por SSH desde BloodyTerm y ver los archivos | Sí, con clave y contra el OpenSSH de Windows | Sí, igual que en x64 |
 | SSH y archivos con contraseña guardada, y qué pasa si está mal | Sí, contra el OpenSSH de Windows | Sí, igual que en x64 |
-| SSH y archivos contra un servidor Linux real | **Falta** | **Falta** |
+| SSH y archivos contra un servidor Linux | **Falta** | No corre ahí. Hecho a mano con la 0.1.18, contra Debian en un contenedor |
 
 Los scripts necesitan Python 3.9 o más nuevo instalado. `scripts/scripts-test.ps1`, que corre dentro de `setup-test.ps1`, los prueba contra un servidor telnet de esta misma máquina.
 
@@ -142,6 +142,7 @@ Una fila por vuelta.
 | Fecha | Commit | Windows | Pasaron | Fallaron | Notas |
 | --- | --- | --- | --- | --- | --- |
 | 2027-01-01 | `fd45c79`, instaladores 0.1.15 a 0.1.17 | 11 Pro 26200 ARM64 | Velocidad (sin placa de video), doble clic en la barra | No abre con el video de Parallels | Incompleta: [informe](resultados-windows-parallels-2027-01-01.md) |
+| 2027-01-02 | `df1167a`, instalador 0.1.18 | 11 Pro 26200 ARM64 | Secciones 1 a 7 salvo lo anotado; la 8 en varias corridas | Mover a la Papelera | Sin probar: WSL, teclado físico, oh-my-posh o starship. [Informe](resultados-windows-parallels-2027-01-01.md#segunda-vuelta-2027-01-02-versión-0118-df1167a) |
 
 ## Correr el CI en esta máquina
 
