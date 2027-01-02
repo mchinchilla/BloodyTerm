@@ -107,13 +107,13 @@ void bt_ftp_abort(void) {
 
 /* Siempre cifrado y comprobando el certificado; sin cifrar solo se habla con esta misma computadora, para las pruebas. */
 static int32_t web(char *url, char *cmd) {
-    int near = !strncmp(url, "http://127.0.0.1:", 17);
+    int local = !strncmp(url, "http://127.0.0.1:", 17);
 #if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, near ? "http" : "https");
-    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, near ? "http" : "https");
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, local ? "http" : "https");
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, local ? "http" : "https");
 #else
-    curl_easy_setopt(easy, CURLOPT_PROTOCOLS, (long)(near ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
-    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS, (long)(near ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS, (long)(local ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS, (long)(local ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
 #endif
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 5L);
