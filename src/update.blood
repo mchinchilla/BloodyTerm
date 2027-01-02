@@ -279,6 +279,8 @@ pub struct UpNote { pub checked: u64 = 0, pub failed: bool = false, pub found: s
 
 pub struct Update {
     pub way: Way = .Page,
+    /// La AppImage de la que salió, si salió de una.
+    pub image: str = "",
     pub step: UpStep = .Rest,
     /// Solo la ventana que guarda la sesión busca por su cuenta.
     pub own: bool = false,
@@ -332,7 +334,7 @@ priv fn way_here(image: str) -> Way needs { std.sys.Fs, std.sys.Process } {
 
 /// Prepara lo de las actualizaciones al abrir, y cuenta cómo salió la que se estaba instalando.
 pub fn begin_updates(mut a: App, own: bool, image: str) needs { Sys } {
-    a.up.way = way_here(image)
+    a.up.image = image.clone()
     a.up.own = own
     a.up.look_ns = a.now + FIRST_NS
     if !own { return }
@@ -365,6 +367,7 @@ pub fn pump_update(mut a: App, jobs: std.sync.Channel<UpJob>, news: std.sync.Cha
     if !a.up.want || a.up.busy { return }
     a.up.want = false
     a.up.busy = true
+    a.up.way = way_here(a.up.image)
     // La encontrada sigue a la vista mientras se vuelve a mirar.
     if !(a.up.step is .Found(_)) { a.up.step = .Looking }
     a.dirty = true
