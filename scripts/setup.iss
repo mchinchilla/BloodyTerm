@@ -58,7 +58,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Name: "foldermenu"; Description: "{cm:FolderMenu}"
 
 [Files]
-Source: "{#Root}\build\windows-{#Arch}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; The program goes last: a setup that fails does not give back what it replaced, and this way the version from before stays and tells it.
+Source: "{#Root}\build\windows-{#Arch}\*"; DestDir: "{app}"; Excludes: "\bloodyterm.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Root}\build\windows-{#Arch}\bloodyterm.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\BloodyTerm"; Filename: "{app}\bloodyterm.exe"
