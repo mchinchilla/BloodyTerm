@@ -50,7 +50,10 @@ function Test-Shell($p, [string]$say) {
     foreach ($try in 1..3) {
         [void]$shell.AppActivate($p.Id)
         Start-Sleep 1
-        $shell.SendKeys("$say > `"$mark`"~")
+        # Blood's windows keep 256 events of the keyboard, about 85 letters, and lose the ones that arrive all at once beyond that.
+        $shell.SendKeys('{ESC}')
+        foreach ($part in [regex]::Matches("$say > `"$mark`"", '.{1,20}').Value) { $shell.SendKeys(($part -replace '[+^%~(){}[\]]', '{$0}')); Start-Sleep -Milliseconds 400 }
+        $shell.SendKeys('~')
         foreach ($i in 1..20) { if (Test-Path $mark) { Start-Sleep 1; return (Get-Content $mark -Raw) }; Start-Sleep 1 }
     }
     Stop-Trial 'What was typed did not reach the shell'
@@ -74,9 +77,9 @@ Get-Shot 'card'
 $log = Get-Content $env:BT_CARD_LOG
 "The card refused $(@($log -eq 'refused').Count) and then made $(@($log -eq 'made').Count)"
 if (-not ($log -eq 'refused') -or -not ($log -eq 'made')) { throw 'The card of the trial did nothing' }
-$said = Test-Shell $p 'echo "[$env:BLOOD_UI_FORCE_WARP]"'
+$said = Test-Shell $p 'echo "warp=$env:BLOOD_UI_FORCE_WARP"'
 "The shell inherited: $($said.Trim())"
-if ($said.Trim() -ne '[]') { throw 'The shells inherit the order to draw with the processor' }
+if ($said.Trim() -ne 'warp=') { throw 'The shells inherit the order to draw with the processor' }
 Invoke-Named $p 'Settings'
 Start-Sleep 1
 Invoke-Named $p 'About'
