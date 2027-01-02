@@ -1,6 +1,7 @@
 // A d3d12.dll for trials: next to the program it takes the place of the one of Windows, and refuses every shader like some video cards
 // do, until the program asks for the processor to draw. What it refused and let through goes to the file in BT_CARD_LOG.
-//   clang -shared scripts/broken-card.c -o d3d12.dll -luser32
+//   clang -shared scripts/broken-card.c -o d3d12.dll
+// The program looks for two of its functions by number, so they have the ones of Windows.
 #define COBJMACROS
 #define D3D12CreateDevice sys_D3D12CreateDevice
 #define D3D12GetDebugInterface sys_D3D12GetDebugInterface
@@ -14,6 +15,9 @@
 #undef D3D12GetDebugInterface
 #undef D3D12SerializeRootSignature
 #undef D3D12SerializeVersionedRootSignature
+
+#pragma comment(linker, "/EXPORT:D3D12CreateDevice,@101")
+#pragma comment(linker, "/EXPORT:D3D12GetDebugInterface,@102")
 
 static FARPROC real(const char *name) {
     static HMODULE dll;
@@ -44,7 +48,7 @@ static HRESULT STDMETHODCALLTYPE refuse(ID3D12Device *d, const D3D12_GRAPHICS_PI
     return make(d, s, id, out);
 }
 
-__declspec(dllexport) HRESULT WINAPI D3D12CreateDevice(IUnknown *card, D3D_FEATURE_LEVEL level, REFIID id, void **out) {
+HRESULT WINAPI D3D12CreateDevice(IUnknown *card, D3D_FEATURE_LEVEL level, REFIID id, void **out) {
     HRESULT hr = ((HRESULT(WINAPI *)(IUnknown *, D3D_FEATURE_LEVEL, REFIID, void **))real("D3D12CreateDevice"))(card, level, id, out);
     if (SUCCEEDED(hr) && out && *out) {
         ID3D12DeviceVtbl *t = (ID3D12DeviceVtbl *)((ID3D12Device *)*out)->lpVtbl;
@@ -58,7 +62,7 @@ __declspec(dllexport) HRESULT WINAPI D3D12CreateDevice(IUnknown *card, D3D_FEATU
     return hr;
 }
 
-__declspec(dllexport) HRESULT WINAPI D3D12GetDebugInterface(REFIID id, void **out) {
+HRESULT WINAPI D3D12GetDebugInterface(REFIID id, void **out) {
     return ((HRESULT(WINAPI *)(REFIID, void **))real("D3D12GetDebugInterface"))(id, out);
 }
 
