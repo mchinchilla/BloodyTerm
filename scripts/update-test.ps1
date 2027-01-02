@@ -20,15 +20,16 @@ function Get-Shot([string]$name) {
     [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
     $b.Save("$Shots\$name.png")
 }
-function Stop-Trial([string]$why) { Get-Shot 'failed'; Get-Process | Where-Object MainWindowHandle | Format-Table Id, Name, MainWindowTitle | Out-String; throw $why }
+function Stop-Trial([string]$why) { Get-Shot 'failed'; Get-Process | Where-Object MainWindowTitle | Format-Table Id, Name, MainWindowTitle | Out-String | Out-Host; throw $why }
 # The windows of BloodyTerm, not its helpers.
-function Get-Main { Get-Process bloodyterm -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | Select-Object -First 1 }
+function Get-Main { Get-Process bloodyterm -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
 function Wait-Main([int]$not = 0, [int]$seconds = 60) {
     foreach ($i in 1..($seconds * 2)) { $p = Get-Main; if ($p -and $p.Id -ne $not) { return $p }; Start-Sleep -Milliseconds 500 }
     Stop-Trial 'BloodyTerm has no window'
 }
 function Find-Named($p, [string]$name, [int]$seconds = 15) {
-    $is = New-Object System.Windows.Automation.PropertyCondition $ae::NameProperty, $name
+    # Blood gives the text of a button as its help, and the name that it has inside the program as its name.
+    $is = New-Object System.Windows.Automation.OrCondition @($ae::NameProperty, $ae::HelpTextProperty | ForEach-Object { New-Object System.Windows.Automation.PropertyCondition $_, $name })
     foreach ($i in 1..($seconds * 2)) {
         $p.Refresh()
         if ($p.MainWindowHandle -ne 0) { $e = $ae::FromHandle($p.MainWindowHandle).FindFirst('Descendants', $is); if ($e) { return $e } }
@@ -37,7 +38,10 @@ function Find-Named($p, [string]$name, [int]$seconds = 15) {
 }
 function Invoke-Named($p, [string]$name, [int]$seconds = 15) {
     $e = Find-Named $p $name $seconds
-    if (-not $e) { Stop-Trial "BloodyTerm does not show $name" }
+    if (-not $e) {
+        "On screen: $(($ae::FromHandle($p.MainWindowHandle).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { "$($_.Current.Name)=$($_.Current.HelpText)" }) -join ' | ')" | Out-Host
+        Stop-Trial "BloodyTerm does not show $name"
+    }
     [void]$shell.AppActivate($p.Id)
     Start-Sleep -Milliseconds 500
     $r = $e.Current.BoundingRectangle
